@@ -42,6 +42,7 @@ import os
 import re
 import sys
 from collections import deque
+from datetime import datetime
 
 from PIL import Image, ImageFilter
 
@@ -675,6 +676,172 @@ def cmd_batch(args):
         for stem in unmatched:
             print("    %s" % stem)
         print("Name each file after the boss -- `worklist --names` prints them.")
+
+
+#--------------------------------------------------------------------------
+# Automatic portraits.
+#
+# "Shoot all" in the studio logs every screenshot it takes to
+# SavedVariables.PortraitShots, one record per shot. WoW names the screenshots
+# by the second they were taken and nothing else, so the log is the only thing
+# that says which file is which boss, and the pairing below is how a folder of
+# anonymous TGAs gets its names back.
+#--------------------------------------------------------------------------
+
+# How late a file may be stamped after its record. The addon logs the shot just
+# before asking the client for it, and the client names it from its own clock.
+STAMP_SLACK = 2
+
+
+def tokenize_lua(text):
+    """Tokens of the subset of Lua that WoW writes into SavedVariables.
+
+    Only `{ } , =`, `[key]`, strings, numbers and true/false/nil appear; there is
+    no expression to evaluate, so a tokenizer is all the reading it takes and no
+    Lua is run on a file that came off another machine. Comments are the
+    `-- [1]` markers WoW adds after each array entry.
+    """
+    tokens = []
+    pos = 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t"}
+    while pos < len(text):
+        ch = text[pos]
+        if ch.isspace():
+            pos += 1
+        elif text.startswith("--", pos):
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end
+        elif ch in "{}[],=":
+            tokens.append(ch)
+            pos += 1
+        elif ch == '"':
+            chars = []
+            pos += 1
+            while pos < len(text) and text[pos] != '"':
+                if text[pos] == "\\" and pos + 1 < len(text):
+                    pos += 1
+                    chars.append(escapes.get(text[pos], text[pos]))
+                else:
+                    chars.append(text[pos])
+                pos += 1
+            tokens.append(("str", "".join(chars)))
+            pos += 1
+        else:
+            match = re.compile(r"[A-Za-z0-9_.+-]+").match(text, pos)
+            if not match:
+                sys.exit("cannot read the SavedVariables file near %r" % text[pos:pos + 20])
+            word = match.group()
+            pos = match.end()
+            if word in ("true", "false", "nil"):
+                tokens.append(("lit", {"true": True, "false": False, "nil": None}[word]))
+            else:
+                try:
+                    tokens.append(("lit", int(word)))
+                except ValueError:
+                    tokens.append(("lit", float(word)))
+    return tokens
+
+
+def parse_lua_value(tokens, i):
+    """(value, next index) for the value starting at tokens[i].
+
+    A table with only positional entries comes back as a list, one with any key
+    as a dict -- which is how WoW writes arrays and records respectively.
+    """
+    token = tokens[i]
+    if token != "{":
+        return token[1], i + 1
+    i += 1
+    items, keyed = [], {}
+    while tokens[i] != "}":
+        if tokens[i] == "[":
+            key, i = parse_lua_value(tokens, i + 1)
+            value, i = parse_lua_value(tokens, i + 2)    # past `]` and `=`
+            keyed[key] = value
+        else:
+            value, i = parse_lua_value(tokens, i)
+            items.append(value)
+        if tokens[i] == ",":
+            i += 1
+    if keyed:
+        return keyed, i + 1
+    return items, i + 1
+
+
+def read_portrait_shots(sv_path):
+    """The shot log from a SavedVariables file, as a list of dicts; [] if none."""
+    text = read_text(sv_path)
+    marker = '["PortraitShots"]'
+    at = text.find(marker)
+    if at < 0:
+        return []
+    tokens = tokenize_lua(text[at + len(marker):])
+    if not tokens or tokens[0] != "=":
+        return []
+    shots, _ = parse_lua_value(tokens, 1)
+    return shots if isinstance(shots, list) else []
+
+
+def screenshot_stamp(filename):
+    """`MMDDYY_HHMMSS` from a WoWScrnShot_ name, or None for any other file."""
+    match = re.match(r"WoWScrnShot_(\d{6}_\d{6})", os.path.basename(filename))
+    return match.group(1) if match else None
+
+
+def stamp_seconds(stamp):
+    return datetime.strptime(stamp, "%m%d%y_%H%M%S").timestamp()
+
+
+class ShotMismatch(Exception):
+    """The log and the screenshot folder disagree inside the run they both cover."""
+
+    def __init__(self, unmatched_records, unmatched_files):
+        self.unmatched_records = unmatched_records
+        self.unmatched_files = unmatched_files
+        super().__init__("%d logged shot(s) have no screenshot and %d screenshot(s) "
+                         "have no logged shot" % (len(unmatched_records),
+                                                  len(unmatched_files)))
+
+
+def pair_shots(records, files):
+    """[(record, filename)] in record order, each shot matched to its screenshot.
+
+    The folder holds every screenshot ever taken and the log holds earlier runs
+    too, so neither is expected to match whole. The run is the stretch where
+    both have something -- from the first record that has a file to the last --
+    and inside it a record with no file, or a file with no record, means a shot
+    was lost or one was taken by hand, so it refuses rather than hand a portrait
+    the wrong boss's name. Failed shots (`ok` false) were never taken and have
+    no file to find.
+    """
+    taken = sorted((r for r in records if r["ok"]), key=lambda r: r["seq"])
+    named = sorted((f for f in files if screenshot_stamp(f)), key=os.path.basename)
+    stamps = {f: stamp_seconds(screenshot_stamp(f)) for f in named}
+
+    def candidates(rec):
+        start = stamp_seconds(rec["stamp"])
+        return [f for f in named if 0 <= stamps[f] - start <= STAMP_SLACK]
+
+    covered = [r for r in taken if candidates(r)]
+    if not covered:
+        return []
+    first = min(stamp_seconds(r["stamp"]) for r in covered)
+    last = max(stamp_seconds(r["stamp"]) for r in covered)
+    run = [r for r in taken if first <= stamp_seconds(r["stamp"]) <= last]
+
+    pairs, used, lost = [], set(), []
+    for rec in run:
+        free = [f for f in candidates(rec) if f not in used]
+        if free:
+            used.add(free[0])
+            pairs.append((rec, free[0]))
+        else:
+            lost.append(rec)
+    strays = [f for f in named
+              if first <= stamps[f] <= last + STAMP_SLACK and f not in used]
+    if lost or strays:
+        raise ShotMismatch(lost, strays)
+    return pairs
 
 
 def main():

@@ -153,5 +153,129 @@ class CheckTest(unittest.TestCase):
         self.assertTrue(failures)
 
 
+SAVED = '''AdventureGuideClassic_Account = {
+\t["Other"] = { 1, 2 },
+\t["PortraitShots"] = {
+\t\t{
+\t\t\t["seq"] = 1,
+\t\t\t["stamp"] = "120626_213001",
+\t\t\t["encounterID"] = 1234,
+\t\t\t["boss"] = "Tidemistress Ca'zass",
+\t\t\t["instance"] = "Maw of \\"Souls\\"",
+\t\t\t["display"] = 98765,
+\t\t\t["backdrop"] = "magenta",
+\t\t\t["ok"] = true,
+\t\t}, -- [1]
+\t\t{
+\t\t\t["seq"] = 2,
+\t\t\t["stamp"] = "120626_213004",
+\t\t\t["encounterID"] = 1234,
+\t\t\t["boss"] = "Tidemistress Ca'zass",
+\t\t\t["instance"] = "Maw of \\"Souls\\"",
+\t\t\t["display"] = 98765,
+\t\t\t["backdrop"] = "green",
+\t\t\t["ok"] = false,
+\t\t}, -- [2]
+\t},
+}
+'''
+
+
+def record(seq, stamp, ok=True):
+    return {"seq": seq, "stamp": stamp, "encounterID": 1, "boss": "B",
+            "instance": "I", "display": 1,
+            "backdrop": "magenta" if seq % 2 else "green", "ok": ok}
+
+
+def shot(stamp):
+    return "WoWScrnShot_%s.tga" % stamp
+
+
+class ReadShotsTest(unittest.TestCase):
+    def read(self, text, newline="\n"):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "AdventureGuideClassic.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(text.replace("\n", newline))
+            return mb.read_portrait_shots(path)
+
+    def test_reads_portrait_shots(self):
+        shots = self.read(SAVED)
+        self.assertEqual(len(shots), 2)
+        self.assertEqual(shots[0], {
+            "seq": 1, "stamp": "120626_213001", "encounterID": 1234,
+            "boss": "Tidemistress Ca'zass", "instance": 'Maw of "Souls"',
+            "display": 98765, "backdrop": "magenta", "ok": True})
+        self.assertIs(shots[1]["ok"], False)
+        self.assertEqual(shots[1]["backdrop"], "green")
+
+    def test_reads_windows_line_endings(self):
+        self.assertEqual(self.read(SAVED, "\r\n"), self.read(SAVED))
+
+    def test_missing_table_is_empty(self):
+        self.assertEqual(self.read('X = {\n\t["Other"] = { 1 },\n}\n'), [])
+
+
+class PairShotsTest(unittest.TestCase):
+    def test_stamp_from_filename(self):
+        self.assertEqual(mb.screenshot_stamp("WoWScrnShot_120626_213001.tga"),
+                         "120626_213001")
+        self.assertIsNone(mb.screenshot_stamp("notes.txt"))
+
+    def test_pairs_by_stamp_in_order(self):
+        records = [record(1, "120626_213001"), record(2, "120626_213005"),
+                   record(3, "120626_213010"), record(4, "120626_213014")]
+        files = [shot("120626_213002"), shot("120626_213005"),
+                 shot("120626_213011"), shot("120626_213015")]
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([(r["seq"], f) for r, f in pairs],
+                         list(zip([1, 2, 3, 4], files)))
+
+    def test_two_shots_in_one_second(self):
+        records = [record(1, "120626_213001"), record(2, "120626_213001")]
+        files = [shot("120626_213001") + ".b", shot("120626_213001")]
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([f for _, f in pairs], sorted(files))
+        self.assertEqual([r["seq"] for r, _ in pairs], [1, 2])
+
+    def test_old_records_and_files_outside_span_are_ignored(self):
+        # A record from an earlier run has lost its screenshot, and a file from
+        # an earlier day has lost its record; neither is part of this run.
+        old = [record(1, "120426_100000"), record(2, "120426_100005")]
+        new = [record(3, "120626_213001"), record(4, "120626_213005")]
+        files = [shot("120526_213002"), shot("120526_213006"),
+                 shot("120626_213001"), shot("120626_213006")]
+        pairs = mb.pair_shots(old + new, files)
+        self.assertEqual([(r["seq"], f) for r, f in pairs],
+                         [(3, files[2]), (4, files[3])])
+
+    def test_failed_shots_pair_with_nothing(self):
+        records = [record(1, "120626_213001"),
+                   record(2, "120626_213003", ok=False),
+                   record(3, "120626_213005")]
+        files = [shot("120626_213001"), shot("120626_213005")]
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([r["seq"] for r, _ in pairs], [1, 3])
+
+    def test_gap_inside_span_refuses(self):
+        records = [record(1, "120626_213001"), record(2, "120626_213005"),
+                   record(3, "120626_213010")]
+        files = [shot("120626_213001"), shot("120626_213010")]
+        with self.assertRaises(mb.ShotMismatch) as caught:
+            mb.pair_shots(records, files)
+        self.assertEqual([r["seq"] for r in caught.exception.unmatched_records],
+                         [2])
+        self.assertEqual(caught.exception.unmatched_files, [])
+
+    def test_stray_file_inside_span_refuses(self):
+        records = [record(1, "120626_213001"), record(2, "120626_213010")]
+        files = [shot("120626_213001"), shot("120626_213005"),
+                 shot("120626_213010")]
+        with self.assertRaises(mb.ShotMismatch) as caught:
+            mb.pair_shots(records, files)
+        self.assertEqual(caught.exception.unmatched_files,
+                         [shot("120626_213005")])
+
+
 if __name__ == "__main__":
     unittest.main()
