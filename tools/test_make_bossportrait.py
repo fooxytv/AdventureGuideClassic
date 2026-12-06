@@ -212,6 +212,11 @@ class ReadShotsTest(unittest.TestCase):
     def test_reads_windows_line_endings(self):
         self.assertEqual(self.read(SAVED, "\r\n"), self.read(SAVED))
 
+    def test_truncated_file_exits_with_a_message(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.read(SAVED[:SAVED.index('["display"]')])
+        self.assertIn("AdventureGuideClassic.lua", str(caught.exception))
+
     def test_missing_table_is_empty(self):
         self.assertEqual(self.read('X = {\n\t["Other"] = { 1 },\n}\n'), [])
 
@@ -248,6 +253,29 @@ class PairShotsTest(unittest.TestCase):
         pairs = mb.pair_shots(old + new, files)
         self.assertEqual([(r["seq"], f) for r, f in pairs],
                          [(3, files[2]), (4, files[3])])
+
+    def sessions(self):
+        first = [record(1, "120526_213001"), record(2, "120526_213005")]
+        second = [record(3, "120626_213001"), record(4, "120626_213005"),
+                  record(5, "120626_213010")]
+        files = [shot("120526_213001"), shot("120526_213005"),
+                 shot("120526_230000"),          # unrelated, between sessions
+                 shot("120626_213001"), shot("120626_213005"),
+                 shot("120626_213010")]
+        return first + second, files
+
+    def test_each_session_is_checked_on_its_own(self):
+        records, files = self.sessions()
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([r["seq"] for r, _ in pairs], [1, 2, 3, 4, 5])
+
+    def test_gap_inside_second_session_refuses(self):
+        records, files = self.sessions()
+        files.remove(shot("120626_213005"))
+        with self.assertRaises(mb.ShotMismatch) as caught:
+            mb.pair_shots(records, files)
+        self.assertEqual([r["seq"] for r in caught.exception.unmatched_records],
+                         [4])
 
     def test_failed_shots_pair_with_nothing(self):
         records = [record(1, "120626_213001"),

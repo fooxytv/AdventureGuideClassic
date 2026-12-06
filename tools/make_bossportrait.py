@@ -692,6 +692,11 @@ def cmd_batch(args):
 # before asking the client for it, and the client names it from its own clock.
 STAMP_SLACK = 2
 
+# Two records further apart than this belong to different sessions. Shots in one
+# run are a few seconds apart; a longer silence means the studio was closed and
+# whatever was taken in between is unrelated and must not fail the next run.
+RUN_GAP = 120
+
 
 def tokenize_lua(text):
     """Tokens of the subset of Lua that WoW writes into SavedVariables.
@@ -775,10 +780,14 @@ def read_portrait_shots(sv_path):
     at = text.find(marker)
     if at < 0:
         return []
-    tokens = tokenize_lua(text[at + len(marker):])
-    if not tokens or tokens[0] != "=":
-        return []
-    shots, _ = parse_lua_value(tokens, 1)
+    try:
+        tokens = tokenize_lua(text[at + len(marker):])
+        if not tokens or tokens[0] != "=":
+            return []
+        shots, _ = parse_lua_value(tokens, 1)
+    except (IndexError, ValueError, TypeError):
+        sys.exit("cannot read PortraitShots from %s -- the file looks truncated "
+                 "or damaged" % sv_path)
     return shots if isinstance(shots, list) else []
 
 
@@ -822,23 +831,31 @@ def pair_shots(records, files):
         start = stamp_seconds(rec["stamp"])
         return [f for f in named if 0 <= stamps[f] - start <= STAMP_SLACK]
 
-    covered = [r for r in taken if candidates(r)]
-    if not covered:
-        return []
-    first = min(stamp_seconds(r["stamp"]) for r in covered)
-    last = max(stamp_seconds(r["stamp"]) for r in covered)
-    run = [r for r in taken if first <= stamp_seconds(r["stamp"]) <= last]
-
-    pairs, used, lost = [], set(), []
-    for rec in run:
-        free = [f for f in candidates(rec) if f not in used]
-        if free:
-            used.add(free[0])
-            pairs.append((rec, free[0]))
+    # Sessions that still have their screenshots are separate runs, and what
+    # was shot between them is nobody's business: each is checked on its own.
+    runs = []
+    for rec in (r for r in taken if candidates(r)):
+        if runs and (stamp_seconds(rec["stamp"])
+                     - stamp_seconds(runs[-1][-1]["stamp"])) <= RUN_GAP:
+            runs[-1].append(rec)
         else:
-            lost.append(rec)
-    strays = [f for f in named
-              if first <= stamps[f] <= last + STAMP_SLACK and f not in used]
+            runs.append([rec])
+
+    pairs, used, lost, strays = [], set(), [], []
+    for covered in runs:
+        first = stamp_seconds(covered[0]["stamp"])
+        last = stamp_seconds(covered[-1]["stamp"])
+        for rec in taken:
+            if not first <= stamp_seconds(rec["stamp"]) <= last:
+                continue
+            free = [f for f in candidates(rec) if f not in used]
+            if free:
+                used.add(free[0])
+                pairs.append((rec, free[0]))
+            else:
+                lost.append(rec)
+        strays += [f for f in named
+                   if first <= stamps[f] <= last + STAMP_SLACK and f not in used]
     if lost or strays:
         raise ShotMismatch(lost, strays)
     return pairs
