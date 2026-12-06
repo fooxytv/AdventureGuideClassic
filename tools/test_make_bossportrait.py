@@ -5,11 +5,13 @@
 Needs Pillow, as the tool does. The portraits here are drawn in memory, so the
 tests say exactly which shape each rule is meant to catch.
 """
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from PIL import Image, ImageDraw
 
@@ -414,6 +416,18 @@ def figure(dx=0, dy=0, spike=True, narrow=False):
     return im
 
 
+FIGURE_SLICE = 260
+
+
+def sliced_figure():
+    """figure() with its head sliced flat, as the studio's model frame cuts a
+    creature too big for it -- well inside the shot, so the shot's edge says
+    nothing."""
+    im = figure(spike=False)
+    ImageDraw.Draw(im).rectangle((0, 0, im.width - 1, FIGURE_SLICE - 1), fill=(0, 0, 0, 0))
+    return im
+
+
 def shape(size, draw_it):
     """A matted shot of `size` with whatever `draw_it(draw, colour)` draws."""
     im = Image.new("RGBA", size, (0, 0, 0, 0))
@@ -544,6 +558,23 @@ class CandidatesTest(unittest.TestCase):
                                         .getchannel("A")))
         self.assertFalse(mb.touches_edge(figure().getchannel("A")))
 
+    def test_head_sliced_flat_is_clipped(self):
+        # the model frame cut it inside the shot, so touches_edge cannot see it
+        alpha = sliced_figure().getchannel("A")
+        self.assertFalse(mb.touches_edge(alpha))
+        self.assertIn("top", mb.clipped_sides(alpha))
+
+    def test_natural_outlines_are_not_clipped(self):
+        for shot in (robe(), beast(), spider()):
+            self.assertEqual(mb.clipped_sides(shot.getchannel("A")), [])
+        # a round head under a horn is not a cut either
+        self.assertNotIn("top", mb.clipped_sides(figure().getchannel("A")))
+
+    def test_running_off_the_shot_is_left_to_touches_edge(self):
+        alpha = figure(dy=-(FIGURE_SLICE - 1), spike=False).getchannel("A")
+        self.assertTrue(mb.touches_edge(alpha))
+        self.assertNotIn("top", mb.clipped_sides(alpha))
+
 
 # Two bosses in one Forever-style data file, CRLF as the real ones are. The
 # first still carries the placeholder; the second already has art.
@@ -600,11 +631,11 @@ class AutoTest(unittest.TestCase):
         with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
             fh.write(DATA)
 
-    def shoot(self, bosses, creature=True):
+    def shoot(self, bosses, creature=True, image=None):
         """Write the log and a magenta and a green screenshot for each boss."""
         with open(self.sv, "w", encoding="utf-8") as fh:
             fh.write(saved_variables(bosses))
-        shot = figure()
+        shot = image if image is not None else figure()
         seq = 0
         for _ in bosses:
             for backdrop in (mb.MAGENTA, mb.GREEN):
@@ -615,8 +646,9 @@ class AutoTest(unittest.TestCase):
                 plate_im.save(os.path.join(self.shots,
                                            "WoWScrnShot_120626_2130%02d.tga" % seq))
 
-    def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True):
-        self.shoot(bosses, creature)
+    def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True,
+             image=None):
+        self.shoot(bosses, creature, image)
         sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work)
         with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
             return sheet, json.load(fh)
@@ -799,6 +831,52 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(wrex["matte"], "shot failed")
         lines = self.wire()
         self.assertIn("Overseer Wrex: needs the studio, left alone", lines)
+
+    def main_auto(self):
+        """Run `auto` as the command line does; the SystemExit if it refuses."""
+        argv = ["make_bossportrait.py", "auto", self.shots, self.sv, "--work", self.work]
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch("sys.stdout", new_callable=io.StringIO):
+            with self.assertRaises(SystemExit) as caught:
+                mb.main()
+        return str(caught.exception)
+
+    def test_nothing_paired_refuses_with_the_stamps_it_saw(self):
+        # The log is right but the screenshots are an hour later -- a client
+        # clock or a naming the pairing does not expect. It must not pass as
+        # an empty run.
+        self.shoot(((3410, "Tidemistress Ca'zass"),))
+        for name in os.listdir(self.shots):
+            os.rename(os.path.join(self.shots, name),
+                      os.path.join(self.shots, name.replace("_2130", "_2230")))
+        open(os.path.join(self.shots, "notes.txt"), "w").close()
+        message = self.main_auto()
+        self.assertIn("120626_213002", message)    # newest logged
+        self.assertIn("120626_223002", message)    # newest screenshot
+        self.assertIn("2 screenshot", message)     # files named WoWScrnShot_
+        self.assertFalse(os.path.exists(os.path.join(self.work, "manifest.json")))
+
+    def test_empty_shot_log_refuses(self):
+        self.shoot(((3410, "Tidemistress Ca'zass"),))
+        with open(self.sv, "w", encoding="utf-8") as fh:
+            fh.write("AdventureGuideClassic_Account = {\n}\n")
+        self.assertIn("PortraitShots", self.main_auto())
+
+    def test_clipped_creature_is_flagged_and_its_warnings_drawn(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.auto(image=sliced_figure())
+        entry = manifest["bosses"][0]
+        self.assertIn("top", entry["clipped"])
+        self.assertIn("flat top", entry["candidates"]["medium"]["warnings"])
+        title, _, shown = drawn[0]
+        self.assertIn("clipped (top", title)
+        warned = {variant: warnings for variant, _, _, warnings in shown}
+        self.assertIn("flat top", warned["medium"])
+
+    def test_unclipped_creature_is_not_flagged(self):
+        _, manifest = self.auto(image=robe())
+        self.assertEqual(manifest["bosses"][0]["clipped"], [])
 
     def test_wire_leaves_a_boss_needing_the_studio_alone(self):
         self.auto(creature=False)

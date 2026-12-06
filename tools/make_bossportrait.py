@@ -700,6 +700,10 @@ STAMP_SLACK = 2
 # whatever was taken in between is unrelated and must not fail the next run.
 RUN_GAP = 120
 
+# When nothing pairs, how many of the newest stamps from each side to show: the
+# last run is what was meant, and a few are enough to see the two disagree.
+NEWEST_SHOWN = 3
+
 
 def tokenize_lua(text):
     """Tokens of the subset of Lua that WoW writes into SavedVariables.
@@ -1190,6 +1194,36 @@ def touches_edge(alpha):
                           or box[2] == alpha.width or box[3] == alpha.height)
 
 
+# A straight solid run along the creature's top, left or right side at least
+# this share of the shot's shorter side means the studio's model frame cut it.
+# The frame is a square well inside a full-screen shot, so a creature too big
+# for it is sliced along a perfectly straight line that touches_edge cannot see.
+# A rendered model's own outline is never straight for long -- a round crown
+# meets its top row in a few pixels -- while a cut runs the creature's full
+# width there: a head sliced at the frame is tens of pixels across even at 1080
+# lines. Synthetic boxes are straight, so the test figure's square chest does
+# read as clipped left and right; that is the shape being tested for.
+CLIP_SHARE = 0.05
+
+
+def clipped_sides(alpha):
+    """[side] of "top", "left", "right" where the creature is cut off straight.
+
+    A side at the shot's own edge is left out: touches_edge already says so.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return []
+    x0, y0, x1, y1 = box
+    min_run = max(2, int(CLIP_SHARE * min(alpha.size)))
+    sides = (("top", y0 > 0, (x0, y0, x1, y0 + 1)),
+             ("left", x0 > 0, (x0, y0, x0 + 1, y1)),
+             ("right", x1 < alpha.width, (x1 - 1, y0, x1, y1)))
+    return [side for side, inside, strip in sides
+            if inside and b"\xff" * min_run in solid.crop(strip).tobytes()]
+
+
 def render_candidate(rgba, crop):
     """The 128x64 portrait `crop` frames, with the drop shadow it ships with.
 
@@ -1228,11 +1262,14 @@ PICK_ORDER = ("medium", "tight", "loose")
 SHEET_BACKGROUND = (40, 34, 28)
 SHEET_GOLD = (255, 209, 0)
 SHEET_RED = (255, 90, 80)
+SHEET_AMBER = (255, 170, 60)
 SHEET_TEXT = (230, 224, 214)
 SHEET_SCALE = 3
 SHEET_GAP = 12
 SHEET_TITLE = 22
-SHEET_LABEL = 22
+# Two lines under each candidate: its name and failed rules, then its warnings.
+SHEET_LINE = 18
+SHEET_LABEL = 22 + SHEET_LINE
 
 
 def choose(results, override):
@@ -1266,7 +1303,13 @@ def sheet_font():
 
 
 def draw_sheet(rows, path):
-    """Write the contact sheet for `rows`, [(title, pick, [(variant, image, failed)])]."""
+    """Write the contact sheet for `rows`,
+    [(title, pick, [(variant, image, failed, warnings)])].
+
+    Failed rules are in red beside the variant's name, and warnings -- a flat
+    top that may be a cut -- in amber on the line below, so a candidate the
+    pick passed still shows what was doubtful about it.
+    """
     cell_w, cell_h = WIDTH * SHEET_SCALE, HEIGHT * SHEET_SCALE
     row_h = SHEET_TITLE + cell_h + SHEET_LABEL + SHEET_GAP
     width = len(VARIANTS) * (cell_w + SHEET_GAP) + SHEET_GAP
@@ -1277,7 +1320,7 @@ def draw_sheet(rows, path):
     for n, (title, pick, shown) in enumerate(rows):
         top = SHEET_GAP + n * row_h
         draw.text((SHEET_GAP, top), title, fill=SHEET_TEXT, font=font)
-        for i, (variant, im, failed) in enumerate(shown):
+        for i, (variant, im, failed, warnings) in enumerate(shown):
             left = SHEET_GAP + i * (cell_w + SHEET_GAP)
             y = top + SHEET_TITLE
             big = im.resize((cell_w, cell_h), Image.NEAREST)
@@ -1289,6 +1332,9 @@ def draw_sheet(rows, path):
             if failed:
                 draw.text((left + 70, y + cell_h + 4), ", ".join(failed),
                           fill=SHEET_RED, font=font)
+            if warnings:
+                draw.text((left + 70, y + cell_h + 4 + SHEET_LINE),
+                          "warn: " + ", ".join(warnings), fill=SHEET_AMBER, font=font)
     sheet.save(path)
 
 
@@ -1308,6 +1354,22 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         lines += ["    screenshot, not logged: %s" % os.path.basename(f)
                   for f in err.unmatched_files]
         sys.exit("\n".join(lines))
+    if not records:
+        sys.exit("no PortraitShots in %s -- run Shoot all, then /reload or log out "
+                 "so the log reaches disk, and copy this file again" % sv_path)
+    if not pairs:
+        # Not an empty run: the log says shots were taken, and none has a file.
+        # A wrong folder, or a client that stamps or names screenshots other
+        # than expected, looks exactly like this, so show what each side holds.
+        named = [f for f in files if screenshot_stamp(f)]
+        logged = sorted((r["stamp"] for r in records), key=stamp_seconds)
+        found = sorted((screenshot_stamp(f) for f in named), key=stamp_seconds)
+        sys.exit("none of the %d logged shot(s) has a screenshot stamped within %d "
+                 "s of it in %s\n    newest logged: %s\n    newest screenshots: %s "
+                 "(%d screenshot file(s) named WoWScrnShot_*)"
+                 % (len(records), STAMP_SLACK, shots_dir,
+                    ", ".join(logged[-NEWEST_SHOWN:]),
+                    ", ".join(found[-NEWEST_SHOWN:]) or "none", len(named)))
 
     bosses = {}
     for record, path in pairs:
@@ -1353,12 +1415,12 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
             im.save(os.path.join(work_dir, file))
             measured = measure(im)
             failed = [rule for rule, _ in against_standard(measured)]
+            warnings = [rule for rule, _ in standard_warnings(measured)]
             results[variant] = failed
             info[variant] = {
                 "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
-                "failed": failed,
-                "warnings": [rule for rule, _ in standard_warnings(measured)]}
-            shown.append((variant, im, failed))
+                "failed": failed, "warnings": warnings}
+            shown.append((variant, im, failed, warnings))
         override = forced.get(boss)
         if override not in (None, "none") and override not in info:
             sys.exit("--pick %s=%s: %s" % (boss, override, (
@@ -1366,15 +1428,18 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 "no candidates for this boss (%s), only none is possible" % note)))
         pick = choose(results, override)
         edge = bool(info) and touches_edge(rgba.getchannel("A"))
+        clipped = clipped_sides(rgba.getchannel("A")) if info else []
         entries.append({"boss": boss, "instance": group["instance"],
                         "encounterID": encounter_id, "key": key, "pick": pick,
-                        "matte": note, "touches_edge": edge, "candidates": info})
+                        "matte": note, "touches_edge": edge, "clipped": clipped,
+                        "candidates": info})
         # A plain hyphen: Pillow's default font draws an em dash as a box.
         if rgba is None:
             title = "%s (%s) - needs the studio (shot failed)" % (boss, group["instance"])
         else:
-            title = "%s (%s) - %s%s%s" % (
+            title = "%s (%s) - %s%s%s%s" % (
                 boss, group["instance"], note, ", touches edge" if edge else "",
+                ", clipped (%s)" % ", ".join(clipped) if clipped else "",
                 ", needs the studio" if pick is None else "")
         rows.append((title, pick, shown))
 

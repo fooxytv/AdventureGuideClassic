@@ -464,22 +464,34 @@ retail's own `UI-EJ-BOSS-*` files can be used directly.
 
 The studio's "Shoot all" photographs every boss in an instance twice, once on
 magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
-`auto` turns that folder of anonymous screenshots into portraits, in five steps:
+`auto` turns that folder of anonymous screenshots into portraits, in six steps:
 
 1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
+   Shoot all walks the bosses in the studio's current scope, so with "Needs art"
+   on it shoots only the bosses still carrying the placeholder.
 2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
    pairs each screenshot with its boss by the log, mattes the creature from the
    two plates, cuts three busts (tight, medium, loose) and writes everything to
    `<Screenshots>/agc-auto` (or `--work DIR`).
 3. **Look** at `sheet.png`: one row per boss, the three candidates at 3x, the pick
    outlined in gold. A candidate that misses the standard has the rules it failed
-   in red, and the row title says how the matte was made, whether the creature runs
-   off the shot, and whether the boss needs the studio.
+   in red and any warning (a flat top) in amber below, and the row title says how
+   the matte was made, whether the creature runs off the shot, whether the studio's
+   model frame clipped it (a long straight edge along its top or sides), and
+   whether the boss needs the studio.
 4. **Change** anything you disagree with and look again:
    `auto ... --pick "Overseer Wrex=loose" --pick "The Questioner=none"`. This
    redraws the sheet and wires nothing.
 5. **Wire:** `auto <Screenshots> <SavedVariables> --wire` copies the picks into
    `images/` and repoints each `portrait` in `data/`.
+6. **Clear the log** once the dungeon is wired: `/run AGC_PortraitShotsClear()`.
+   Otherwise the next `auto` processes the old sessions again while their
+   screenshots are still in the folder, and may re-pick a boss you have already
+   accepted.
+
+If the log has shots but none pairs with a screenshot, `auto` stops and prints
+the newest stamps from each side rather than drawing an empty sheet: usually the
+wrong Screenshots folder, or a SavedVariables file copied before the `/reload`.
 
 The pick is medium if it meets the standard, else tight, else loose, else none --
 a boss with no pick is left alone and needs the studio. A boss whose current
