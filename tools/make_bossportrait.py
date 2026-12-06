@@ -1315,6 +1315,17 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                                   {"instance": record["instance"]})
         group[record["backdrop"]] = path
 
+    # A boss whose shots all failed has no file to pair, but the sheet should
+    # still say so. Only failures near this run count: the log keeps old ones.
+    if pairs:
+        stamps = [stamp_seconds(r["stamp"]) for r, _ in pairs]
+        for record in records:
+            if (not record["ok"]
+                    and min(stamps) - RUN_GAP <= stamp_seconds(record["stamp"])
+                    <= max(stamps) + RUN_GAP):
+                bosses.setdefault((record["encounterID"], record["boss"]),
+                                  {"instance": record["instance"]})
+
     forced = {}
     for name, variant in picks.items():
         hit = [boss for _, boss in bosses if normalise(boss) == normalise(name)]
@@ -1331,10 +1342,13 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
     for (encounter_id, boss), group in bosses.items():
         plates = [open_any(group[b]) if b in group else None
                   for b in ("magenta", "green")]
-        rgba, note = matte(*plates)
         key = art_key(boss)
         results, info, shown = {}, {}, []
-        for variant, im in candidates(rgba).items():
+        if plates == [None, None]:
+            rgba, note = None, "shot failed"
+        else:
+            rgba, note = matte(*plates)
+        for variant, im in (candidates(rgba) if rgba else {}).items():
             file = "%s-%s.png" % (key, variant)
             im.save(os.path.join(work_dir, file))
             measured = measure(im)
@@ -1345,15 +1359,23 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 "failed": failed,
                 "warnings": [rule for rule, _ in standard_warnings(measured)]}
             shown.append((variant, im, failed))
-        pick = choose(results, forced.get(boss))
+        override = forced.get(boss)
+        if override not in (None, "none") and override not in info:
+            sys.exit("--pick %s=%s: %s" % (boss, override, (
+                "available: %s" % ", ".join(info) if info else
+                "no candidates for this boss (%s), only none is possible" % note)))
+        pick = choose(results, override)
         edge = bool(info) and touches_edge(rgba.getchannel("A"))
         entries.append({"boss": boss, "instance": group["instance"],
                         "encounterID": encounter_id, "key": key, "pick": pick,
                         "matte": note, "touches_edge": edge, "candidates": info})
         # A plain hyphen: Pillow's default font draws an em dash as a box.
-        title = "%s (%s) - %s%s%s" % (
-            boss, group["instance"], note, ", touches edge" if edge else "",
-            ", needs the studio" if pick is None else "")
+        if rgba is None:
+            title = "%s (%s) - needs the studio (shot failed)" % (boss, group["instance"])
+        else:
+            title = "%s (%s) - %s%s%s" % (
+                boss, group["instance"], note, ", touches edge" if edge else "",
+                ", needs the studio" if pick is None else "")
         rows.append((title, pick, shown))
 
     sheet = os.path.join(work_dir, "sheet.png")
@@ -1402,28 +1424,43 @@ def wire_from_manifest(work_dir, data_root, images_dir):
                 sys.exit("%s has changed since the sheet was drawn -- run auto "
                          "again and look at the new sheet before wiring" % info["file"])
 
-    lines = []
+    # Every boss is checked before the first is written, so a refusal never
+    # leaves a run half wired: (line, None) for a boss left alone, otherwise
+    # (line, (source, target, data path, boss, key)) for one to write.
+    plan, problems = [], []
     for entry in manifest["bosses"]:
         boss, key, pick = entry["boss"], entry["key"], entry["pick"]
         if pick is None:
-            lines.append("%s: needs the studio, left alone" % boss)
+            plan.append(("%s: needs the studio, left alone" % boss, None))
+            continue
+        if pick not in entry["candidates"]:
+            problems.append("%s: picked %s, which has no candidate" % (boss, pick))
             continue
         found = find_encounter(data_root, boss, entry["encounterID"])
         if not found:
-            lines.append("%s: no encounter with id %d in the data files, left alone"
-                         % (boss, entry["encounterID"]))
+            problems.append("%s: no encounter with id %d in the data files"
+                            % (boss, entry["encounterID"]))
             continue
         path, body = found
         if boss not in manifest["forced"] and passes_already(body, images_dir):
-            lines.append("%s: already passes the standard, skipped (name it in "
-                         "--pick to replace it)" % boss)
+            plan.append(("%s: already passes the standard, skipped (name it in "
+                         "--pick to replace it)" % boss, None))
             continue
-        source = os.path.join(work_dir, entry["candidates"][pick]["file"])
-        shutil.copyfile(source, os.path.join(images_dir, "UIEJBoss%s.png" % key))
-        ok, why = wire(path, boss, key)
-        lines.append("%s -> UIEJBoss%s.png (%s)%s" % (
-            boss, key, pick, "" if ok else "; could not wire it up: %s" % why))
-    return lines
+        if not PORTRAIT_RE.search(body):
+            problems.append("%s: its data has no portrait line to repoint" % boss)
+            continue
+        plan.append(("%s -> UIEJBoss%s.png (%s)" % (boss, key, pick), (
+            os.path.join(work_dir, entry["candidates"][pick]["file"]),
+            os.path.join(images_dir, "UIEJBoss%s.png" % key), path, boss, key)))
+    if problems:
+        sys.exit("nothing wired:\n  %s" % "\n  ".join(problems))
+
+    for line, job in plan:
+        if job:
+            source, target, path, boss, key = job
+            shutil.copyfile(source, target)
+            wire(path, boss, key)
+    return [line for line, _ in plan]
 
 
 def cmd_auto(args):

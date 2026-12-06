@@ -730,6 +730,76 @@ class AutoTest(unittest.TestCase):
         with open(os.path.join(self.images, "UIEJBossOverseerWrex.png"), "rb") as fh:
             self.assertNotEqual(fh.read(), before)
 
+    def test_pick_of_a_variant_with_no_candidate_refuses(self):
+        for creature in (True, False):
+            with self.assertRaises(SystemExit) as caught:
+                self.auto(picks={"Tidemistress Ca'zass": "huge"}, creature=creature)
+            self.assertIn("huge", str(caught.exception))
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(picks={"Tidemistress Ca'zass": "loose"}, creature=False)
+        self.assertIn("no candidates", str(caught.exception))
+        # "none" needs no candidate
+        _, manifest = self.auto(picks={"Tidemistress Ca'zass": "none"}, creature=False)
+        self.assertIsNone(manifest["bosses"][0]["pick"])
+
+    def test_pick_names_the_available_variants(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(picks={"Tidemistress Ca'zass": "huge"})
+        for variant in mb.VARIANTS:
+            self.assertIn(variant, str(caught.exception))
+
+    def test_wire_validates_everything_before_writing(self):
+        bosses = ((3410, "Tidemistress Ca'zass"), (3403, "Overseer Wrex"))
+        _, manifest = self.auto(bosses)
+        # the second boss's encounter vanishes from the data
+        with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
+            fh.write(DATA.replace("encounterID = 3403", "encounterID = 1"))
+        with self.assertRaises(SystemExit) as caught:
+            self.wire()
+        self.assertIn("Overseer Wrex", str(caught.exception))
+        self.assertEqual(os.listdir(self.images), [])
+        self.assertNotIn("UIEJBossTidemistress", mb.read_text(self.data_file))
+
+    def test_wire_refuses_a_pick_with_no_candidate_file(self):
+        _, manifest = self.auto()
+        manifest["bosses"][0]["pick"] = "huge"
+        with open(os.path.join(self.work, "manifest.json"), "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh)
+        with self.assertRaises(SystemExit) as caught:
+            self.wire()
+        self.assertIn("Tidemistress Ca'zass", str(caught.exception))
+        self.assertEqual(os.listdir(self.images), [])
+
+    def test_wire_copies_nothing_when_the_data_has_no_portrait_line(self):
+        self.auto()
+        with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
+            fh.write(DATA.replace("\t\tportrait = 521744,\r\n", ""))
+        with self.assertRaises(SystemExit):
+            self.wire()
+        self.assertEqual(os.listdir(self.images), [])
+
+    def test_boss_whose_shots_failed_is_needs_the_studio(self):
+        # Wrex's two shots failed: logged, ok false, no screenshots
+        self.shoot(((3410, "Tidemistress Ca'zass"),))
+        text = saved_variables(((3410, "Tidemistress Ca'zass"),))
+        failed = saved_variables(((3403, "Overseer Wrex"),))
+        rows = failed[failed.index("\t\t{"):failed.rindex("\t},")].replace(
+            "[\"ok\"] = true", "[\"ok\"] = false").replace(
+            "120626_2130", "120626_2131")
+        with open(self.sv, "w", encoding="utf-8") as fh:
+            fh.write(text.replace("\t},\n}", rows + "\t},\n}"))
+        mb.run_auto(self.shots, self.sv, {}, self.work)
+        with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
+            manifest = json.load(fh)
+        entries = {e["boss"]: e for e in manifest["bosses"]}
+        self.assertEqual(sorted(entries), ["Overseer Wrex", "Tidemistress Ca'zass"])
+        wrex = entries["Overseer Wrex"]
+        self.assertIsNone(wrex["pick"])
+        self.assertEqual(wrex["candidates"], {})
+        self.assertEqual(wrex["matte"], "shot failed")
+        lines = self.wire()
+        self.assertIn("Overseer Wrex: needs the studio, left alone", lines)
+
     def test_wire_leaves_a_boss_needing_the_studio_alone(self):
         self.auto(creature=False)
         self.assertEqual(self.wire(), ["Tidemistress Ca'zass: needs the studio, left alone"])
