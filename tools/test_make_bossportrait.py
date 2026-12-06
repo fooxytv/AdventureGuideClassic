@@ -380,5 +380,84 @@ class MatteTest(unittest.TestCase):
         self.assertEqual(note, "green only")
 
 
+FIGURE_HEAD_TOP = 200
+FIGURE_CHIN = 350
+
+
+def figure(dx=0, dy=0, spike=True, narrow=False):
+    """A matted 800x1200 shot of a standing figure, as `matte` hands it on.
+
+    Head, shoulders broad from the neck down as a WoW model's are, arms at the
+    sides, two legs, and a 3-pixel spike above the head standing in for a horn,
+    antenna or spear tip. `narrow` gives sloping shoulders that never get wide
+    enough for the tighter targets. `dx`, `dy` move the figure, which is drawn
+    clipped by the shot.
+    """
+    im = Image.new("RGBA", (800, 1200), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    skin, cloth = (200, 160, 120, 255), (120, 90, 60, 255)
+
+    def box(x0, y0, x1, y1):
+        return (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+
+    if spike:
+        draw.rectangle(box(399, 100, 401, 199), fill=skin)
+    draw.ellipse(box(340, FIGURE_HEAD_TOP, 460, FIGURE_CHIN), fill=skin)
+    draw.rectangle(box(380, 340, 420, 370), fill=skin)
+    neck, chest = ((330, 470), (240, 560)) if narrow else ((250, 550), (200, 600))
+    draw.polygon([(neck[0] + dx, 360 + dy), (neck[1] + dx, 360 + dy),
+                  (chest[1] + dx, 480 + dy), (chest[0] + dx, 480 + dy)], fill=cloth)
+    draw.rectangle(box(chest[0], 480, chest[1] - 1, 750), fill=cloth)
+    draw.rectangle(box(280, 750, 379, 1150), fill=cloth)
+    draw.rectangle(box(420, 750, 519, 1150), fill=cloth)
+    return im
+
+
+class CandidatesTest(unittest.TestCase):
+    def test_head_top_ignores_thin_spike(self):
+        top = mb.head_top(figure().getchannel("A"), 8)
+        self.assertGreaterEqual(top, FIGURE_HEAD_TOP)
+        self.assertLessEqual(top, FIGURE_HEAD_TOP + 2)
+
+    def test_medium_candidate_meets_standard(self):
+        medium = mb.candidates(figure())["medium"]
+        self.assertEqual(mb.against_standard(mb.measure(medium)), [])
+
+    def test_variants_are_ordered(self):
+        got = mb.candidates(figure())
+        self.assertEqual(sorted(got), sorted(mb.VARIANTS))
+        widths = [mb.measure(got[v])["width"] for v in ("tight", "medium", "loose")]
+        self.assertGreater(widths[0], widths[1])
+        self.assertGreater(widths[1], widths[2])
+
+    def test_every_variant_is_cut_below_the_chin(self):
+        # a head fills a tight frame as wide as shoulders do, so a width
+        # search that reaches the head finds a crop across the face
+        for narrow in (False, True):
+            alpha = figure(narrow=narrow).getchannel("A")
+            for variant in mb.VARIANTS:
+                self.assertGreater(mb.bust_crop(alpha, variant)[3], FIGURE_CHIN,
+                                   (variant, narrow))
+
+    def test_crop_past_the_shot_is_transparent(self):
+        shot = figure(dx=-320)
+        crop = mb.bust_crop(shot.getchannel("A"), "medium")
+        self.assertLess(crop[0], 0)
+        out = mb.render_candidate(shot, crop)
+        self.assertEqual(out.size, (mb.WIDTH, mb.HEIGHT))
+        # the padding is clear, not a colour: only the shadow's faint edge
+        # may reach the left column
+        self.assertLess(max(out.getpixel((0, y))[3] for y in range(mb.HEIGHT)), 32)
+        self.assertGreater(out.getchannel("A").getbbox()[0], 0)
+
+    def test_empty_plate_gives_no_candidates(self):
+        self.assertEqual(mb.candidates(Image.new("RGBA", (800, 1200), (0, 0, 0, 0))), {})
+
+    def test_touching_edge_is_flagged(self):
+        self.assertTrue(mb.touches_edge(figure(dy=-FIGURE_HEAD_TOP, spike=False)
+                                        .getchannel("A")))
+        self.assertFalse(mb.touches_edge(figure().getchannel("A")))
+
+
 if __name__ == "__main__":
     unittest.main()

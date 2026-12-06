@@ -1023,6 +1023,154 @@ def matte(on_magenta, on_green):
     return keyed, "magenta only"
 
 
+# Framing a bust from a shot of the whole creature.
+#
+# The template's portraits are all busts: crown near the top, cut across the
+# chest, a little left of centre. What sets how tight a bust is, is how wide
+# the creature is where the bottom edge cuts it, so that is what the crop is
+# searched for, and three widths give three candidates to choose between.
+VARIANTS = ("tight", "medium", "loose")
+
+# Creature width on the bottom row (first to last solid pixel), measured from
+# UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width: lower quartile 63, median
+# 73, upper quartile 84.75. A tighter crop magnifies the creature, so it is
+# wider where it is cut.
+WIDTH_TARGET = {"tight": 85, "medium": 73, "loose": 63}
+
+# Where the template's layers put the crown and the middle: the medians of
+# `measure`'s top and centre_x over the same 60 layers, shadow included.
+TOP_TARGET = 6
+CENTRE_TARGET = 57
+
+# The shortest bust, as a share of the creature's height from its crown. A
+# creature whose shoulders slope never gets as wide as the tighter targets
+# below the neck, and searching on would cut across the face, where a head
+# fills a small frame as wide as shoulders fill a large one. A quarter of a
+# standing figure is about where the neck meets the shoulders.
+MIN_BUST_SHARE = 0.25
+
+
+def _solid(alpha):
+    """Mask (255 where set) of the creature, by the same alpha the standard uses."""
+    return alpha.point(lambda v: 255 if v > STANDARD_SOLID else 0)
+
+
+def head_top(alpha, min_run):
+    """The first row with a solid run of at least `min_run` pixels, or None.
+
+    Not simply the topmost solid row: a horn, antenna or spear tip stands above
+    the head and would frame the portrait round a sliver. A head is wide on its
+    second row already, so asking for a run loses nothing off the crown.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    band = solid.crop(box)
+    width = band.width
+    data = band.tobytes()
+    run = b"\xff" * min_run
+    for row in range(band.height):
+        if data.find(run, row * width, (row + 1) * width) >= 0:
+            return box[1] + row
+    return None
+
+
+def _row_widths(solid, box):
+    """{shot row: first-to-last solid width} for each row of `box`."""
+    band = solid.crop(box)
+    width = band.width
+    data = band.tobytes()
+    widths = {}
+    for row in range(band.height):
+        start, end = row * width, (row + 1) * width
+        first = data.find(b"\xff", start, end)
+        if first >= 0:
+            widths[box[1] + row] = data.rfind(b"\xff", start, end) - first + 1
+    return widths
+
+
+def bust_crop(alpha, variant):
+    """(x0, y0, x1, y1) of the 2:1 bust in shot pixels, or None for no creature.
+
+    The crop's top sits TOP_TARGET above the head (scaled to the crop), and its
+    height is searched so the creature's width on its bottom row, scaled to 128,
+    lands nearest WIDTH_TARGET[variant]. The box may run past the shot; the
+    renderer pads that with clear pixels.
+
+    The search runs from the crop that takes in the whole creature downwards
+    and stops at the first height that reaches the width. Searching every height
+    for the nearest would find a second answer on most creatures: a crop cut
+    across the face, where a head fills the frame as wide as shoulders do. The
+    first one reached from below is the chest, or for a creature wider than it
+    is tall -- a beast side on, a spider -- the legs, which is the template's
+    own framing of those. Nor does it go below MIN_BUST_SHARE of the creature,
+    for the creature that never gets that wide; it takes the nearest above
+    that, so a variant out of reach comes out the same as the next one.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    top = head_top(alpha, max(6, alpha.width // 100))
+    if top is None:
+        # specks and threads only: nothing a portrait could be framed on
+        return None
+    widths = _row_widths(solid, box)
+    target = WIDTH_TARGET[variant]
+
+    def crop_top(h):
+        return top - int(round(TOP_TARGET * h / float(HEIGHT)))
+
+    # Tall enough that the bottom row clears the creature's feet.
+    tallest = int((box[3] - top) * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
+    shortest = max(2, int((box[3] - top) * MIN_BUST_SHARE))
+    best = None
+    for h in range(tallest, shortest - 1, -1):
+        scaled = widths.get(crop_top(h) + h - 1, 0) * WIDTH / (2.0 * h)
+        if best is None or abs(scaled - target) < best[0]:
+            best = (abs(scaled - target), h)
+        if scaled >= target:
+            break
+    h = best[1]
+    y0 = crop_top(h)
+    # Centred on what is in the frame, not on the whole creature: a tail or an
+    # outstretched arm below the cut should not pull the bust sideways.
+    band = solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
+    middle = (band[0] + band[2]) / 2.0
+    x0 = int(round(middle - CENTRE_TARGET * 2 * h / float(WIDTH)))
+    return (x0, y0, x0 + 2 * h, y0 + h)
+
+
+def touches_edge(alpha):
+    """True when the creature runs off the shot, so the frame may have cut it."""
+    box = _solid(alpha).getbbox()
+    return bool(box) and (box[0] == 0 or box[1] == 0
+                          or box[2] == alpha.width or box[3] == alpha.height)
+
+
+def render_candidate(rgba, crop):
+    """The 128x64 portrait `crop` frames, with the drop shadow it ships with.
+
+    Pillow pads a crop past the image with zeros, which on RGBA is clear, so a
+    creature at the edge of the shot is framed as if the shot went on, empty.
+    """
+    im = rgba.convert("RGBA").crop(crop).resize((WIDTH, HEIGHT), Image.LANCZOS)
+    return add_shadow(im)
+
+
+def candidates(rgba):
+    """{variant: 128x64 portrait} for each of VARIANTS; {} when there is no creature."""
+    alpha = rgba.getchannel("A")
+    out = {}
+    for variant in VARIANTS:
+        crop = bust_crop(alpha, variant)
+        if crop is None:
+            return {}
+        out[variant] = render_candidate(rgba, crop)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
