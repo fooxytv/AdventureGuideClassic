@@ -314,7 +314,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 246931 },
 		overview = {
 			"Encounter details for this boss are not yet recorded. The client lists it, but no tactics have been confirmed for it.",
 		},

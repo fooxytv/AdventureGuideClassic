@@ -49,6 +49,69 @@ HAND_PICKED = {
     3303: ([130061], "Shade of the Archmage"),
     3310: ([130235], "Lyn the Ignored"),
     3311: ([145787], "Atrexis the Grave Knight"),
+    # From here on, read off Wowhead's Forever npc pages by hand (the displayId in
+    # each page's Links section), not seen in game. Fourteen were checked against
+    # another site's boss art, which names its files by display id; all agreed.
+    # Reading a display from an npc id in game fails on Forever, even for bosses
+    # the client has met, so this is the only source there is.
+    3312: ([130220], "Mana Wraith"),            # City of Dalaran
+    # Alcaz Prison
+    3403: ([7914], "Overseer Wrex"),
+    3410: ([4973], "Tidemistress Ca'zass"),
+    3418: ([2317], "Katerina the Cleaner"),
+    3415: ([140092], "The Questioner"),
+    3409: ([149885], "Blazeroar"),
+    # Blackmaw Hold
+    3315: ([140708], "Withermaw"),
+    3316: ([130432], "Impaan the Imprisoner"),
+    3327: ([130440], "Elder Shaman Bloodmane"),
+    3322: ([130427], "Bonesnout the Unbroken"),
+    3334: ([130447], "Varrox Bleakhoof"),
+    3323: ([130436], "Blackmaw Behemoth"),
+    3336: ([131644], "Unbound Spirit"),
+    # Krol'dok Stronghold
+    3450: ([141217], "Slavecrusher Grox"),
+    3452: ([141219], "Twilight Commander Zarmok"),
+    3453: ([141443], "Handler Ashka"),
+    3449: ([141215], "Nar'gurk"),
+    3451: ([141218], "Overseer Mugg"),
+    # The Shaper's Terrace
+    3498: ([142989], "Titanosaur"),
+    3499: ([143040], "Ravasaur Hunters"),
+    3500: ([144514], "Thunderhoof"),
+    3501: ([144511], "Venomridge"),
+    3507: ([144515], "Direhorn Matriarch"),
+    3503: ([143035], "Cinder"),
+    3504: ([143129], "King Op"),
+    3597: ([143122], "Snowtalon"),
+    3505: ([143063], "Bolt"),
+    3600: ([147098], "Vitrix"),
+    3502: ([143832], "Nanaya"),
+    # The Drowned City
+    3474: ([144475], "Zul'Alai"),
+    3475: ([144487], "Var'Taka"),
+    3476: ([142144], "Captain Dreadrise"),
+    3478: ([142245], "Deathless Guardians"),
+    3511: ([143898], "Primeval Elemental"),
+    3479: ([142286], "Min'loth the Serpent"),
+    # Ruins of Lordaeron
+    3353: ([144189], "Witherfang"),
+    3357: ([138667], "The Abandoned"),
+    3355: ([144188], "The Butcher"),
+    3354: ([144175], "Rath'mael"),
+    3408: ([139050], "Lordaeron Captain"),
+    3411: ([139455], "Viktor the Vile"),
+    3412: ([144170], "Bjork"),
+    # Excavation Site: Wetlands
+    3480: ([144209], "Saltspine"),
+    3481: ([144210], "Shadetooth"),
+    3644: ([9010], "Highland Horror"),
+    3482: ([144224], "Relic Guardian"),
+    # The Hall of Thanes
+    3493: ([142826], "Faldrim Anvilmar"),
+    3495: ([1070], "Infurnus"),                 # the encounter's name; npc 261316 may be Magmatus
+    3494: ([142840], "Plunder"),
+    3496: ([142837], "Durgen Dirgehammer"),
 }
 
 HEADER = """--[[
