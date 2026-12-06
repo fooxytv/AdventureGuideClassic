@@ -44,7 +44,7 @@ import sys
 from collections import deque
 from datetime import datetime
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blp2png import read_blp  # noqa: E402
@@ -859,6 +859,129 @@ def pair_shots(records, files):
     if lost or strays:
         raise ShotMismatch(lost, strays)
     return pairs
+
+
+# The two backdrops the studio shoots against. They differ by the full 255 in
+# every channel, so any colour the creature can have is told apart on at least
+# one of them -- which is the point of shooting it twice.
+MAGENTA = (255, 0, 255)
+GREEN = (0, 255, 0)
+
+# Keying one plate on its own uses the same tolerance `build` defaults to.
+PLATE_TOLERANCE = 32
+
+# Room left round the creature when work is cut down to it, so the flood has
+# backdrop to start from and the unmixing has backdrop to read.
+BOX_MARGIN = 8
+
+# Below this much coverage a pixel is backdrop that noise has tinted, and
+# dividing by so little alpha only turns that noise into colour.
+ALPHA_FLOOR = 0.02
+
+# Two keyed plates agree when their silhouettes differ by less than this share
+# of their union. Frozen animation leaves them identical to the pixel, so a
+# real mismatch is a creature that moved and is anything but marginal.
+AGREE_SHARE = 0.005
+AGREE_ALPHA = 16          # alpha above this counts as the creature being there
+
+# ImageMath.eval became unsafe_eval in Pillow 12; take whichever is there, as
+# `pixels` does for getdata.
+_math = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
+
+
+def creature_box(im, key, tolerance=PLATE_TOLERANCE):
+    """The box round everything in `im` that is not the backdrop, or None.
+
+    A 2560x1440 screenshot is mostly backdrop, and the keyer walks pixels in
+    Python, so all the slow work is done inside this box and pasted back.
+    """
+    rgb = im.convert("RGB")
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
+    off = ImageChops.add(ImageChops.add(r, g), b)
+    box = off.point(lambda v: 255 if v > tolerance * 3 else 0).getbbox()
+    if not box:
+        return None
+    w, h = im.size
+    return (max(0, box[0] - BOX_MARGIN), max(0, box[1] - BOX_MARGIN),
+            min(w, box[2] + BOX_MARGIN), min(h, box[3] + BOX_MARGIN))
+
+
+def single_plate(im, key, tolerance=PLATE_TOLERANCE):
+    """The creature keyed out of one plate, as RGBA the size of the plate."""
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    box = creature_box(im, key, tolerance)
+    if box:
+        keyed, _ = drop_background(im.convert("RGBA").crop(box), tolerance, key)
+        out.paste(keyed, box[:2])
+    return out
+
+
+def difference_matte(on_magenta, on_green):
+    """RGBA of the creature, recovered from the same shot over two backdrops.
+
+    A pixel is C = a*model + (1-a)*backdrop, so the two plates differ by exactly
+    (1-a) times the gap between the backdrops, whatever the model's colour: that
+    gives alpha even where the creature is translucent, which a keyer cannot do.
+    With alpha known the magenta plate is unmixed for colour.
+    """
+    mag = [band.convert("F") for band in on_magenta.convert("RGB").split()]
+    grn = [band.convert("F") for band in on_green.convert("RGB").split()]
+    gap = sum((m - g) ** 2 for m, g in zip(MAGENTA, GREEN)) ** 0.5
+    spread = _math("((mr - gr) ** 2 + (mg - gg) ** 2 + (mb - gb) ** 2) ** 0.5",
+                   mr=mag[0], mg=mag[1], mb=mag[2], gr=grn[0], gg=grn[1], gb=grn[2])
+    alpha = _math("convert(255 - d * k + 0.5, 'L')", d=spread, k=255 / gap)
+    # Divided by a floored copy, so no pixel divides by zero; the floor's own
+    # pixels are zeroed in the result, where there is no colour to recover.
+    floor = round(ALPHA_FLOOR * 255) + 1
+    divisor = ImageChops.lighter(alpha, Image.new("L", alpha.size, floor)).convert("F")
+    bands = [_math("convert((p * 255 - (255 - a) * k) / a + 0.5, 'L')",
+                   p=band, a=divisor, k=float(key))
+             for band, key in zip(mag, MAGENTA)]
+    alpha = alpha.point(lambda v: v if v >= floor else 0)
+    return Image.merge("RGBA", bands + [alpha])
+
+
+def plates_agree(on_magenta, on_green, tolerance=24):
+    """True when both plates show the creature in the same place.
+
+    Matting from two plates only holds if the creature did not move between
+    them; if it did, the difference reads the movement as translucency. Keying
+    each plate on its own and comparing the silhouettes is the check.
+    """
+    if on_magenta.size != on_green.size:
+        return False
+    # Presence, not opacity: a translucent creature keys fully opaque against
+    # one backdrop and half clear against the other, and that is the same
+    # silhouette, not a disagreement.
+    masks = [single_plate(im, key, tolerance).split()[3].point(
+                 lambda v: 255 if v > AGREE_ALPHA else 0)
+             for im, key in ((on_magenta, MAGENTA), (on_green, GREEN))]
+    differ = ImageChops.difference(*masks).histogram()[255]
+    union = ImageChops.lighter(*masks).histogram()[255]
+    return differ <= union * AGREE_SHARE
+
+
+def matte(on_magenta, on_green):
+    """(RGBA cut-out, note saying how it was made); either plate may be None.
+
+    Two plates that agree give the true matte. Otherwise one plate is keyed
+    alone -- the magenta one, unless the creature is purple enough that magenta
+    has bled into it, then the green.
+    """
+    if on_magenta is None and on_green is None:
+        sys.exit("no plate to matte")
+    if on_magenta is not None and on_green is not None:
+        if plates_agree(on_magenta, on_green):
+            return difference_matte(on_magenta, on_green), "two plates"
+    if on_magenta is None:
+        return single_plate(on_green, GREEN), "green only"
+    keyed = single_plate(on_magenta, MAGENTA)
+    mask = keyed.split()[3].point(lambda v: 255 if v > 128 else 0)
+    if on_green is not None and mask.getbbox():
+        r, g, b = ImageStat.Stat(keyed.convert("RGB"), mask).mean
+        if r > 150 and b > 150 and g < 100:
+            return single_plate(on_green, GREEN), "green only"
+    return keyed, "magenta only"
 
 
 def main():

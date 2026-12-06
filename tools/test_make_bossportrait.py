@@ -305,5 +305,56 @@ class PairShotsTest(unittest.TestCase):
                          [shot("120626_213005")])
 
 
+def plate(backdrop, colour=(255, 128, 0), shift=0, size=64, glass=(0, 255, 255)):
+    """A creature over `backdrop`: an opaque square beside a 50% cyan one.
+
+    `shift` moves the creature sideways, as a model that was not quite frozen
+    between the two shots would.
+    """
+    layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    draw.rectangle((10 + shift, 20, 25 + shift, 35), fill=colour + (255,))
+    draw.rectangle((38 + shift, 20, 53 + shift, 35), fill=glass + (128,))
+    return Image.alpha_composite(Image.new("RGBA", (size, size), backdrop + (255,)),
+                                 layer)
+
+
+class MatteTest(unittest.TestCase):
+    def test_difference_matte_recovers_alpha(self):
+        out = mb.difference_matte(plate(mb.MAGENTA), plate(mb.GREEN))
+        self.assertEqual(out.size, (64, 64))
+        self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
+        self.assertTrue(120 <= out.getpixel((45, 27))[3] <= 135)
+        self.assertLessEqual(out.getpixel((2, 2))[3], 5)
+        r, g, b, _ = out.getpixel((45, 27))
+        for got, want in zip((r, g, b), (0, 255, 255)):
+            self.assertLessEqual(abs(got - want), 8)
+
+    def test_plates_agree_and_disagree(self):
+        self.assertTrue(mb.plates_agree(plate(mb.MAGENTA), plate(mb.GREEN)))
+        self.assertFalse(mb.plates_agree(plate(mb.MAGENTA),
+                                         plate(mb.GREEN, shift=3)))
+
+    def test_matte_uses_both_plates_when_they_agree(self):
+        out, note = mb.matte(plate(mb.MAGENTA), plate(mb.GREEN))
+        self.assertEqual(note, "two plates")
+        self.assertTrue(120 <= out.getpixel((45, 27))[3] <= 135)
+
+    def test_matte_falls_back_when_plates_disagree(self):
+        out, note = mb.matte(plate(mb.MAGENTA), plate(mb.GREEN, shift=3))
+        self.assertEqual(note, "magenta only")
+        self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
+        purple = (190, 40, 230)
+        _, note = mb.matte(plate(mb.MAGENTA, purple, glass=purple),
+                           plate(mb.GREEN, purple, shift=3, glass=purple))
+        self.assertEqual(note, "green only")
+
+    def test_matte_with_one_plate(self):
+        _, note = mb.matte(plate(mb.MAGENTA), None)
+        self.assertEqual(note, "magenta only")
+        _, note = mb.matte(None, plate(mb.GREEN))
+        self.assertEqual(note, "green only")
+
+
 if __name__ == "__main__":
     unittest.main()
