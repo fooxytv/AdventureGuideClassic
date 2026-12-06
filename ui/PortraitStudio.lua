@@ -255,6 +255,9 @@ local function ApplyModel()
 	if displayId ~= studio.loadedDisplay then
 		studio.loadedDisplay = displayId
 		studio.poseIsSaved = LoadPose(displayId)
+		-- Cleared before the load is asked for and set again by OnModelLoaded,
+		-- so Shoot all can tell when the creature is really there.
+		studio.modelLoaded = false
 		studio.model:ClearModel()
 		studio.model:SetDisplayInfo(displayId)
 	end
@@ -707,6 +710,17 @@ end
 local SETTLE_DELAY = 1.0
 local STAMP_POLL = 0.1
 --[[
+	How long a boss's model may take to load before the run shoots it anyway.
+
+	SETTLE_DELAY counts from when the model has loaded, not from when it was asked
+	for: on a first visit nothing is cached, and textures arriving between the
+	magenta and green plates make two plates that do not match. The wait is capped
+	because OnModelLoaded does not always come -- two bosses in a row on the same
+	display id never reload -- and five seconds is well past a cold load from disk.
+]]
+local MODEL_LOAD_TIMEOUT = 5
+local MODEL_POLL = 0.1
+--[[
 	How long a plate may take to be written before the run gives up on it.
 
 	Longer than Shoot's five seconds, because a run cannot shrug a slow write off.
@@ -765,6 +779,19 @@ local function WhenSecondTurns(previous, callback)
 		return
 	end
 	C_Timer.After(STAMP_POLL, function() WhenSecondTurns(previous, callback) end)
+end
+
+-- callback once the model has loaded, the run is stopped, or MODEL_LOAD_TIMEOUT
+-- has passed, whichever is first.
+local function WhenModelLoaded(run, callback, waited)
+	waited = waited or 0
+	if studio.modelLoaded or run.cancelled or waited >= MODEL_LOAD_TIMEOUT then
+		callback()
+		return
+	end
+	C_Timer.After(MODEL_POLL, function()
+		WhenModelLoaded(run, callback, waited + MODEL_POLL)
+	end)
 end
 
 --[[
@@ -865,14 +892,22 @@ local function NextBoss(run)
 	studio.displayBox:SetText(tostring(SuggestedDisplay(boss)))
 	ApplyModel()
 	Refresh()
-	C_Timer.After(SETTLE_DELAY, function()
+	-- Loaded first, then settled, then frozen: the pause has to catch the
+	-- creature as it is drawn, not the empty frame it is loading into.
+	WhenModelLoaded(run, function()
 		if run.cancelled then
 			FinishRun(run)
 			return
 		end
-		Freeze(true)
-		Plate(run, boss, CHROMA_MAGENTA, function()
-			Plate(run, boss, CHROMA_GREEN, function() NextBoss(run) end)
+		C_Timer.After(SETTLE_DELAY, function()
+			if run.cancelled then
+				FinishRun(run)
+				return
+			end
+			Freeze(true)
+			Plate(run, boss, CHROMA_MAGENTA, function()
+				Plate(run, boss, CHROMA_GREEN, function() NextBoss(run) end)
+			end)
 		end)
 	end)
 end
@@ -880,9 +915,10 @@ end
 --[[
 	The Shoot all button: start a run, or stop the one going.
 
-	Stopping is never immediate. A shot already queued still lands and is logged,
-	and the run ends at the next point it checks -- so the log never holds a plate
-	whose file is missing because the run walked away from it.
+	Stopping is never immediate: the run ends at the next point it checks. A shot
+	still inside its shutter delay is called off and not logged; one already fired
+	is waited for and logged -- so the log never holds a plate whose file is
+	missing because the run walked away from it.
 ]]
 local function ShootAll()
 	if studio.run then
@@ -1126,7 +1162,10 @@ local function CreateStudio()
 		-- SetDisplayInfo zeroes the transform and finishes a frame later, so the
 		-- framing has to go on again once the model is actually there. Without
 		-- this the camera is aimed at a creature that has not loaded yet.
-		model:SetScript("OnModelLoaded", function() Frame() end)
+		model:SetScript("OnModelLoaded", function()
+			studio.modelLoaded = true
+			Frame()
+		end)
 	else
 		studio.supported = false
 	end
