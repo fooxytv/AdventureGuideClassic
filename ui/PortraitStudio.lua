@@ -59,13 +59,17 @@ local MODEL_SIZE = 512
 local MIN_ZOOM, MAX_ZOOM = 0.1, 6
 
 --[[
-	How much further back Shoot all stands than the pose being framed.
+	The camera distance Shoot all shoots every creature at.
 
 	A run is unattended, so nobody is there to frame each creature's head and
 	ribcage; make_bossportrait.py auto cuts its own bust candidates from the shot
-	instead, and for that it wants the whole creature with air around it. 1.6 is a
-	starting value, to be tuned in game -- a creature that still loses its wings
-	or tail at this wants it larger.
+	instead, and for that it wants the whole creature with air around it.
+
+	It is an absolute zoom, in the same units as the Zoom buttons, not a multiple
+	of the pose on screen: a run ignores saved and current poses alike, so every
+	creature is framed the same way and a bust pose tuned by hand cannot crop one.
+	1.6 is a starting value, to be tuned in game -- a creature that still loses
+	its wings or tail at this wants it larger.
 ]]
 local WIDE_ZOOM = 1.6
 
@@ -277,8 +281,8 @@ end
 	and a kodo alike. Forever's creatures have no measured height and fall back to
 	the neutral one, so they still need an eye on them.
 
-	During Shoot all the camera stands WIDE_ZOOM further back and the creature
-	faces the default way. That is done here rather than by the run, because the
+	During Shoot all the pose is set aside for a fixed one: WIDE_ZOOM, no lift, no
+	pan, the default facing. That is done here rather than by the run, because the
 	model reframes itself through this when it finishes loading: a framing set
 	anywhere else would be undone a frame later.
 ]]
@@ -293,8 +297,7 @@ Frame = function()
 		facing = studio.facing,
 	}
 	if studio.run then
-		preset.scale = studio.zoom * WIDE_ZOOM
-		preset.facing = 0
+		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = 0 }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
 	studio.modelHeight = height
@@ -308,7 +311,7 @@ Frame = function()
 		if model.SetPortraitZoom then model:SetPortraitZoom(0) end
 		if model.SetCamDistanceScale then model:SetCamDistanceScale(preset.scale) end
 		if model.SetPosition then
-			model:SetPosition(0, studio.side, studio.height)
+			model:SetPosition(0, preset.y, preset.z)
 		end
 	end
 	if model.SetFacing then model:SetFacing(preset.facing) end
@@ -379,8 +382,13 @@ local function SelectCurrent()
 	Refresh()
 end
 
+--[[
+	Every control that picks a boss or moves the pose does nothing during Shoot
+	all. The panel comes back between plates, and a press then would change the
+	creature or the framing between its magenta and green plates.
+]]
 local function Step(delta)
-	if #studio.bosses == 0 then return end
+	if studio.run or #studio.bosses == 0 then return end
 	studio.index = studio.index + delta
 	if studio.index < 1 then studio.index = #studio.bosses end
 	if studio.index > #studio.bosses then studio.index = 1 end
@@ -400,6 +408,7 @@ local function InstanceNames()
 end
 
 local function JumpToInstance(name)
+	if studio.run then return end
 	for i, boss in ipairs(studio.bosses) do
 		if boss.instance == name then
 			studio.index = i
@@ -444,8 +453,10 @@ local function InitEncounterDropdown()
 			info.value = i
 			info.checked = (i == studio.index)
 			info.func = function(button)
-				studio.index = button.value
-				SelectCurrent()
+				if not studio.run then
+					studio.index = button.value
+					SelectCurrent()
+				end
 				CloseDropDownMenus()
 			end
 			UIDropDownMenu_AddButton(info)
@@ -490,6 +501,9 @@ local SHOT_TIMEOUT = 5
 	logs it, because a plate that was never saved has no file for the tool to find
 	and must not be paired with whichever one comes next. A timeout counts as not
 	written.
+
+	timeout, if given, replaces SHOT_TIMEOUT. Shoot all passes a longer one: see
+	RUN_SHOT_TIMEOUT.
 ]]
 local shotWaiter = CreateFrame("Frame")
 shotWaiter:SetScript("OnEvent", function(self, event)
@@ -497,7 +511,7 @@ shotWaiter:SetScript("OnEvent", function(self, event)
 end)
 Compat.RegisterEvents(shotWaiter, "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED")
 
-local function AfterShot(callback)
+local function AfterShot(callback, timeout)
 	local done = false
 	local function finish(ok)
 		if done then return end
@@ -506,7 +520,7 @@ local function AfterShot(callback)
 		callback(ok == true)
 	end
 	shotWaiter.callback = finish
-	C_Timer.After(SHOT_TIMEOUT, finish)
+	C_Timer.After(timeout or SHOT_TIMEOUT, finish)
 end
 
 -- True only if the client kept the value, so an unsupported format is skipped.
@@ -555,13 +569,17 @@ end
 	written once.
 
 	beforeFire, if given, runs on the line before Screenshot -- Shoot all reads the
-	clock there, so its stamp and the file's name agree. afterWritten runs once the
-	file is saved, failed or timed out, with whether it was written and the Restore
-	that brings the controls back; it decides when to call that. On a client with
-	no timer or no CVars the controls come back on their own and afterWritten is
-	never called, which is why Shoot all refuses to start there.
+	clock there, so its stamp and the file's name agree. Returning false from it
+	calls the shot off: the controls come back, nothing fires and afterWritten is
+	not called. That is for a run stopped inside the shutter delay, when the
+	studio may already be closed and the format put back. afterWritten runs once
+	the file is saved, failed or timed out, with whether it was written and the
+	Restore that brings the controls back; it decides when to call that. On a
+	client with no timer or no CVars the controls come back on their own and
+	afterWritten is never called, which is why Shoot all refuses to start there.
+	timeout goes to AfterShot.
 ]]
-local function Expose(beforeFire, afterWritten)
+local function Expose(beforeFire, afterWritten, timeout)
 	local guideWasShown = studio.guide and studio.guide:IsShown()
 	studio.controls:Hide()
 	if studio.guide then studio.guide:Hide() end
@@ -573,7 +591,10 @@ local function Expose(beforeFire, afterWritten)
 	end
 
 	local function Fire()
-		if beforeFire then beforeFire() end
+		if beforeFire and beforeFire() == false then
+			Restore()
+			return
+		end
 		if _G.Screenshot then _G.Screenshot() end
 		if not (C_Timer and C_Timer.After) then
 			Restore()
@@ -583,7 +604,7 @@ local function Expose(beforeFire, afterWritten)
 			C_Timer.After(RESTORE_DELAY, Restore)
 			return
 		end
-		AfterShot(function(ok) afterWritten(ok, Restore) end)
+		AfterShot(function(ok) afterWritten(ok, Restore) end, timeout)
 	end
 
 	if C_Timer and C_Timer.After then
@@ -685,6 +706,19 @@ end
 ]]
 local SETTLE_DELAY = 1.0
 local STAMP_POLL = 0.1
+--[[
+	How long a plate may take to be written before the run gives up on it.
+
+	Longer than Shoot's five seconds, because a run cannot shrug a slow write off.
+	A plate that times out and is then written late leaves a file the log calls
+	failed, and its late SCREENSHOT_SUCCEEDED would answer the *next* plate's wait,
+	putting every record after it one file out. So the first failure stops the run
+	(see Plate), and a timeout set too short would stop runs that were only slow.
+	A full-screen 4K TGA is around 33MB; fifteen seconds is well past what writing
+	that takes on any disk this is likely to run on, and costs nothing when the
+	file is quick.
+]]
+local RUN_SHOT_TIMEOUT = 15
 local STAMP_FORMAT = "%m%d%y_%H%M%S"
 local CHROMA_MAGENTA, CHROMA_GREEN = 1, 2
 
@@ -745,19 +779,32 @@ local function FinishRun(run)
 	studio.shootAllButton:SetText("Shoot all")
 	ApplyModel()
 	Refresh()
-	print(("|cff66ff66[AGC]|r %s: %d shot, %d skipped, %d failed -- then /reload "
-		.. "and copy Screenshots and SavedVariables to the NAS."):format(
+	print(("|cff66ff66[AGC]|r %s: %d plates shot, %d bosses skipped, %d plates "
+		.. "failed -- then /reload and copy Screenshots and SavedVariables to the "
+		.. "NAS."):format(
 		run.cancelled and "Shoot all stopped" or "Shoot all done",
 		run.shot, run.skipped, run.failed))
 end
 
--- One plate of one boss on one backdrop, logged, then nextStep.
+--[[
+	One plate of one boss on one backdrop, logged, then nextStep.
+
+	Two ways out besides nextStep, both ending the run:
+
+	- Stopped inside the shutter delay. The studio may already be closed and the
+	  format put back, so a shot fired now would be a JPEG of the game world
+	  logged as a TGA plate. It is called off instead, and nothing is logged.
+	- A plate not written. It is logged as failed and the run stops there: if the
+	  file turns up late, its event would otherwise answer the next plate's wait
+	  and put every record after it one file out.
+]]
 local function Plate(run, boss, chroma, nextStep)
 	if run.cancelled then
 		FinishRun(run)
 		return
 	end
 	SetChroma(chroma)
+	local backdrop = chroma == CHROMA_GREEN and "green" or "magenta"
 	WhenSecondTurns(run.lastSecond, function()
 		if run.cancelled then
 			FinishRun(run)
@@ -765,6 +812,11 @@ local function Plate(run, boss, chroma, nextStep)
 		end
 		local stamp, display
 		Expose(function()
+			if run.cancelled or not studio:IsShown() then
+				run.cancelled = true
+				FinishRun(run)
+				return false
+			end
 			stamp = date(STAMP_FORMAT)
 			display = studio.loadedDisplay
 		end, function(ok, Restore)
@@ -779,13 +831,21 @@ local function Plate(run, boss, chroma, nextStep)
 					boss = boss.name,
 					instance = boss.instance,
 					display = display,
-					backdrop = chroma == CHROMA_GREEN and "green" or "magenta",
+					backdrop = backdrop,
 					ok = ok,
 				}
 			end
-			if ok then run.shot = run.shot + 1 else run.failed = run.failed + 1 end
+			if not ok then
+				run.failed = run.failed + 1
+				run.cancelled = true
+				print(("|cffff5555[AGC]|r the %s plate of %s was not written; "
+					.. "stopping the run there."):format(backdrop, boss.name))
+				FinishRun(run)
+				return
+			end
+			run.shot = run.shot + 1
 			nextStep()
-		end)
+		end, RUN_SHOT_TIMEOUT)
 	end)
 end
 
@@ -999,6 +1059,7 @@ end
 	box's centre is cropped with air on its left and loses height to keep it.
 ]]
 local function Nudge(field, delta)
+	if studio.run then return end -- see Step
 	local step = IsShiftKeyDown() and 5 or 1
 	if field == "zoom" then
 		studio.zoom = math.max(MIN_ZOOM, math.min(MAX_ZOOM,
@@ -1133,8 +1194,9 @@ local function CreateStudio()
 	box:SetNumeric(true)
 	box:SetScript("OnTextChanged", function(_, userInput)
 		-- Refresh as well as ApplyModel: typing a display id can restore a pose,
-		-- and the readout is where that shows.
-		if userInput then ApplyModel() Refresh() end
+		-- and the readout is where that shows. Ignored during Shoot all, as Step is;
+		-- the run puts each boss's own id back in the box.
+		if userInput and not studio.run then ApplyModel() Refresh() end
 	end)
 	box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
@@ -1158,6 +1220,7 @@ local function CreateStudio()
 	]]
 	studio.scopeButton = AddButton(controls, "All bosses", 86, "TOPLEFT", 12, -142,
 		function()
+			if studio.run then return end -- see Step
 			studio.onlyNeedingArt = not studio.onlyNeedingArt
 			component.Rebuild()
 		end)
@@ -1177,6 +1240,8 @@ local function CreateStudio()
 
 	studio.chromaButton = AddButton(controls, "Magenta", 76, "TOPLEFT", 350, -90,
 		function()
+			-- During Shoot all the run owns the backdrop, and puts this one back.
+			if studio.run then return end
 			SetChroma((studio.chroma % #CHROMA) + 1)
 		end)
 
