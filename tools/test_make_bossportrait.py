@@ -413,7 +413,81 @@ def figure(dx=0, dy=0, spike=True, narrow=False):
     return im
 
 
+def shape(size, draw_it):
+    """A matted shot of `size` with whatever `draw_it(draw, colour)` draws."""
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    draw_it(ImageDraw.Draw(im), (90, 60, 40, 255))
+    return im
+
+
+def robe():
+    """A robed caster: a round head over a robe that widens to the hem."""
+    def draw_it(draw, c):
+        draw.ellipse((540, 200, 660, 350), fill=c)
+        draw.polygon([(500, 340), (700, 340), (1100, 1150), (100, 1150)], fill=c)
+    return shape((1200, 1200), draw_it)
+
+
+def serpent():
+    """A serpent reared up: a head on a long body no wider than itself."""
+    def draw_it(draw, c):
+        draw.ellipse((330, 200, 470, 330), fill=c)
+        draw.rectangle((360, 320, 439, 1150), fill=c)
+    return shape((800, 1200), draw_it)
+
+
+def spider():
+    """A spider: a small body, legs arching above it and spreading wide."""
+    def draw_it(draw, c):
+        draw.ellipse((700, 500, 1000, 700), fill=c)
+        for knee, foot in (((550, 250), (150, 950)), ((620, 300), (300, 950)),
+                           ((1050, 250), (1450, 950)), ((980, 300), (1300, 950))):
+            draw.line([(850, 600), knee, foot], fill=c, width=24)
+    return shape((1600, 1000), draw_it)
+
+
+def beast():
+    """A four-legged beast side on, head raised at the front, tail behind."""
+    def draw_it(draw, c):
+        draw.ellipse((300, 400, 1300, 800), fill=c)
+        draw.polygon([(1200, 460), (1400, 250), (1500, 280), (1350, 600)], fill=c)
+        draw.ellipse((1420, 200, 1600, 330), fill=c)
+        for x in (360, 500, 1050, 1180):
+            draw.rectangle((x, 700, x + 70, 1150), fill=c)
+        draw.polygon([(300, 500), (100, 700), (120, 720), (320, 550)], fill=c)
+    return shape((1700, 1200), draw_it)
+
+
 class CandidatesTest(unittest.TestCase):
+    def assertThreeDistinctBusts(self, shot):
+        alpha = shot.getchannel("A")
+        crops = [mb.bust_crop(alpha, v) for v in ("tight", "medium", "loose")]
+        heights = [y1 - y0 for _, y0, _, y1 in crops]
+        self.assertLess(heights[0], heights[1], crops)
+        self.assertLess(heights[1], heights[2], crops)
+
+    def test_robe_and_serpent_give_three_distinct_busts(self):
+        # each widens downwards or never widens, so no width target is met
+        # before the floor, and every variant used to fall to the same crop
+        self.assertThreeDistinctBusts(robe())
+        self.assertThreeDistinctBusts(serpent())
+
+    def test_robe_medium_meets_standard(self):
+        medium = mb.candidates(robe())["medium"]
+        self.assertEqual(mb.against_standard(mb.measure(medium)), [])
+
+    def test_spider_gives_three_distinct_busts(self):
+        # its legs are wider than every crop, so every target is met at once
+        self.assertThreeDistinctBusts(spider())
+
+    def test_wide_shapes_give_candidates(self):
+        for shot in (beast(), spider()):
+            got = mb.candidates(shot)
+            self.assertEqual(sorted(got), sorted(mb.VARIANTS))
+            for im in got.values():
+                self.assertEqual(im.size, (mb.WIDTH, mb.HEIGHT))
+                self.assertIsNotNone(im.getchannel("A").getbbox())
+
     def test_head_top_ignores_thin_spike(self):
         top = mb.head_top(figure().getchannel("A"), 8)
         self.assertGreaterEqual(top, FIGURE_HEAD_TOP)

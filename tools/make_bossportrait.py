@@ -1049,6 +1049,23 @@ CENTRE_TARGET = 57
 # standing figure is about where the neck meets the shoulders.
 MIN_BUST_SHARE = 0.25
 
+# Bust heights, as a share of the creature's height from its crown, for the
+# shapes the width search cannot tell apart. A robe widens all the way to the
+# hem and a reared serpent never widens, so no target is met above the floor;
+# a spider's legs are wider than any crop, so every target is met at once.
+# Either way the three variants would be the same picture.
+#
+# The template's busts put the head in the top third of the frame and end at
+# the chest, so a frame is about three heads tall. A head is a sixth to an
+# eighth of a standing figure (WoW models run large-headed), so three heads is
+# 0.4-0.5 of it: medium takes the lower end, loose the upper, and tight cuts at
+# the shoulders, just above the floor.
+BUST_SHARE = {"tight": 0.3, "medium": 0.4, "loose": 0.5}
+
+# Two searched variants closer than this share of the looser one's height are
+# one picture, and the bust heights are used instead.
+DISTINCT_SHARE = 0.05
+
 
 def _solid(alpha):
     """Mask (255 where set) of the creature, by the same alpha the standard uses."""
@@ -1104,9 +1121,11 @@ def bust_crop(alpha, variant):
     across the face, where a head fills the frame as wide as shoulders do. The
     first one reached from below is the chest, or for a creature wider than it
     is tall -- a beast side on, a spider -- the legs, which is the template's
-    own framing of those. Nor does it go below MIN_BUST_SHARE of the creature,
-    for the creature that never gets that wide; it takes the nearest above
-    that, so a variant out of reach comes out the same as the next one.
+    own framing of those. Nor does it go below MIN_BUST_SHARE of the creature.
+
+    When a target is out of reach, or two variants land on the same crop, all
+    three take BUST_SHARE of the creature's height instead, so the three
+    candidates are always three different pictures.
     """
     solid = _solid(alpha)
     box = solid.getbbox()
@@ -1117,22 +1136,32 @@ def bust_crop(alpha, variant):
         # specks and threads only: nothing a portrait could be framed on
         return None
     widths = _row_widths(solid, box)
-    target = WIDTH_TARGET[variant]
+    height = box[3] - top
 
     def crop_top(h):
         return top - int(round(TOP_TARGET * h / float(HEIGHT)))
 
-    # Tall enough that the bottom row clears the creature's feet.
-    tallest = int((box[3] - top) * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
-    shortest = max(2, int((box[3] - top) * MIN_BUST_SHARE))
-    best = None
-    for h in range(tallest, shortest - 1, -1):
-        scaled = widths.get(crop_top(h) + h - 1, 0) * WIDTH / (2.0 * h)
-        if best is None or abs(scaled - target) < best[0]:
-            best = (abs(scaled - target), h)
-        if scaled >= target:
-            break
-    h = best[1]
+    def search(target):
+        """(crop height, whether the target width was reached)."""
+        # Tall enough that the bottom row clears the creature's feet.
+        tallest = int(height * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
+        best = None
+        for h in range(tallest, max(2, int(height * MIN_BUST_SHARE)) - 1, -1):
+            scaled = widths.get(crop_top(h) + h - 1, 0) * WIDTH / (2.0 * h)
+            if best is None or abs(scaled - target) < best[0]:
+                best = (abs(scaled - target), h)
+            if scaled >= target:
+                return best[1], True
+        return best[1], False
+
+    found = [search(WIDTH_TARGET[v]) for v in VARIANTS]
+    distinct = all(reached for _, reached in found) and all(
+        tighter < looser * (1 - DISTINCT_SHARE)
+        for (tighter, _), (looser, _) in zip(found, found[1:]))
+    if distinct:
+        h = found[VARIANTS.index(variant)][0]
+    else:
+        h = max(2, int(round(height * BUST_SHARE[variant])))
     y0 = crop_top(h)
     # Centred on what is in the frame, not on the whole creature: a tail or an
     # outstretched arm below the cut should not pull the bust sideways.
