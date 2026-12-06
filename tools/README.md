@@ -315,11 +315,53 @@ python tools/make_bossportrait.py batch shots/ --wire   # do the lot
 python tools/make_bossportrait.py build shot.png LynTheIgnored
 python tools/make_bossportrait.py build shot.png LynTheIgnored --tolerance 40 --erode 2
 python tools/make_bossportrait.py check images/UIEJBossLynTheIgnored.png --key 242,0,242
+python tools/make_bossportrait.py check --all           # every portrait, one line each
 ```
 
 `check` measures the three things that go wrong without looking wrong: backdrop
 left in the picture, a creature too thin to read, and art sitting behind the boss
-name. Run it on anything built from a screenshot.
+name. It also tests the portrait against the standard below and exits 1 if it
+misses, with a `[fail]` line per rule naming the measured value and the allowed
+range. Run it on anything built from a screenshot.
+
+### The standard, from UI-EJ-TEMPLATE.psd
+
+The template is the maintainer's Photoshop file (kept on the NAS at
+`//192.168.1.166/Public/portraits`). It is a 128x64 canvas with **no guides**; what
+it holds is one layer per portrait placed by hand -- 60 of them, each a model
+exported from the game with its background removed, then sized and positioned on
+the canvas. 53 of the shipped PNGs match a layer pixel for pixel. So the standard
+is how those layers sit on the canvas, not a rule anyone wrote down.
+
+Measured the way `check` measures a PNG: pixels with alpha above 128, after the
+drop shadow every shipped portrait carries. Each limit is the template's own
+extreme across all 60 layers, so every placed portrait passes and nothing tighter
+is asked.
+
+| Rule | Measures | Allowed | Template range (60 layers) |
+|---|---|---|---|
+| top | top row of the creature | <= 19 | 0-19, median 6; 16 layers run off the top |
+| bottom | bottom row | >= 62 | 64 on every layer: always a bust cut off by the edge; 2 short allowed because portraits cut from retail art stop a pixel or two above it |
+| width | creature width | >= 58 | 58-128, median 88 |
+| left margin | empty columns on the left | <= 25 | 0-25 |
+| centre | centre of the creature's box, x | 42-67 | 42.5-66.5, median 57 |
+| coverage | % of the 128x64 canvas that is creature | >= 23 | 23.4-62.1, median 37.7; the low end is the two goblins |
+| flat top (warning only) | longest straight run on the top row, when that row is below y 0 | <= 16 | 1-16 |
+
+What the template is telling the artist: frame the head and shoulders, not the
+body. Crown in the top third, chest running off the bottom edge, at least half the
+canvas wide, and sitting left of the middle because the boss name is drawn over
+the right-hand side (the `[warn]` about the name strip still covers x 109 on).
+
+Two failures it cannot measure. A head cut off at the neck still has a top row
+and a width; Unstable Sentinel fails only because what is left sits one row too
+low. A pale fringe from a white backdrop cannot be told apart from light hair by
+pixel colour -- the template's blonde layers have more light edge pixels than
+Arcane Anomaly's fringe -- so that one still needs eyes.
+
+`flat top` is the weakest rule: a long straight edge on the top row is what a cut
+looks like, but horizontal arms or a throne back measure the same way. So it is
+printed as a `[warn]` and never fails a portrait or the exit code; look at the art.
 
 ### Shooting one yourself, start to finish
 

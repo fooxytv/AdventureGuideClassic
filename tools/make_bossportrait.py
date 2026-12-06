@@ -384,13 +384,107 @@ def cmd_build(args):
 NAME_STARTS_AT = 109
 THIN = 25.0
 
+#--------------------------------------------------------------------------
+# The standard: what UI-EJ-TEMPLATE.psd says a portrait looks like.
+#
+# The template is the maintainer's Photoshop file, a 128x64 canvas with one
+# layer per hand-placed portrait -- 60 of them, from which 53 of the shipped
+# PNGs were saved. It carries no guides; the standard is how those layers sit
+# on the canvas, measured the way `measure` measures a PNG (alpha > 128, after
+# the drop shadow every shipped portrait has). Each limit is the template's own
+# extreme, so every portrait placed on it passes and nothing tighter is asked.
+# tools/README.md has the table and where each number comes from.
+#
+# Every placed portrait is a bust cut off by the bottom edge, its crown in the
+# top third, filling at least 58 across with no more than 25 empty on the left,
+# centred left of the middle because the boss name sits over the right.
+#--------------------------------------------------------------------------
+
+STANDARD_SOLID = 128      # alpha above this counts as the creature
+STANDARD = (
+    # rule,         measurement, low,   high,  what it means
+    ("top",         "top",       None,  19,    "crown in the top third"),
+    # 62, not 64: portraits cut from retail art often stop a pixel or two short.
+    ("bottom",      "bottom",    62,    None,  "cut off by the bottom edge"),
+    ("width",       "width",     58,    None,  "wide enough to read"),
+    ("left margin", "left",      None,  25,    "no wide empty margin on the left"),
+    ("centre",      "centre_x",  42,    67,    "centred a little left of middle"),
+    ("coverage",    "coverage",  23.0,  None,  "% of the canvas that is creature"),
+)
+
+# Reported but never failed: arms or a throne back measure the same as a cut.
+STANDARD_WARNINGS = (
+    ("flat top",    "top_run",   None,  16,    "longest straight run on the top row"),
+)
+
+
+def measure(im):
+    """The numbers the standard is written in, for one 128x64 portrait.
+
+    `top_run` is the longest unbroken stretch of the subject's topmost row: a
+    head is round, so a long straight edge there is a cut across the model. It
+    is 0 when the model runs off the top of the canvas, which the template does
+    often and on purpose.
+    """
+    alpha = im.getchannel("A")
+    solid = alpha.point(lambda v: 255 if v > STANDARD_SOLID else 0)
+    m = {"size": im.size}
+    box = solid.getbbox()
+    if not box:
+        return m
+    x0, y0, x1, y1 = box
+    values = list(pixels(solid))
+    top_run = run = 0
+    if y0 > 0:
+        for v in values[y0 * im.width:(y0 + 1) * im.width]:
+            run = run + 1 if v else 0
+            top_run = max(top_run, run)
+    m.update(top=y0, bottom=y1, left=x0, width=x1 - x0,
+             centre_x=(x0 + x1) / 2.0, top_run=top_run,
+             coverage=100.0 * sum(1 for v in values if v) / len(values))
+    return m
+
+
+def _outside(m, rules):
+    """[(rule, message)] for every rule in `rules` the measurements miss."""
+    missed = []
+    for rule, field, low, high, meaning in rules:
+        value = m[field]
+        if (low is None or value >= low) and (high is None or value <= high):
+            continue
+        allowed = ("%g-%g" % (low, high) if low is not None and high is not None
+                   else ">= %g" % low if low is not None else "<= %g" % high)
+        missed.append((rule, "%s %g, allowed %s (%s)" % (
+            field, round(value, 1), allowed, meaning)))
+    return missed
+
+
+def against_standard(m):
+    """[(rule, message)] for every rule the measurements miss."""
+    if m["size"] != (WIDTH, HEIGHT):
+        return [("size", "%dx%d, wants %dx%d" % (m["size"] + (WIDTH, HEIGHT)))]
+    if "top" not in m:
+        return [("empty", "nothing in it above alpha %d" % STANDARD_SOLID)]
+    return _outside(m, STANDARD)
+
+
+def standard_warnings(m):
+    """[(rule, message)] for the warning-only rules the measurements miss."""
+    if m["size"] != (WIDTH, HEIGHT) or "top" not in m:
+        return []
+    return _outside(m, STANDARD_WARNINGS)
+
 
 def check(path, key):
+    """([report lines], [(rule, message)]) for one portrait."""
     im = open_any(path)
+    measured = measure(im)
+    failures = against_standard(measured)
+    warnings = standard_warnings(measured)
     alpha = im.getchannel("A")
     box = alpha.getbbox()
     if not box:
-        return ["%s: nothing in it at all" % os.path.basename(path)]
+        return ["%s: nothing in it at all" % os.path.basename(path)], failures
 
     values = list(pixels(alpha))
     solid = sum(1 for v in values if v >= 200)
@@ -421,9 +515,13 @@ def check(path, key):
         lines.append("  [warn] %.0f%% of the strip behind the boss name is drawn; "
                      "lower --height to narrow it, then --centre-x to move it "
                      "left" % under)
+    for rule, message in warnings:
+        lines.append("  [warn] %s: %s" % (rule, message))
+    for rule, message in failures:
+        lines.append("  [fail] %s: %s" % (rule, message))
     if len(lines) == 1:
         lines.append("  nothing to report")
-    return lines
+    return lines, failures
 
 
 def cmd_check(args):
@@ -433,9 +531,32 @@ def cmd_check(args):
         if len(parts) != 3 or not all(p.strip().isdigit() for p in parts):
             sys.exit("--key wants three numbers, r,g,b")
         key = tuple(int(p) for p in parts)
-    for path in args.portraits:
-        for line in check(path, key):
-            print(line)
+    paths = list(args.portraits)
+    if args.all:
+        paths += sorted(glob.glob(os.path.join(AG_ROOT, "images", "UIEJBoss*.png")))
+    if not paths:
+        sys.exit("name a portrait, or pass --all for every one in images/")
+
+    failed = 0
+    for path in paths:
+        lines, failures = check(path, key)
+        failed += bool(failures)
+        if args.all:
+            # One row each: sixty-odd full reports is more than anyone reads.
+            name = os.path.basename(path)[:-4]
+            if name.startswith("UIEJBoss"):
+                name = name[len("UIEJBoss"):]
+            warned = standard_warnings(measure(open_any(path)))
+            print("%-28s %s  %s" % (name, "FAIL" if failures else "pass",
+                                    ", ".join([rule for rule, _ in failures] +
+                                              ["[warn] %s" % rule for rule, _ in warned])))
+        else:
+            for line in lines:
+                print(line)
+    if len(paths) > 1:
+        print("\n%d of %d meet the standard" % (len(paths) - failed, len(paths)))
+    if failed:
+        sys.exit(1)
 
 
 # The id every boss with no art of its own carries.
@@ -581,8 +702,11 @@ def main():
     b.add_argument("--dry-run", action="store_true")
     b.set_defaults(func=cmd_build)
 
-    c = sub.add_parser("check", help="measure a finished portrait")
-    c.add_argument("portraits", nargs="+", help="images/UIEJBoss<Name>.png")
+    c = sub.add_parser("check", help="measure a finished portrait against the "
+                                     "standard; exits 1 if any misses it")
+    c.add_argument("portraits", nargs="*", help="images/UIEJBoss<Name>.png")
+    c.add_argument("--all", action="store_true",
+                   help="check every images/UIEJBoss*.png, one line each")
     c.add_argument("--key", metavar="R,G,B",
                    help="the backdrop it was shot against, so leftovers of it "
                         "can be counted -- 242,0,242 for magenta, 0,242,0 for green")
