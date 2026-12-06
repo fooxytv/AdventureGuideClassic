@@ -305,7 +305,8 @@ class PairShotsTest(unittest.TestCase):
                          [shot("120626_213005")])
 
 
-def plate(backdrop, colour=(255, 128, 0), shift=0, size=64, glass=(0, 255, 255)):
+def plate(backdrop, colour=(255, 128, 0), shift=0, size=64, glass=(0, 255, 255),
+          halo=False):
     """A creature over `backdrop`: an opaque square beside a 50% cyan one.
 
     `shift` moves the creature sideways, as a model that was not quite frozen
@@ -313,6 +314,9 @@ def plate(backdrop, colour=(255, 128, 0), shift=0, size=64, glass=(0, 255, 255))
     """
     layer = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(layer)
+    if halo:
+        # about 10% opaque: faint enough for a keyer to clear on one plate
+        draw.rectangle((6 + shift, 16, 57 + shift, 39), fill=(0, 255, 255, 26))
     draw.rectangle((10 + shift, 20, 25 + shift, 35), fill=colour + (255,))
     draw.rectangle((38 + shift, 20, 53 + shift, 35), fill=glass + (128,))
     return Image.alpha_composite(Image.new("RGBA", (size, size), backdrop + (255,)),
@@ -334,6 +338,26 @@ class MatteTest(unittest.TestCase):
         self.assertTrue(mb.plates_agree(plate(mb.MAGENTA), plate(mb.GREEN)))
         self.assertFalse(mb.plates_agree(plate(mb.MAGENTA),
                                          plate(mb.GREEN, shift=3)))
+
+    def test_faint_halo_does_not_make_plates_disagree(self):
+        self.assertTrue(mb.plates_agree(plate(mb.MAGENTA, halo=True),
+                                        plate(mb.GREEN, halo=True)))
+
+    def test_matte_uses_green_when_magenta_ate_the_creature(self):
+        # the creature is all but the backdrop's own colour, so keying magenta
+        # clears it. (Exactly magenta and shifted is not a mismatch anything
+        # can see: it matches an opaque magenta creature wherever it is.)
+        near = (255, 40, 255)
+        out, note = mb.matte(plate(mb.MAGENTA, near, glass=near),
+                             plate(mb.GREEN, near, shift=3, glass=near))
+        self.assertEqual(note, "green only")
+        self.assertIsNotNone(out.split()[3].getbbox())
+
+    def test_matte_of_two_empty_plates_says_so(self):
+        out, note = mb.matte(Image.new("RGBA", (64, 64), mb.MAGENTA + (255,)),
+                             Image.new("RGBA", (64, 64), mb.GREEN + (255,)))
+        self.assertEqual(note, "no creature")
+        self.assertIsNone(out.split()[3].getbbox())
 
     def test_matte_uses_both_plates_when_they_agree(self):
         out, note = mb.matte(plate(mb.MAGENTA), plate(mb.GREEN))

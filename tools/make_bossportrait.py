@@ -882,11 +882,34 @@ ALPHA_FLOOR = 0.02
 # of their union. Frozen animation leaves them identical to the pixel, so a
 # real mismatch is a creature that moved and is anything but marginal.
 AGREE_SHARE = 0.005
-AGREE_ALPHA = 16          # alpha above this counts as the creature being there
+
+# A keyed pixel above this alpha is the creature rather than a stray edge, when
+# judging its colour and how much of it there is.
+SOLID_ALPHA = 128
+
+# A keyed creature smaller than this many pixels is noise. A creature the
+# magenta key ate whole (it is the backdrop's own colour) leaves nothing or
+# next to nothing, and that is a reason to key the green plate instead.
+MIN_CREATURE = 100
+
+# Mean colour of a magenta-keyed creature that has magenta bled into it: strong
+# red and blue, weak green. Magenta is exactly that, so a creature this close
+# to it was keyed badly against magenta and the green plate is the better one.
+BLEED_RED = 150
+BLEED_BLUE = 150
+BLEED_GREEN = 100
 
 # ImageMath.eval became unsafe_eval in Pillow 12; take whichever is there, as
 # `pixels` does for getdata.
 _math = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
+
+
+def off_backdrop(im, key, tolerance=PLATE_TOLERANCE):
+    """Mask (255 where set) of the pixels further from `key` than the keyer's reach."""
+    rgb = im.convert("RGB")
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
+    off = ImageChops.add(ImageChops.add(r, g), b)
+    return off.point(lambda v: 255 if v > tolerance * 3 else 0)
 
 
 def creature_box(im, key, tolerance=PLATE_TOLERANCE):
@@ -895,10 +918,7 @@ def creature_box(im, key, tolerance=PLATE_TOLERANCE):
     A 2560x1440 screenshot is mostly backdrop, and the keyer walks pixels in
     Python, so all the slow work is done inside this box and pasted back.
     """
-    rgb = im.convert("RGB")
-    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
-    off = ImageChops.add(ImageChops.add(r, g), b)
-    box = off.point(lambda v: 255 if v > tolerance * 3 else 0).getbbox()
+    box = off_backdrop(im, key, tolerance).getbbox()
     if not box:
         return None
     w, h = im.size
@@ -945,19 +965,32 @@ def plates_agree(on_magenta, on_green, tolerance=24):
     """True when both plates show the creature in the same place.
 
     Matting from two plates only holds if the creature did not move between
-    them; if it did, the difference reads the movement as translucency. Keying
-    each plate on its own and comparing the silhouettes is the check.
+    them; if it did, the difference reads the movement as translucency.
+
+    The plates are compared raw, with no keying, because a keyer clears faint
+    translucent edges on one plate and keeps them on the other, which would
+    read as movement. What does not need a keyer: a pixel of a creature that
+    covers it by `a` differs between the plates by (1-a) times the backdrop
+    gap, so red, green (reversed) and blue must differ by the same amount.
+    Where they do not, something other than the creature changed. Only pixels
+    that are solid on at least one plate are judged, so faint halos and bare
+    backdrop never count.
     """
     if on_magenta.size != on_green.size:
         return False
-    # Presence, not opacity: a translucent creature keys fully opaque against
-    # one backdrop and half clear against the other, and that is the same
-    # silhouette, not a disagreement.
-    masks = [single_plate(im, key, tolerance).split()[3].point(
-                 lambda v: 255 if v > AGREE_ALPHA else 0)
-             for im, key in ((on_magenta, MAGENTA), (on_green, GREEN))]
-    differ = ImageChops.difference(*masks).histogram()[255]
-    union = ImageChops.lighter(*masks).histogram()[255]
+    solid = ImageChops.lighter(off_backdrop(on_magenta, MAGENTA, tolerance),
+                               off_backdrop(on_green, GREEN, tolerance))
+    union = solid.histogram()[255]
+    if not union:
+        return True
+    m = on_magenta.convert("RGB").split()
+    g = on_green.convert("RGB").split()
+    shifts = (ImageChops.subtract(m[0], g[0]), ImageChops.subtract(g[1], m[1]),
+              ImageChops.subtract(m[2], g[2]))
+    high = ImageChops.lighter(ImageChops.lighter(shifts[0], shifts[1]), shifts[2])
+    low = ImageChops.darker(ImageChops.darker(shifts[0], shifts[1]), shifts[2])
+    odd = ImageChops.subtract(high, low).point(lambda v: 255 if v > tolerance else 0)
+    differ = ImageChops.multiply(odd, solid).histogram()[255]
     return differ <= union * AGREE_SHARE
 
 
@@ -966,20 +999,26 @@ def matte(on_magenta, on_green):
 
     Two plates that agree give the true matte. Otherwise one plate is keyed
     alone -- the magenta one, unless the creature is purple enough that magenta
-    has bled into it, then the green.
+    has bled into it, or magenta ate it altogether, then the green. Each plate
+    is keyed at most once.
     """
     if on_magenta is None and on_green is None:
         sys.exit("no plate to matte")
     if on_magenta is not None and on_green is not None:
+        if (creature_box(on_magenta, MAGENTA) is None
+                and creature_box(on_green, GREEN) is None):
+            return Image.new("RGBA", on_magenta.size, (0, 0, 0, 0)), "no creature"
         if plates_agree(on_magenta, on_green):
             return difference_matte(on_magenta, on_green), "two plates"
     if on_magenta is None:
         return single_plate(on_green, GREEN), "green only"
     keyed = single_plate(on_magenta, MAGENTA)
-    mask = keyed.split()[3].point(lambda v: 255 if v > 128 else 0)
-    if on_green is not None and mask.getbbox():
+    if on_green is not None:
+        mask = keyed.split()[3].point(lambda v: 255 if v > SOLID_ALPHA else 0)
+        if mask.histogram()[255] < MIN_CREATURE:
+            return single_plate(on_green, GREEN), "green only"
         r, g, b = ImageStat.Stat(keyed.convert("RGB"), mask).mean
-        if r > 150 and b > 150 and g < 100:
+        if r > BLEED_RED and b > BLEED_BLUE and g < BLEED_GREEN:
             return single_plate(on_green, GREEN), "green only"
     return keyed, "magenta only"
 
