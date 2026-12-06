@@ -21,6 +21,10 @@ placeholder id, which is the worklist tools/make_bossportrait.py shares; the lis
 starts wide because retaking a portrait and looking up what a boss looks like are
 both jobs about bosses that already have one.
 
+Shoot all does a whole instance unattended: each boss wide, on magenta then
+green, every plate logged to SavedVariables.PortraitShots for
+make_bossportrait.py auto to name. AGC_PortraitShotsClear() empties that log.
+
 A display id is suggested where the addon knows one and typed in otherwise.
 Forever's creatures are not in the model data shipped here, and on an Era client
 the client itself has never heard of them; what it does have is the vanilla model
@@ -53,6 +57,17 @@ local CHROMA = {
 
 local MODEL_SIZE = 512
 local MIN_ZOOM, MAX_ZOOM = 0.1, 6
+
+--[[
+	How much further back Shoot all stands than the pose being framed.
+
+	A run is unattended, so nobody is there to frame each creature's head and
+	ribcage; make_bossportrait.py auto cuts its own bust candidates from the shot
+	instead, and for that it wants the whole creature with air around it. 1.6 is a
+	starting value, to be tuned in game -- a creature that still loses its wings
+	or tail at this wants it larger.
+]]
+local WIDE_ZOOM = 1.6
 
 --[[
 	The shape of a finished portrait, for the guide box.
@@ -261,6 +276,11 @@ end
 	Height comes from the measured model heights, so one zoom value frames a gnome
 	and a kodo alike. Forever's creatures have no measured height and fall back to
 	the neutral one, so they still need an eye on them.
+
+	During Shoot all the camera stands WIDE_ZOOM further back and the creature
+	faces the default way. That is done here rather than by the run, because the
+	model reframes itself through this when it finishes loading: a framing set
+	anywhere else would be undone a frame later.
 ]]
 Frame = function()
 	local model = studio and studio.model
@@ -272,6 +292,10 @@ Frame = function()
 		z = studio.height,
 		facing = studio.facing,
 	}
+	if studio.run then
+		preset.scale = studio.zoom * WIDE_ZOOM
+		preset.facing = 0
+	end
 	local height = CreatureModelService.GetHeight(displayId)
 	studio.modelHeight = height
 	local aimed = false
@@ -282,12 +306,12 @@ Frame = function()
 		-- No custom camera on this client. The automatic one is all there is, and
 		-- its framing is the best that can be done here.
 		if model.SetPortraitZoom then model:SetPortraitZoom(0) end
-		if model.SetCamDistanceScale then model:SetCamDistanceScale(studio.zoom) end
+		if model.SetCamDistanceScale then model:SetCamDistanceScale(preset.scale) end
 		if model.SetPosition then
 			model:SetPosition(0, studio.side, studio.height)
 		end
 	end
-	if model.SetFacing then model:SetFacing(studio.facing) end
+	if model.SetFacing then model:SetFacing(preset.facing) end
 end
 
 local function Status()
@@ -461,20 +485,25 @@ local SHOT_TIMEOUT = 5
 	Each shot is taken twice: TGA for the keyer, then PNG to look at. The format is
 	switched only once the first file is written, in case the client reads the
 	setting when it saves rather than when it captures.
+
+	The callback is told whether the file was written. Shoot ignores it; Shoot all
+	logs it, because a plate that was never saved has no file for the tool to find
+	and must not be paired with whichever one comes next. A timeout counts as not
+	written.
 ]]
 local shotWaiter = CreateFrame("Frame")
-shotWaiter:SetScript("OnEvent", function(self)
-	if self.callback then self.callback() end
+shotWaiter:SetScript("OnEvent", function(self, event)
+	if self.callback then self.callback(event == "SCREENSHOT_SUCCEEDED") end
 end)
 Compat.RegisterEvents(shotWaiter, "SCREENSHOT_SUCCEEDED", "SCREENSHOT_FAILED")
 
 local function AfterShot(callback)
 	local done = false
-	local function finish()
+	local function finish(ok)
 		if done then return end
 		done = true
 		if shotWaiter.callback == finish then shotWaiter.callback = nil end
-		callback()
+		callback(ok == true)
 	end
 	shotWaiter.callback = finish
 	C_Timer.After(SHOT_TIMEOUT, finish)
@@ -520,6 +549,50 @@ local function GuideCrop()
 		px(height * scale))
 end
 
+--[[
+	The shutter: hide everything that is not the creature, wait, fire, wait, put
+	it all back. Shared by Shoot and Shoot all, so the waits explained above are
+	written once.
+
+	beforeFire, if given, runs on the line before Screenshot -- Shoot all reads the
+	clock there, so its stamp and the file's name agree. afterWritten runs once the
+	file is saved, failed or timed out, with whether it was written and the Restore
+	that brings the controls back; it decides when to call that. On a client with
+	no timer or no CVars the controls come back on their own and afterWritten is
+	never called, which is why Shoot all refuses to start there.
+]]
+local function Expose(beforeFire, afterWritten)
+	local guideWasShown = studio.guide and studio.guide:IsShown()
+	studio.controls:Hide()
+	if studio.guide then studio.guide:Hide() end
+
+	local function Restore()
+		if not studio then return end
+		studio.controls:Show()
+		if guideWasShown and studio.guide then studio.guide:Show() end
+	end
+
+	local function Fire()
+		if beforeFire then beforeFire() end
+		if _G.Screenshot then _G.Screenshot() end
+		if not (C_Timer and C_Timer.After) then
+			Restore()
+			return
+		end
+		if not (_G.Screenshot and GetCVar and SetCVar) then
+			C_Timer.After(RESTORE_DELAY, Restore)
+			return
+		end
+		AfterShot(function(ok) afterWritten(ok, Restore) end)
+	end
+
+	if C_Timer and C_Timer.After then
+		C_Timer.After(SHUTTER_DELAY, Fire)
+	else
+		Fire()
+	end
+end
+
 local function Shoot()
 	local boss = CurrentBoss()
 	if boss then
@@ -534,54 +607,28 @@ local function Shoot()
 			boss.name, boss.instance,
 			flags ~= "" and ("  |cffffd100" .. flags .. "|r") or ""))
 	end
-	local guideWasShown = studio.guide and studio.guide:IsShown()
-	studio.controls:Hide()
-	if studio.guide then studio.guide:Hide() end
 
-	local function Restore()
-		if not studio then return end
-		studio.controls:Show()
-		if guideWasShown and studio.guide then studio.guide:Show() end
-	end
-
-	local function Fire()
-		if _G.Screenshot then _G.Screenshot() end
-		if not (C_Timer and C_Timer.After) then
+	Expose(nil, function(_, Restore)
+		-- The studio closing in between has already put the user's format back.
+		if not (studio and studio.oldFormat) then
 			Restore()
 			return
 		end
-		if not (_G.Screenshot and GetCVar and SetCVar) then
-			C_Timer.After(RESTORE_DELAY, Restore)
+		if not SetScreenshotFormat("png") then
+			SetScreenshotFormat("tga")
+			if not pngWarned then
+				pngWarned = true
+				print("|cff66ff66[AGC]|r this client cannot save PNG screenshots; TGA only.")
+			end
+			Restore()
 			return
 		end
+		_G.Screenshot()
 		AfterShot(function()
-			-- The studio closing in between has already put the user's format back.
-			if not (studio and studio.oldFormat) then
-				Restore()
-				return
-			end
-			if not SetScreenshotFormat("png") then
-				SetScreenshotFormat("tga")
-				if not pngWarned then
-					pngWarned = true
-					print("|cff66ff66[AGC]|r this client cannot save PNG screenshots; TGA only.")
-				end
-				Restore()
-				return
-			end
-			_G.Screenshot()
-			AfterShot(function()
-				if studio and studio.oldFormat then SetScreenshotFormat("tga") end
-				Restore()
-			end)
+			if studio and studio.oldFormat then SetScreenshotFormat("tga") end
+			Restore()
 		end)
-	end
-
-	if C_Timer and C_Timer.After then
-		C_Timer.After(SHUTTER_DELAY, Fire)
-	else
-		Fire()
-	end
+	end)
 end
 
 --[[
@@ -606,6 +653,242 @@ local function PopScreenshotFormat()
 		pcall(SetCVar, "screenshotQuality", studio.oldQuality)
 	end
 	studio.oldFormat, studio.oldQuality = nil, nil
+end
+
+-- Switch the backdrop to one of CHROMA, and the button with it.
+local function SetChroma(index)
+	studio.chroma = index
+	local c = CHROMA[index]
+	studio.backdrop:SetColorTexture(c.r, c.g, c.b, 1)
+	studio.chromaButton:SetText(c.label)
+end
+
+--[[
+	Shoot all: every boss of the selected instance, unattended.
+
+	Each boss is shot twice, magenta then green, with its animation paused so the
+	two plates line up; make_bossportrait.py auto keys whichever the creature does
+	not contain. Nothing is framed by hand -- see WIDE_ZOOM -- and nothing is named
+	in chat for a human to copy. Instead every plate is logged to
+	SavedVariables.PortraitShots, and the tool pairs each record with its file by
+	matching the record's stamp to the time in WoW's screenshot name.
+
+	That name is only to the second, and a second shot inside the same second
+	overwrites the first, losing a plate. So before each shot the run waits for the
+	clock to leave the second the previous shot *finished* in -- not the one it
+	started in, because a large TGA can be written in the next second -- and reads
+	the stamp on the line before Screenshot. Each stamp is then unique, in shot
+	order, and no later than its file's name.
+
+	TGA only: the second, PNG copy Shoot takes would be a third file per boss
+	sharing a stamp.
+]]
+local SETTLE_DELAY = 1.0
+local STAMP_POLL = 0.1
+local STAMP_FORMAT = "%m%d%y_%H%M%S"
+local CHROMA_MAGENTA, CHROMA_GREEN = 1, 2
+
+-- Read on use, as PoseStore is; nil before SavedVariables is bound.
+local function ShotLog()
+	if not SavedVariables then return nil end
+	SavedVariables.PortraitShots = SavedVariables.PortraitShots or { }
+	return SavedVariables.PortraitShots
+end
+
+_G.AGC_PortraitShotsClear = function()
+	if not SavedVariables then return end
+	SavedVariables.PortraitShots = { }
+	print("|cff66ff66[AGC]|r portrait shot log cleared.")
+end
+
+local pauseWarned = false
+
+--[[
+	Stop the creature moving between its two plates, or start it again.
+
+	A paused model is the whole of what makes the magenta and green plates
+	interchangeable. A client without SetPaused gets the stand animation, which
+	still breathes, so it is said once rather than left to be found in the keyer.
+]]
+local function Freeze(paused)
+	local model = studio.model
+	if type(model.SetPaused) == "function" then
+		model:SetPaused(paused)
+		return
+	end
+	if not paused then return end
+	if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
+	if not pauseWarned then
+		pauseWarned = true
+		print("|cff66ff66[AGC]|r this client cannot pause a model; "
+			.. "the magenta and green plates may not line up.")
+	end
+end
+
+local function WhenSecondTurns(previous, callback)
+	if date(STAMP_FORMAT) ~= previous then
+		callback()
+		return
+	end
+	C_Timer.After(STAMP_POLL, function() WhenSecondTurns(previous, callback) end)
+end
+
+--[[
+	The end of a run, finished or stopped: the model moving again, the user's
+	backdrop back, and the normal framing restored for whichever boss is showing.
+]]
+local function FinishRun(run)
+	if studio.run ~= run then return end
+	studio.run = nil
+	Freeze(false)
+	SetChroma(run.chroma)
+	studio.shootAllButton:SetText("Shoot all")
+	ApplyModel()
+	Refresh()
+	print(("|cff66ff66[AGC]|r %s: %d shot, %d skipped, %d failed -- then /reload "
+		.. "and copy Screenshots and SavedVariables to the NAS."):format(
+		run.cancelled and "Shoot all stopped" or "Shoot all done",
+		run.shot, run.skipped, run.failed))
+end
+
+-- One plate of one boss on one backdrop, logged, then nextStep.
+local function Plate(run, boss, chroma, nextStep)
+	if run.cancelled then
+		FinishRun(run)
+		return
+	end
+	SetChroma(chroma)
+	WhenSecondTurns(run.lastSecond, function()
+		if run.cancelled then
+			FinishRun(run)
+			return
+		end
+		local stamp, display
+		Expose(function()
+			stamp = date(STAMP_FORMAT)
+			display = studio.loadedDisplay
+		end, function(ok, Restore)
+			Restore()
+			run.lastSecond = date(STAMP_FORMAT)
+			local log = ShotLog()
+			if log then
+				log[#log + 1] = {
+					seq = #log + 1,
+					stamp = stamp,
+					encounterID = boss.encounterID,
+					boss = boss.name,
+					instance = boss.instance,
+					display = display,
+					backdrop = chroma == CHROMA_GREEN and "green" or "magenta",
+					ok = ok,
+				}
+			end
+			if ok then run.shot = run.shot + 1 else run.failed = run.failed + 1 end
+			nextStep()
+		end)
+	end)
+end
+
+local function NextBoss(run)
+	if run.cancelled or run.at >= #run.queue then
+		FinishRun(run)
+		return
+	end
+	run.at = run.at + 1
+	local entry = run.queue[run.at]
+	local boss = entry.boss
+	print(("|cff66ff66[AGC]|r %d/%d %s"):format(run.at, #run.queue, boss.name))
+	-- Moving again first, so the new creature loads into its stand rather than
+	-- into whatever frame the last one was stopped on.
+	Freeze(false)
+	studio.index = entry.index
+	studio.displayBox:SetText(tostring(SuggestedDisplay(boss)))
+	ApplyModel()
+	Refresh()
+	C_Timer.After(SETTLE_DELAY, function()
+		if run.cancelled then
+			FinishRun(run)
+			return
+		end
+		Freeze(true)
+		Plate(run, boss, CHROMA_MAGENTA, function()
+			Plate(run, boss, CHROMA_GREEN, function() NextBoss(run) end)
+		end)
+	end)
+end
+
+--[[
+	The Shoot all button: start a run, or stop the one going.
+
+	Stopping is never immediate. A shot already queued still lands and is logged,
+	and the run ends at the next point it checks -- so the log never holds a plate
+	whose file is missing because the run walked away from it.
+]]
+local function ShootAll()
+	if studio.run then
+		studio.run.cancelled = true
+		print("|cff66ff66[AGC]|r stopping after the current shot.")
+		return
+	end
+	if not (_G.Screenshot and C_Timer and C_Timer.After and GetCVar and SetCVar
+		and studio.model) then
+		print("|cffff5555[AGC]|r this client cannot take screenshots unattended.")
+		return
+	end
+	if not ShotLog() then
+		print("|cffff5555[AGC]|r SavedVariables are not loaded yet, so nothing "
+			.. "would record which boss each shot is.")
+		return
+	end
+	local current = CurrentBoss()
+	if not current then return end
+
+	local run = {
+		queue = { },
+		at = 0,
+		chroma = studio.chroma,
+		shot = 0,
+		skipped = 0,
+		failed = 0,
+		-- The second now, so the first plate cannot share one with a shot just taken.
+		lastSecond = date(STAMP_FORMAT),
+	}
+	local skipped = { }
+	for i, boss in ipairs(studio.bosses) do
+		if boss.instance == current.instance then
+			if SuggestedDisplay(boss) then
+				run.queue[#run.queue + 1] = { index = i, boss = boss }
+			else
+				skipped[#skipped + 1] = boss.name
+			end
+		end
+	end
+	run.skipped = #skipped
+	if #skipped > 0 then
+		print(("|cff66ff66[AGC]|r skipping, no model: %s"):format(
+			table.concat(skipped, ", ")))
+	end
+	if #run.queue == 0 then
+		print(("|cff66ff66[AGC]|r nothing in %s has a model to shoot."):format(
+			current.instance))
+		return
+	end
+
+	studio.run = run
+	studio.shootAllButton:SetText("Stop")
+	print(("|cff66ff66[AGC]|r shooting %d bosses of %s, magenta then green. "
+		.. "Stop or Escape ends it after the current shot."):format(
+		#run.queue, current.instance))
+	NextBoss(run)
+end
+
+--[[
+	Closing the studio stops a run as well as putting the screenshot format back:
+	the shots after it would photograph the game world, not a backdrop.
+]]
+local function OnStudioHidden()
+	if studio.run then studio.run.cancelled = true end
+	PopScreenshotFormat()
 end
 
 --[[
@@ -759,9 +1042,10 @@ local function CreateStudio()
 
 		Escape goes straight to Hide without passing through the Close button, so
 		restoring in the button's handler left the client writing 10MB lossless
-		screenshots for the rest of the session. On hide covers every route out.
+		screenshots for the rest of the session. On hide covers every route out,
+		and stops a Shoot all run for the same reason.
 	]]
-	studio:SetScript("OnHide", PopScreenshotFormat)
+	studio:SetScript("OnHide", OnStudioHidden)
 	studio.zoom, studio.facing, studio.height, studio.side = 1, 0, 0, 0
 	studio.fitted = 1
 	studio.chroma = 1
@@ -858,7 +1142,13 @@ local function CreateStudio()
 
 	AddButton(controls, "Prev", 48, "TOPLEFT", 172, -90, function() Step(-1) end)
 	AddButton(controls, "Next", 48, "TOPLEFT", 222, -90, function() Step(1) end)
-	AddButton(controls, "Shoot", 70, "TOPLEFT", 276, -90, Shoot)
+	-- Ignored during Shoot all: the panel is back between its plates, and a hand
+	-- shot then would take over the screenshot events the run is waiting on.
+	AddButton(controls, "Shoot", 70, "TOPLEFT", 276, -90, function()
+		if not studio.run then Shoot() end
+	end)
+	studio.shootAllButton = AddButton(controls, "Shoot all", 74, "TOPLEFT", 494, -90,
+		ShootAll)
 
 	--[[
 		Which bosses the Prev/Next pair walks. "All" is the default because the
@@ -887,10 +1177,7 @@ local function CreateStudio()
 
 	studio.chromaButton = AddButton(controls, "Magenta", 76, "TOPLEFT", 350, -90,
 		function()
-			studio.chroma = (studio.chroma % #CHROMA) + 1
-			local c = CHROMA[studio.chroma]
-			studio.backdrop:SetColorTexture(c.r, c.g, c.b, 1)
-			studio.chromaButton:SetText(c.label)
+			SetChroma((studio.chroma % #CHROMA) + 1)
 		end)
 
 	AddButton(controls, "Close", 60, "TOPLEFT", 430, -90, function()
