@@ -38,13 +38,16 @@ retail's own (also 128x64):
 """
 import argparse
 import glob
+import hashlib
+import json
 import os
 import re
+import shutil
 import sys
 from collections import deque
 from datetime import datetime
 
-from PIL import Image, ImageChops, ImageFilter, ImageMath, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageMath, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blp2png import read_blp  # noqa: E402
@@ -1209,6 +1212,252 @@ def candidates(rgba):
     return out
 
 
+# Picking, the contact sheet and wiring.
+#
+# Nothing is wired that has not been on the sheet first. `run_auto` cuts the
+# candidates and writes the sheet and a manifest of what it drew; `wire_from_manifest`
+# does not shoot, key or crop anything, it copies exactly the files the manifest
+# lists, and refuses if one has changed since -- so what reaches images/ is what
+# the maintainer looked at.
+
+# The order a pick is tried in: the medium bust is the template's own framing,
+# a tighter one is the next-best likeness, and the whole creature is last.
+PICK_ORDER = ("medium", "tight", "loose")
+
+# The sheet: one row per boss, three candidates at 3x so the edges can be judged.
+SHEET_BACKGROUND = (40, 34, 28)
+SHEET_GOLD = (255, 209, 0)
+SHEET_RED = (255, 90, 80)
+SHEET_TEXT = (230, 224, 214)
+SHEET_SCALE = 3
+SHEET_GAP = 12
+SHEET_TITLE = 22
+SHEET_LABEL = 22
+
+
+def choose(results, override):
+    """The variant to wire, or None when none is good enough.
+
+    `results` maps variant to the names of the standard's rules it fails. An
+    override wins even over a failing candidate -- the maintainer has looked --
+    and "none" says no candidate is good enough.
+    """
+    if override == "none":
+        return None
+    if override:
+        return override
+    for variant in PICK_ORDER:
+        if variant in results and not results[variant]:
+            return variant
+    return None
+
+
+def file_sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def sheet_font():
+    # Pillow before 10.1 has no sized default font; its bitmap one is still legible.
+    try:
+        return ImageFont.load_default(size=15)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def draw_sheet(rows, path):
+    """Write the contact sheet for `rows`, [(title, pick, [(variant, image, failed)])]."""
+    cell_w, cell_h = WIDTH * SHEET_SCALE, HEIGHT * SHEET_SCALE
+    row_h = SHEET_TITLE + cell_h + SHEET_LABEL + SHEET_GAP
+    width = len(VARIANTS) * (cell_w + SHEET_GAP) + SHEET_GAP
+    sheet = Image.new("RGB", (width, SHEET_GAP + row_h * max(1, len(rows))),
+                      SHEET_BACKGROUND)
+    draw = ImageDraw.Draw(sheet)
+    font = sheet_font()
+    for n, (title, pick, shown) in enumerate(rows):
+        top = SHEET_GAP + n * row_h
+        draw.text((SHEET_GAP, top), title, fill=SHEET_TEXT, font=font)
+        for i, (variant, im, failed) in enumerate(shown):
+            left = SHEET_GAP + i * (cell_w + SHEET_GAP)
+            y = top + SHEET_TITLE
+            big = im.resize((cell_w, cell_h), Image.NEAREST)
+            sheet.paste(big, (left, y), big)
+            if variant == pick:
+                draw.rectangle((left - 2, y - 2, left + cell_w + 1, y + cell_h + 1),
+                               outline=SHEET_GOLD, width=3)
+            draw.text((left, y + cell_h + 4), variant, fill=SHEET_TEXT, font=font)
+            if failed:
+                draw.text((left + 70, y + cell_h + 4), ", ".join(failed),
+                          fill=SHEET_RED, font=font)
+    sheet.save(path)
+
+
+def run_auto(shots_dir, sv_path, picks, work_dir):
+    """Cut candidates for every shot boss; write the sheet and manifest, return the sheet.
+
+    `picks` maps a boss name to a variant or "none", overriding `choose`.
+    """
+    records = read_portrait_shots(sv_path)
+    files = glob.glob(os.path.join(shots_dir, "*"))
+    try:
+        pairs = pair_shots(records, files)
+    except ShotMismatch as err:
+        lines = [str(err)]
+        lines += ["    logged, no screenshot: %s (%s)" % (r["boss"], r["backdrop"])
+                  for r in err.unmatched_records]
+        lines += ["    screenshot, not logged: %s" % os.path.basename(f)
+                  for f in err.unmatched_files]
+        sys.exit("\n".join(lines))
+
+    bosses = {}
+    for record, path in pairs:
+        group = bosses.setdefault((record["encounterID"], record["boss"]),
+                                  {"instance": record["instance"]})
+        group[record["backdrop"]] = path
+
+    forced = {}
+    for name, variant in picks.items():
+        hit = [boss for _, boss in bosses if normalise(boss) == normalise(name)]
+        if not hit:
+            sys.exit("--pick names %s, which is not among the shot bosses: %s"
+                     % (name, ", ".join(sorted(boss for _, boss in bosses))))
+        if variant != "none" and variant not in VARIANTS:
+            sys.exit("--pick %s=%s: the variant is tight, medium, loose or none"
+                     % (name, variant))
+        forced[hit[0]] = variant
+
+    os.makedirs(work_dir, exist_ok=True)
+    entries, rows = [], []
+    for (encounter_id, boss), group in bosses.items():
+        plates = [open_any(group[b]) if b in group else None
+                  for b in ("magenta", "green")]
+        rgba, note = matte(*plates)
+        key = art_key(boss)
+        results, info, shown = {}, {}, []
+        for variant, im in candidates(rgba).items():
+            file = "%s-%s.png" % (key, variant)
+            im.save(os.path.join(work_dir, file))
+            measured = measure(im)
+            failed = [rule for rule, _ in against_standard(measured)]
+            results[variant] = failed
+            info[variant] = {
+                "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
+                "failed": failed,
+                "warnings": [rule for rule, _ in standard_warnings(measured)]}
+            shown.append((variant, im, failed))
+        pick = choose(results, forced.get(boss))
+        edge = bool(info) and touches_edge(rgba.getchannel("A"))
+        entries.append({"boss": boss, "instance": group["instance"],
+                        "encounterID": encounter_id, "key": key, "pick": pick,
+                        "matte": note, "touches_edge": edge, "candidates": info})
+        # A plain hyphen: Pillow's default font draws an em dash as a box.
+        title = "%s (%s) - %s%s%s" % (
+            boss, group["instance"], note, ", touches edge" if edge else "",
+            ", needs the studio" if pick is None else "")
+        rows.append((title, pick, shown))
+
+    sheet = os.path.join(work_dir, "sheet.png")
+    draw_sheet(rows, sheet)
+    with open(os.path.join(work_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump({"bosses": entries, "forced": list(forced)}, fh, indent=2)
+    return sheet
+
+
+def find_encounter(data_root, boss, encounter_id):
+    """(path, body) of the encounter named `boss` carrying `encounter_id`, or None."""
+    for path in sorted(glob.glob(os.path.join(data_root, "*", "*", "*.lua"))):
+        for match in ENCOUNTER_RE.finditer(read_text(path)):
+            found = re.search(r"^\t\tencounterID = (\d+),", match.group(2), re.M)
+            if match.group(1) == boss and found and int(found.group(1)) == encounter_id:
+                return path, match.group(2)
+    return None
+
+
+def passes_already(body, images_dir):
+    """True when the encounter's current portrait file meets the standard."""
+    current = re.search(r"^\t\tportrait = I\.(UIEJBoss\w+),", body, re.M)
+    if not current:
+        return False
+    path = os.path.join(images_dir, current.group(1) + ".png")
+    return os.path.exists(path) and not against_standard(measure(open_any(path)))
+
+
+def wire_from_manifest(work_dir, data_root, images_dir):
+    """Wire what the latest sheet showed; returns a line per boss saying what happened.
+
+    Nothing is written unless every candidate file still matches the hash the
+    manifest recorded, so a file edited, replaced or regenerated since the
+    sheet was drawn is caught before any of it reaches images/.
+    """
+    manifest_path = os.path.join(work_dir, "manifest.json")
+    if not os.path.exists(manifest_path):
+        sys.exit("no manifest in %s -- run auto first, without --wire" % work_dir)
+    with open(manifest_path, encoding="utf-8") as fh:
+        manifest = json.load(fh)
+
+    for entry in manifest["bosses"]:
+        for info in entry["candidates"].values():
+            path = os.path.join(work_dir, info["file"])
+            if not os.path.exists(path) or file_sha256(path) != info["sha256"]:
+                sys.exit("%s has changed since the sheet was drawn -- run auto "
+                         "again and look at the new sheet before wiring" % info["file"])
+
+    lines = []
+    for entry in manifest["bosses"]:
+        boss, key, pick = entry["boss"], entry["key"], entry["pick"]
+        if pick is None:
+            lines.append("%s: needs the studio, left alone" % boss)
+            continue
+        found = find_encounter(data_root, boss, entry["encounterID"])
+        if not found:
+            lines.append("%s: no encounter with id %d in the data files, left alone"
+                         % (boss, entry["encounterID"]))
+            continue
+        path, body = found
+        if boss not in manifest["forced"] and passes_already(body, images_dir):
+            lines.append("%s: already passes the standard, skipped (name it in "
+                         "--pick to replace it)" % boss)
+            continue
+        source = os.path.join(work_dir, entry["candidates"][pick]["file"])
+        shutil.copyfile(source, os.path.join(images_dir, "UIEJBoss%s.png" % key))
+        ok, why = wire(path, boss, key)
+        lines.append("%s -> UIEJBoss%s.png (%s)%s" % (
+            boss, key, pick, "" if ok else "; could not wire it up: %s" % why))
+    return lines
+
+
+def cmd_auto(args):
+    picks = {}
+    for text in args.pick:
+        name, equals, variant = text.rpartition("=")
+        if not equals or not name:
+            sys.exit("--pick wants Name=variant, got %s" % text)
+        picks[name] = variant
+    work = args.work or os.path.join(args.shots, "agc-auto")
+
+    if args.wire:
+        if picks:
+            sys.exit("re-run without --wire to see the new pick first")
+        for line in wire_from_manifest(work, os.path.join(AG_ROOT, "data"),
+                                       os.path.join(AG_ROOT, "images")):
+            print("  %s" % line)
+        print("\ndata files updated; check the result in game or with `check --all`.")
+        return
+
+    sheet = run_auto(args.shots, args.sv, picks, work)
+    with open(os.path.join(work, "manifest.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    needs = 0
+    for entry in manifest["bosses"]:
+        needs += entry["pick"] is None
+        print("  %-28s %s" % (entry["boss"], entry["pick"] or "needs the studio"))
+    print("\n%d boss%s, %d needing the studio." % (
+        len(manifest["bosses"]), "" if len(manifest["bosses"]) == 1 else "es", needs))
+    print("sheet: %s" % sheet)
+    print("Look at it, re-run with --pick Name=variant|none to change one, then "
+          "run again with --wire.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1260,6 +1509,20 @@ def main():
     t.add_argument("--no-shadow", action="store_true")
     t.add_argument("--dry-run", action="store_true")
     t.set_defaults(func=cmd_batch)
+
+    a = sub.add_parser("auto", help="pick, contact sheet and wire for a studio "
+                                    "'Shoot all' run")
+    a.add_argument("shots", help="the Screenshots folder")
+    a.add_argument("sv", help="the SavedVariables file, AdventureGuideClassic.lua")
+    a.add_argument("--pick", action="append", default=[], metavar="NAME=VARIANT",
+                   help="override one boss: tight, medium, loose or none; "
+                        "naming a boss also replaces a portrait that already passes")
+    a.add_argument("--work", metavar="DIR",
+                   help="where the candidates, sheet and manifest go "
+                        "(default <shots>/agc-auto)")
+    a.add_argument("--wire", action="store_true",
+                   help="wire exactly what the latest sheet showed; no --pick")
+    a.set_defaults(func=cmd_auto)
 
     args = ap.parse_args()
     args.func(args)

@@ -5,6 +5,7 @@
 Needs Pillow, as the tool does. The portraits here are drawn in memory, so the
 tests say exactly which shape each rule is meant to catch.
 """
+import json
 import os
 import sys
 import tempfile
@@ -542,6 +543,198 @@ class CandidatesTest(unittest.TestCase):
         self.assertTrue(mb.touches_edge(figure(dy=-FIGURE_HEAD_TOP, spike=False)
                                         .getchannel("A")))
         self.assertFalse(mb.touches_edge(figure().getchannel("A")))
+
+
+# Two bosses in one Forever-style data file, CRLF as the real ones are. The
+# first still carries the placeholder; the second already has art.
+DATA = (
+    'local _, AGC = ...\n'
+    'return {\n'
+    '\tname = "Maw of Souls",\n'
+    '\t{\n'
+    '\t\tname = "Tidemistress Ca\'zass",\n'
+    '\t\tdefeated = 0,\n'
+    '\t\tencounterID = 3410,\n'
+    '\t\tportrait = 521744,\n'
+    '\t\tloot = {},\n'
+    '\t},\n'
+    '\t{\n'
+    '\t\tname = "Overseer Wrex",\n'
+    '\t\tdefeated = 0,\n'
+    '\t\tencounterID = 3403,\n'
+    '\t\tportrait = I.UIEJBossOverseerWrex,\n'
+    '\t\tloot = {},\n'
+    '\t},\n'
+    '}\n').replace("\n", "\r\n")
+
+
+def saved_variables(bosses):
+    """A SavedVariables file logging a magenta and a green shot per (id, boss)."""
+    rows, seq = [], 0
+    for encounter_id, boss in bosses:
+        for backdrop in ("magenta", "green"):
+            seq += 1
+            rows.append('\t\t{\n\t\t\t["seq"] = %d,\n\t\t\t["stamp"] = "120626_2130%02d",\n'
+                        '\t\t\t["encounterID"] = %d,\n\t\t\t["boss"] = "%s",\n'
+                        '\t\t\t["instance"] = "Maw of Souls",\n\t\t\t["display"] = 1,\n'
+                        '\t\t\t["backdrop"] = "%s",\n\t\t\t["ok"] = true,\n\t\t},\n'
+                        % (seq, seq, encounter_id, boss, backdrop))
+    return ('AdventureGuideClassic_Account = {\n\t["PortraitShots"] = {\n%s\t},\n}\n'
+            % "".join(rows))
+
+
+class AutoTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = tmp.name
+        self.shots = os.path.join(root, "shots")
+        self.work = os.path.join(root, "work")
+        self.data = os.path.join(root, "data")
+        self.images = os.path.join(root, "images")
+        for d in (self.shots, self.data, self.images,
+                  os.path.join(self.data, "Dungeons", "forever")):
+            os.makedirs(d, exist_ok=True)
+        self.sv = os.path.join(root, "AdventureGuideClassic.lua")
+        self.data_file = os.path.join(self.data, "Dungeons", "forever", "Maw.lua")
+        with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
+            fh.write(DATA)
+
+    def shoot(self, bosses, creature=True):
+        """Write the log and a magenta and a green screenshot for each boss."""
+        with open(self.sv, "w", encoding="utf-8") as fh:
+            fh.write(saved_variables(bosses))
+        shot = figure()
+        seq = 0
+        for _ in bosses:
+            for backdrop in (mb.MAGENTA, mb.GREEN):
+                seq += 1
+                layer = shot if creature else Image.new("RGBA", shot.size, (0, 0, 0, 0))
+                plate_im = Image.alpha_composite(
+                    Image.new("RGBA", shot.size, backdrop + (255,)), layer)
+                plate_im.save(os.path.join(self.shots,
+                                           "WoWScrnShot_120626_2130%02d.tga" % seq))
+
+    def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True):
+        self.shoot(bosses, creature)
+        sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work)
+        with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
+            return sheet, json.load(fh)
+
+    def test_choose_prefers_medium_then_tight_then_loose(self):
+        self.assertEqual(mb.choose({"tight": [], "medium": [], "loose": []}, None), "medium")
+        self.assertEqual(mb.choose({"tight": [], "medium": ["top"], "loose": []}, None), "tight")
+        self.assertEqual(mb.choose({"tight": ["top"], "medium": ["top"], "loose": []}, None),
+                         "loose")
+        self.assertIsNone(mb.choose({"tight": ["top"], "medium": ["top"],
+                                     "loose": ["top"]}, None))
+        self.assertIsNone(mb.choose({}, None))
+        self.assertEqual(mb.choose({"tight": [], "medium": [], "loose": ["top"]}, "loose"),
+                         "loose")
+        self.assertIsNone(mb.choose({"tight": [], "medium": [], "loose": []}, "none"))
+
+    def test_run_auto_writes_sheet_and_manifest(self):
+        sheet, manifest = self.auto()
+        self.assertEqual(sheet, os.path.join(self.work, "sheet.png"))
+        with Image.open(sheet) as im:
+            self.assertGreater(im.width, 3 * mb.WIDTH)
+        self.assertEqual(len(manifest["bosses"]), 1)
+        entry = manifest["bosses"][0]
+        self.assertEqual(entry["boss"], "Tidemistress Ca'zass")
+        self.assertEqual(entry["encounterID"], 3410)
+        self.assertEqual(entry["matte"], "two plates")
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertEqual(entry["pick"], "medium")
+        for variant, info in entry["candidates"].items():
+            self.assertTrue(os.path.exists(os.path.join(self.work, info["file"])))
+            self.assertEqual(len(info["sha256"]), 64)
+
+    def test_boss_without_candidates_is_needs_studio(self):
+        sheet, manifest = self.auto(creature=False)
+        entry = manifest["bosses"][0]
+        self.assertIsNone(entry["pick"])
+        self.assertEqual(entry["matte"], "no creature")
+        self.assertEqual(entry["candidates"], {})
+        self.assertTrue(os.path.exists(sheet))
+
+    def test_apostrophe_names_use_art_key(self):
+        _, manifest = self.auto()
+        entry = manifest["bosses"][0]
+        self.assertEqual(entry["key"], "TidemistressCaZass")
+        self.assertEqual(entry["candidates"]["medium"]["file"],
+                         "TidemistressCaZass-medium.png")
+
+    def test_pick_overrides_and_is_forced(self):
+        _, manifest = self.auto(picks={"Tidemistress Ca'zass": "loose"})
+        self.assertEqual(manifest["bosses"][0]["pick"], "loose")
+        self.assertEqual(manifest["forced"], ["Tidemistress Ca'zass"])
+
+    def test_pick_for_an_unknown_boss_refuses(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(picks={"Nobody": "loose"})
+        self.assertIn("Nobody", str(caught.exception))
+
+    def wire(self):
+        return mb.wire_from_manifest(self.work, self.data, self.images)
+
+    def test_wire_without_manifest_refuses(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.wire()
+        self.assertIn("run auto first", str(caught.exception))
+
+    def test_wire_refuses_changed_candidate(self):
+        _, manifest = self.auto()
+        name = manifest["bosses"][0]["candidates"]["tight"]["file"]
+        Image.new("RGBA", (mb.WIDTH, mb.HEIGHT), (1, 2, 3, 255)).save(
+            os.path.join(self.work, name))
+        with self.assertRaises(SystemExit) as caught:
+            self.wire()
+        self.assertIn(name, str(caught.exception))
+        self.assertEqual(os.listdir(self.images), [])
+        self.assertEqual(mb.read_text(self.data_file), DATA)
+
+    def test_wire_writes_picks_and_repoints_data(self):
+        _, manifest = self.auto()
+        lines = self.wire()
+        self.assertEqual(len(lines), 1)
+        key = manifest["bosses"][0]["key"]
+        with open(os.path.join(self.images, "UIEJBoss%s.png" % key), "rb") as fh:
+            written = fh.read()
+        with open(os.path.join(self.work, manifest["bosses"][0]["candidates"]["medium"]["file"]),
+                  "rb") as fh:
+            self.assertEqual(written, fh.read())
+        text = mb.read_text(self.data_file)
+        self.assertEqual(text, DATA.replace("portrait = 521744,",
+                                            "portrait = I.UIEJBoss%s," % key))
+        self.assertEqual(text.count("\r\n"), text.count("\n"))
+
+    def test_wire_skips_a_boss_whose_portrait_already_passes(self):
+        bosses = ((3410, "Tidemistress Ca'zass"), (3403, "Overseer Wrex"))
+        self.auto(bosses)
+        portrait((14, 6, 104, 64)).save(os.path.join(self.images, "UIEJBossOverseerWrex.png"))
+        with open(os.path.join(self.images, "UIEJBossOverseerWrex.png"), "rb") as fh:
+            before = fh.read()
+        lines = self.wire()
+        self.assertTrue(any("Overseer Wrex" in l and "skipped" in l for l in lines), lines)
+        with open(os.path.join(self.images, "UIEJBossOverseerWrex.png"), "rb") as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_wire_replaces_a_passing_portrait_when_named_in_pick(self):
+        bosses = ((3410, "Tidemistress Ca'zass"), (3403, "Overseer Wrex"))
+        self.shoot(bosses)
+        portrait((14, 6, 104, 64)).save(os.path.join(self.images, "UIEJBossOverseerWrex.png"))
+        with open(os.path.join(self.images, "UIEJBossOverseerWrex.png"), "rb") as fh:
+            before = fh.read()
+        mb.run_auto(self.shots, self.sv, {"Overseer Wrex": "medium"}, self.work)
+        self.wire()
+        with open(os.path.join(self.images, "UIEJBossOverseerWrex.png"), "rb") as fh:
+            self.assertNotEqual(fh.read(), before)
+
+    def test_wire_leaves_a_boss_needing_the_studio_alone(self):
+        self.auto(creature=False)
+        self.assertEqual(self.wire(), ["Tidemistress Ca'zass: needs the studio, left alone"])
+        self.assertEqual(os.listdir(self.images), [])
+        self.assertEqual(mb.read_text(self.data_file), DATA)
 
 
 if __name__ == "__main__":

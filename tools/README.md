@@ -316,6 +316,8 @@ python tools/make_bossportrait.py build shot.png LynTheIgnored
 python tools/make_bossportrait.py build shot.png LynTheIgnored --tolerance 40 --erode 2
 python tools/make_bossportrait.py check images/UIEJBossLynTheIgnored.png --key 242,0,242
 python tools/make_bossportrait.py check --all           # every portrait, one line each
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua   # contact sheet
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua --wire
 ```
 
 `check` measures the three things that go wrong without looking wrong: backdrop
@@ -457,6 +459,36 @@ landing on the wrong encounter.
 It writes `images/UIEJBoss<Name>.png` and prints the `portrait` line. The source may
 be PNG, JPEG or BLP; art that is already a 128x64 cut-out is taken as it stands, so
 retail's own `UI-EJ-BOSS-*` files can be used directly.
+
+### Automatic portraits
+
+The studio's "Shoot all" photographs every boss in an instance twice, once on
+magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
+`auto` turns that folder of anonymous screenshots into portraits, in five steps:
+
+1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
+2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
+   pairs each screenshot with its boss by the log, mattes the creature from the
+   two plates, cuts three busts (tight, medium, loose) and writes everything to
+   `<Screenshots>/agc-auto` (or `--work DIR`).
+3. **Look** at `sheet.png`: one row per boss, the three candidates at 3x, the pick
+   outlined in gold. A candidate that misses the standard has the rules it failed
+   in red, and the row title says how the matte was made, whether the creature runs
+   off the shot, and whether the boss needs the studio.
+4. **Change** anything you disagree with and look again:
+   `auto ... --pick "Overseer Wrex=loose" --pick "The Questioner=none"`. This
+   redraws the sheet and wires nothing.
+5. **Wire:** `auto <Screenshots> <SavedVariables> --wire` copies the picks into
+   `images/` and repoints each `portrait` in `data/`.
+
+The pick is medium if it meets the standard, else tight, else loose, else none --
+a boss with no pick is left alone and needs the studio. A boss whose current
+portrait already meets the standard is skipped, unless you named it in `--pick`.
+
+`--wire` shoots, keys and crops nothing. It wires exactly what the latest sheet
+showed, and refuses if any candidate file has changed since (each is hashed in
+`manifest.json`), so nothing reaches `images/` that you have not seen. It cannot
+be combined with `--pick`: change a pick, look at the new sheet, then wire.
 
 ### The drop shadow
 
