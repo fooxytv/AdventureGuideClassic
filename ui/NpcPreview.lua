@@ -157,44 +157,12 @@ local READ_INTERVAL = 2
 
 local function SelectedInstanceNpcs()
 	local list = {}
-	local instance = AdventureGuideNavigationService.GetInstance() or {}
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(AdventureGuideNavigationService.GetInstance() or {}) do
 		for _, npc in ipairs(encounter.npcs or {}) do
-			list[#list + 1] = {
-				npc = npc, key = encounter.encounterID, name = encounter.name,
-				instance = instance.name, encounterID = encounter.encounterID,
-				encounter = encounter.name,
-			}
+			list[#list + 1] = { npc = npc, key = encounter.encounterID, name = encounter.name }
 		end
 	end
 	return list
-end
-
---[[
-Every read is also kept in SavedVariables.NpcDisplays, keyed by npc id, so the results
-can be copied off the machine in the SavedVariables file and parsed offline rather than
-retyped from chat. A failure is recorded only where there is no good read already.
-]]
-local function NpcDisplayStore()
-	if not SavedVariables then return nil end
-	SavedVariables.NpcDisplays = SavedVariables.NpcDisplays or { }
-	return SavedVariables.NpcDisplays
-end
-
-local function SaveDisplay(entry, display)
-	local store = NpcDisplayStore()
-	if not store then return false end
-	local existing = store[entry.npc]
-	if not display and existing and existing.display then return false end
-	store[entry.npc] = {
-		display = display or false,
-		name = entry.name,
-		instance = entry.instance,
-		encounterID = entry.encounterID,
-		encounter = entry.encounter,
-		seen = time(),
-	}
-	return true
 end
 
 -- One line per encounter, so a boss made of several creatures keeps them together.
@@ -229,7 +197,6 @@ _G.AGC_NpcDisplays = function(...)
 		print("|cffff5555[AGC]|r no npc ids: pass some, or open an instance whose bosses list them")
 		return
 	end
-	local saved, failed = 0, 0
 	for index, entry in ipairs(list) do
 		C_Timer.After((index - 1) * READ_INTERVAL, function()
 			currentDisplay = nil
@@ -244,33 +211,12 @@ _G.AGC_NpcDisplays = function(...)
 			local display = model:GetDisplayInfo()
 			if display and display > 0 then
 				entry.display = display
-				if SaveDisplay(entry, display) then saved = saved + 1 end
 			else
-				failed = failed + 1
-				SaveDisplay(entry, false)
 				print(("|cffff5555[AGC]|r npc %d (%s) gave no display"):format(entry.npc, entry.name))
 			end
-			if index == #list then
-				PrintDisplays(list)
-				if NpcDisplayStore() then
-					print(("[AGC] saved %d display ids (%d failed) -- /reload or log out to write them to disk")
-						:format(saved, failed))
-				else
-					print("|cffff5555[AGC]|r SavedVariables not loaded; nothing was saved")
-				end
-			end
+			if index == #list then PrintDisplays(list) end
 		end)
 	end
-end
-
-_G.AGC_NpcDisplaysClear = function()
-	local store = NpcDisplayStore()
-	if not store then
-		print("|cffff5555[AGC]|r SavedVariables not loaded; nothing to clear")
-		return
-	end
-	wipe(store)
-	print("[AGC] cleared saved npc display ids")
 end
 
 UI.Add(component)
