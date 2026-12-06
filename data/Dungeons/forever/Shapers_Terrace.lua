@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "The Shaper's Terrace",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonTheShapersTerrace,
+	icon = I.UIEJDungeonPortraitTheShapersTerrace,
+	splash = I.UIEJLoreBGTheShapersTerrace,
 	mapID = 3001,
 	seasonFilter = "forever",
 	overview = "High in the northern hills of Un'Goro, above Marshal's Refuge, the titans left a workshop where new life was shaped and studied. Its keepers are long gone, and the beasts it bred now roam the terraces and tar pits freely, while the consoles that drive the place still answer to anyone carrying the crater's power crystals.",
