@@ -1058,9 +1058,14 @@ MIN_BUST_SHARE = 0.25
 # The template's busts put the head in the top third of the frame and end at
 # the chest, so a frame is about three heads tall. A head is a sixth to an
 # eighth of a standing figure (WoW models run large-headed), so three heads is
-# 0.4-0.5 of it: medium takes the lower end, loose the upper, and tight cuts at
-# the shoulders, just above the floor.
-BUST_SHARE = {"tight": 0.3, "medium": 0.4, "loose": 0.5}
+# 0.4-0.5 of it: medium takes the lower end and tight cuts at the shoulders,
+# just above the floor.
+#
+# Loose is not a bust here but the whole creature. These are the shapes the
+# head finder is likeliest to misread -- a spider's crown is its highest knee,
+# so every bust of it is legs -- and a whole-body frame is right whatever was
+# taken for the head.
+BUST_SHARE = {"tight": 0.3, "medium": 0.4}
 
 # Two searched variants closer than this share of the looser one's height are
 # one picture, and the bust heights are used instead.
@@ -1123,9 +1128,10 @@ def bust_crop(alpha, variant):
     is tall -- a beast side on, a spider -- the legs, which is the template's
     own framing of those. Nor does it go below MIN_BUST_SHARE of the creature.
 
-    When a target is out of reach, or two variants land on the same crop, all
-    three take BUST_SHARE of the creature's height instead, so the three
-    candidates are always three different pictures.
+    When a target is out of reach, or two variants land on the same crop, tight
+    and medium take BUST_SHARE of the creature's height instead and loose takes
+    the whole creature, so the three candidates are always three different
+    pictures.
     """
     solid = _solid(alpha)
     box = solid.getbbox()
@@ -1141,10 +1147,11 @@ def bust_crop(alpha, variant):
     def crop_top(h):
         return top - int(round(TOP_TARGET * h / float(HEIGHT)))
 
+    # Tall enough that the bottom row clears the creature's feet.
+    tallest = int(height * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
+
     def search(target):
         """(crop height, whether the target width was reached)."""
-        # Tall enough that the bottom row clears the creature's feet.
-        tallest = int(height * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
         best = None
         for h in range(tallest, max(2, int(height * MIN_BUST_SHARE)) - 1, -1):
             scaled = widths.get(crop_top(h) + h - 1, 0) * WIDTH / (2.0 * h)
@@ -1160,6 +1167,8 @@ def bust_crop(alpha, variant):
         for (tighter, _), (looser, _) in zip(found, found[1:]))
     if distinct:
         h = found[VARIANTS.index(variant)][0]
+    elif variant == "loose":
+        h = tallest
     else:
         h = max(2, int(round(height * BUST_SHARE[variant])))
     y0 = crop_top(h)

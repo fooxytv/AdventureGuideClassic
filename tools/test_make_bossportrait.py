@@ -480,6 +480,17 @@ class CandidatesTest(unittest.TestCase):
         # its legs are wider than every crop, so every target is met at once
         self.assertThreeDistinctBusts(spider())
 
+    def test_spider_loose_is_the_whole_creature(self):
+        # the head finder takes the knees for a head, so the busts are legs;
+        # the loose candidate is the whole spider to fall back on
+        shot = spider()
+        box = shot.getchannel("A").getbbox()
+        crop = mb.bust_crop(shot.getchannel("A"), "loose")
+        self.assertLessEqual(crop[1], box[1])
+        self.assertGreaterEqual(crop[3], box[3])
+        loose = mb.candidates(shot)["loose"]
+        self.assertGreaterEqual(mb.measure(loose)["width"], 0.75 * mb.WIDTH)
+
     def test_wide_shapes_give_candidates(self):
         for shot in (beast(), spider()):
             got = mb.candidates(shot)
