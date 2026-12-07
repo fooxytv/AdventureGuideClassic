@@ -300,7 +300,11 @@ Frame = function()
 		facing = studio.facing,
 	}
 	if studio.run then
-		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = studio.run.facing }
+		-- A boss whose models rest facing the wrong way is turned once by hand; the
+		-- Turn buttons save that per display, and the run keeps it. Zoom, lift and
+		-- pan stay fixed so the offline crop always sees the whole creature.
+		local facing = studio.poseIsSaved and studio.facing or studio.run.facing
+		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = facing }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
 	studio.modelHeight = height
