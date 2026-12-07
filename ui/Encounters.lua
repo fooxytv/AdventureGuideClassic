@@ -134,54 +134,77 @@ local function EncounterButton_OnClick(self)
 end
 
 --[[
-	SPIKE (spike/live-boss-models): a live, posed creature model in each boss
-	button instead of the static 128x64 portrait. Throwaway -- here to find out
-	whether it looks and performs well enough, not to be merged as is.
+	Live boss models: a posed creature model in a boss button in place of the
+	static 128x64 portrait, where the boss has been framed.
 
-	Alcaz Prison only. /run AGC_LiveBossModels(false) puts the pictures back,
-	/run AGC_LiveBossModels(true) brings the models back. Two optional extra
-	arguments tune the default framing live: AGC_LiveBossModels(true, zoom, lift),
-	zoom as a camera distance multiple and lift as a fraction of model height.
+	A boss gets one only when the option is on, the boss is discovered, it has a
+	display id and that display has a pose (CreatureModelService.GetPose: one saved
+	on this machine first, then a shipped one). Anything short of that shows the
+	picture exactly as before, so a boss nobody has framed never shows as a guess.
 
-	Framing: the boss's Portrait Studio pose if one is saved for its display id,
-	else the default head-and-shoulders below. A studio pose was dialled in to fill
-	the studio's guide box (61 * GUIDE_SCALE 3.6 = 220 of the model's 512 height,
-	both centred on the same point), so its zoom is scaled by that ratio to put
-	the guide box's contents into a 64 high button.
+	A pose is { zoom, facing, height, side } in Portrait Studio units. The studio
+	frames a boss to fill its guide box (61 * GUIDE_SCALE 3.6 = 220 of the model's
+	512 height, both centred on the same point), so zoom is scaled by that ratio to
+	put the guide box's contents into a 64 high button. side and height pan the
+	camera, facing turns the creature.
+
+	Each model holds still LIVE_SETTLE_DELAY after it loads, once the turn and
+	settle animation is done, so a list of bosses is not a list of idle loops. One
+	that has not loaded within LIVE_LOAD_TIMEOUT gives way to the picture.
+
+	The scroll box recycles buttons, so every load bumps a token and every timer
+	checks it: a pause or a timeout meant for the boss a button used to show does
+	nothing to the boss it shows now.
+
+	editMode stays false here; the framing editor turns it on, and while it is on
+	a boss with no pose yet shows at DefaultPose so there is something to frame.
 ]]
-local LIVE_INSTANCE = "Alcaz Prison"
 local LIVE_SETTLE_DELAY = 5.0
+local LIVE_LOAD_TIMEOUT = 3
 local STUDIO_GUIDE_FIT = (61 * 3.6) / 512
 local LIVE_DEFAULT_HEIGHT = 2
-local liveModelsOn = true
 local liveModels = { }
--- The default bust: close in, centred on the upper chest so the crown sits near
--- the top, slightly turned like the shipped portraits.
-local liveDefault = { zoom = 0.45, lift = 0.42, facing = 0.35 }
+local editMode = false
 
-local function LivePreset(displayId)
-	local poses = SavedVariables and SavedVariables.PortraitStudioPoses
-	local saved = poses and poses[displayId]
-	if saved then
-		return {
-			scale = (saved.zoom or 1) * STUDIO_GUIDE_FIT,
-			y = saved.side or 0,
-			z = saved.height or 0,
-			facing = saved.facing or 0,
-		}
-	end
+local function LiveModelsWanted()
+	return SettingsService.GetLiveBossModelsEnabled() or editMode
+end
+
+-- The default bust: close in, centred on the upper chest so the crown sits near
+-- the top, slightly turned like the shipped portraits. In studio units, like a
+-- saved pose, so it converts the same way.
+local function DefaultPose(displayId)
 	local height = CreatureModelService.GetHeight(displayId) or LIVE_DEFAULT_HEIGHT
 	return {
-		scale = liveDefault.zoom,
-		y = 0,
-		z = liveDefault.lift * height,
-		facing = liveDefault.facing,
+		zoom = 0.45 / STUDIO_GUIDE_FIT,
+		height = 0.42 * height,
+		facing = 0.35,
+		side = 0,
+	}
+end
+
+local function PoseFor(displayId)
+	return CreatureModelService.GetPose(displayId)
+		or (editMode and DefaultPose(displayId))
+		or nil
+end
+
+-- A pose as an AimCameraAt preset, or nil when the display has no pose.
+local function PresetFor(displayId)
+	local pose = PoseFor(displayId)
+	if not pose then return nil end
+	return {
+		scale = pose.zoom * STUDIO_GUIDE_FIT,
+		y = pose.side,
+		z = pose.height,
+		facing = pose.facing,
 	}
 end
 
 local function FrameLiveModel(model)
 	if not model.displayId then return end
-	local preset = LivePreset(model.displayId)
+	local preset = PresetFor(model.displayId)
+	if not preset then return end
 	if components and components.ModelFrame and components.ModelFrame.AimCameraAt then
 		components.ModelFrame.AimCameraAt(model,
 			CreatureModelService.GetHeight(model.displayId), preset)
@@ -189,58 +212,10 @@ local function FrameLiveModel(model)
 	if model.SetFacing then model:SetFacing(preset.facing) end
 end
 
---[[
-	SPIKE: drop shadow. A second model of the same display behind the main one,
-	offset down-right, turned into a black silhouette at partial strength, like
-	the soft shadow the static portraits carry. /run AGC_LiveBossShadow(false|true).
-
-	Silhouette, first that the client has: fog (black, starting at the camera,
-	so the whole creature is fully fogged), else lighting with no ambient or
-	diffuse light. Strength through SetModelAlpha, else the frame's SetAlpha.
-	The method each shadow got is recorded and printed by AGC_LiveBossStats().
-]]
-local LIVE_SHADOW_DX, LIVE_SHADOW_DY = 2, -2
-local LIVE_SHADOW_ALPHA = 0.55
-local liveShadowOn = true
-
-local function Silhouette(model)
-	local method
-	if type(model.SetFogColor) == "function" and type(model.SetFogNear) == "function"
-		and type(model.SetFogFar) == "function" then
-		model:SetFogColor(0, 0, 0)
-		model:SetFogNear(0)
-		model:SetFogFar(0.1)
-		method = "fog"
-	elseif type(model.SetLight) == "function" then
-		-- The table form is the modern signature, the long list the old one.
-		local ok = pcall(model.SetLight, model, true, {
-			omnidirectional = false, point = CreateVector3D and CreateVector3D(0, 0, 0) or nil,
-			ambientIntensity = 0, ambientColor = CreateColor and CreateColor(0, 0, 0) or nil,
-			diffuseIntensity = 0, diffuseColor = CreateColor and CreateColor(0, 0, 0) or nil,
-		})
-		if not ok then
-			ok = pcall(model.SetLight, model, true, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-		end
-		method = ok and "light" or "none"
-	else
-		method = "none"
-	end
-	if type(model.SetModelAlpha) == "function" then
-		model:SetModelAlpha(LIVE_SHADOW_ALPHA)
-		method = method .. "+modelalpha"
-	else
-		model:SetAlpha(LIVE_SHADOW_ALPHA)
-		method = method .. "+alpha"
-	end
-	model.silhouetteMethod = method
-end
-
 local function OnLiveModelLoaded(self)
+	self.loaded = true
 	FrameLiveModel(self)
-	if self.isShadow then Silhouette(self) end
-	-- Hold still once the turn-and-settle animation after loading is done. Each
-	-- model pauses LIVE_SETTLE_DELAY after its own load, so a shadow that loads
-	-- with its creature freezes on the same frame of the animation.
+	-- Hold still once the turn-and-settle animation after loading is done.
 	-- The token drops a pause meant for a display this button no longer shows.
 	local token = self.loadToken
 	C_Timer.After(LIVE_SETTLE_DELAY, function()
@@ -250,31 +225,22 @@ local function OnLiveModelLoaded(self)
 	end)
 end
 
-local function NewLiveModel(button, levelOffset, dx, dy)
+local function GetLiveModel(button)
+	if button.liveModel ~= nil then return button.liveModel or nil end
 	local ok, model = pcall(CreateFrame, "PlayerModel", nil, button)
 	if not (ok and model and type(model.SetDisplayInfo) == "function") then
+		-- No model frames on this client: remember that and keep the pictures.
+		button.liveModel = false
 		return nil
 	end
 	-- Same box as bgImage: 128x64 at TOPLEFT -4, 13.
 	model:SetSize(128, 64)
-	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4 + dx, 13 + dy)
-	model:SetFrameLevel(button:GetFrameLevel() + levelOffset)
+	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4, 13)
+	model:SetFrameLevel(button:GetFrameLevel() + 2)
 	model:EnableMouse(false)
 	model:SetScript("OnModelLoaded", OnLiveModelLoaded)
+	model.button = button
 	liveModels[#liveModels + 1] = model
-	return model
-end
-
-local function GetLiveModel(button)
-	if button.liveModel ~= nil then return button.liveModel or nil end
-	local model = NewLiveModel(button, 2, 0, 0)
-	if not model then
-		button.liveModel = false
-		return nil
-	end
-	-- The shadow sits one level below its creature.
-	model.shadow = NewLiveModel(button, 1, LIVE_SHADOW_DX, LIVE_SHADOW_DY)
-	if model.shadow then model.shadow.isShadow = true end
 	button.liveModel = model
 	return model
 end
@@ -282,8 +248,22 @@ end
 local function DropLiveModel(model)
 	if not model then return end
 	model.displayId = nil
+	model.failed = nil
 	model.loadToken = (model.loadToken or 0) + 1
 	model:Hide()
+end
+
+-- A model that has not loaded by now is not going to: show the picture instead.
+-- It stays marked failed, so redrawing the same boss keeps the picture rather than
+-- showing an empty box again, until RefreshLiveModels clears it for another try.
+local function WatchLiveModelLoad(model)
+	local token = model.loadToken
+	C_Timer.After(LIVE_LOAD_TIMEOUT, function()
+		if model.loadToken ~= token or model.loaded then return end
+		model.failed = true
+		model:Hide()
+		model.button.bgImage:Show()
+	end)
 end
 
 local function LoadLiveModel(model, displayId)
@@ -291,83 +271,41 @@ local function LoadLiveModel(model, displayId)
 	if model.displayId ~= displayId then
 		-- Recycled onto a different boss: drop the old creature and load this one.
 		model.displayId = displayId
+		model.failed = nil
+		model.loaded = false
 		model.loadToken = (model.loadToken or 0) + 1
 		if type(model.SetPaused) == "function" then model:SetPaused(false) end
 		model:ClearModel()
+		WatchLiveModelLoad(model)
 		model:SetDisplayInfo(displayId)
 	end
 	FrameLiveModel(model)
-	if model.isShadow then Silhouette(model) end
 end
 
 -- Returns whether a model is showing, so the caller knows to hide the picture.
-local function ShowLiveModel(button, encounter, instance, discovered)
-	local displayIds = liveModelsOn and discovered
-		and instance and instance.name == LIVE_INSTANCE
+local function ShowLiveModel(button, encounter, discovered)
+	local displayIds = LiveModelsWanted() and discovered
 		and CreatureModelService.GetDisplayIds(encounter.encounterID)
 	local displayId = displayIds and displayIds[1]
-	local model = displayId and GetLiveModel(button)
+	local model = displayId and PoseFor(displayId) and GetLiveModel(button)
 	if not model then
-		if button.liveModel then
-			DropLiveModel(button.liveModel)
-			DropLiveModel(button.liveModel.shadow)
-		end
+		DropLiveModel(button.liveModel)
+		return false
+	end
+	if model.failed and model.displayId == displayId then
+		-- Timed out on this boss already: keep the picture, and the failed mark.
+		model:Hide()
 		return false
 	end
 	LoadLiveModel(model, displayId)
-	if model.shadow then
-		if liveShadowOn then
-			LoadLiveModel(model.shadow, displayId)
-		else
-			DropLiveModel(model.shadow)
-		end
-	end
 	return true
 end
 
-local function ReloadLiveModels()
-	-- Force every model to reload and reframe with the new settings.
+-- Reload and reframe every model, after the option or a pose has changed.
+function component.RefreshLiveModels()
 	for _, model in ipairs(liveModels) do model.displayId = nil end
 	component.RefreshEncounters()
 end
-
-_G.AGC_LiveBossModels = function(on, zoom, lift)
-	liveModelsOn = on and true or false
-	if zoom then liveDefault.zoom = zoom end
-	if lift then liveDefault.lift = lift end
-	ReloadLiveModels()
-	print(("|cff66ff66[AGC]|r live boss models %s (zoom %.2f, lift %.2f)"):format(
-		liveModelsOn and "on" or "off", liveDefault.zoom, liveDefault.lift))
-end
-
-_G.AGC_LiveBossShadow = function(on)
-	liveShadowOn = on and true or false
-	ReloadLiveModels()
-	print(("|cff66ff66[AGC]|r live boss shadows %s"):format(liveShadowOn and "on" or "off"))
-end
-
--- Crude cost readout, to compare shadows on and off.
-_G.AGC_LiveBossStats = function()
-	local shown, shadows, shadowsShown = 0, 0, 0
-	local methods = { }
-	for _, model in ipairs(liveModels) do
-		if model:IsVisible() then shown = shown + 1 end
-		if model.isShadow then
-			shadows = shadows + 1
-			if model:IsVisible() then
-				shadowsShown = shadowsShown + 1
-				local method = model.silhouetteMethod or "not yet loaded"
-				methods[method] = (methods[method] or 0) + 1
-			end
-		end
-	end
-	print(("|cff66ff66[AGC]|r model frames %d (%d visible), shadows %d (%d visible), %.1f fps"):format(
-		#liveModels, shown, shadows, shadowsShown, GetFramerate()))
-	for method, count in pairs(methods) do
-		print(("|cff66ff66[AGC]|r   silhouette %s: %d"):format(method, count))
-	end
-end
--- END SPIKE
 
 function component.Init(components_)
 	components = components_
@@ -451,8 +389,8 @@ function component.Init(components_)
 		-- Same fallback as ModelFrame does for a missing instance splash.
 		button.bgImage:SetTexture((discovered and encounter.portrait)
 			or "Interface/EncounterJournal/UI-EJ-BOSS-Default");
-		-- SPIKE: a live model in place of the picture, where there is one.
-		if ShowLiveModel(button, encounter, instance, discovered) then
+		-- A live model in place of the picture, where the boss has been framed.
+		if ShowLiveModel(button, encounter, discovered) then
 			button.bgImage:Hide()
 		else
 			button.bgImage:Show()
