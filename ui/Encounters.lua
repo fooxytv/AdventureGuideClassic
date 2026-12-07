@@ -189,32 +189,115 @@ local function FrameLiveModel(model)
 	if model.SetFacing then model:SetFacing(preset.facing) end
 end
 
-local function GetLiveModel(button)
-	if button.liveModel ~= nil then return button.liveModel or nil end
+--[[
+	SPIKE: drop shadow. A second model of the same display behind the main one,
+	offset down-right, turned into a black silhouette at partial strength, like
+	the soft shadow the static portraits carry. /run AGC_LiveBossShadow(false|true).
+
+	Silhouette, first that the client has: fog (black, starting at the camera,
+	so the whole creature is fully fogged), else lighting with no ambient or
+	diffuse light. Strength through SetModelAlpha, else the frame's SetAlpha.
+	The method each shadow got is recorded and printed by AGC_LiveBossStats().
+]]
+local LIVE_SHADOW_DX, LIVE_SHADOW_DY = 2, -2
+local LIVE_SHADOW_ALPHA = 0.55
+local liveShadowOn = true
+
+local function Silhouette(model)
+	local method
+	if type(model.SetFogColor) == "function" and type(model.SetFogNear) == "function"
+		and type(model.SetFogFar) == "function" then
+		model:SetFogColor(0, 0, 0)
+		model:SetFogNear(0)
+		model:SetFogFar(0.1)
+		method = "fog"
+	elseif type(model.SetLight) == "function" then
+		-- The table form is the modern signature, the long list the old one.
+		local ok = pcall(model.SetLight, model, true, {
+			omnidirectional = false, point = CreateVector3D and CreateVector3D(0, 0, 0) or nil,
+			ambientIntensity = 0, ambientColor = CreateColor and CreateColor(0, 0, 0) or nil,
+			diffuseIntensity = 0, diffuseColor = CreateColor and CreateColor(0, 0, 0) or nil,
+		})
+		if not ok then
+			ok = pcall(model.SetLight, model, true, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+		end
+		method = ok and "light" or "none"
+	else
+		method = "none"
+	end
+	if type(model.SetModelAlpha) == "function" then
+		model:SetModelAlpha(LIVE_SHADOW_ALPHA)
+		method = method .. "+modelalpha"
+	else
+		model:SetAlpha(LIVE_SHADOW_ALPHA)
+		method = method .. "+alpha"
+	end
+	model.silhouetteMethod = method
+end
+
+local function OnLiveModelLoaded(self)
+	FrameLiveModel(self)
+	if self.isShadow then Silhouette(self) end
+	-- Hold still once the turn-and-settle animation after loading is done. Each
+	-- model pauses LIVE_SETTLE_DELAY after its own load, so a shadow that loads
+	-- with its creature freezes on the same frame of the animation.
+	-- The token drops a pause meant for a display this button no longer shows.
+	local token = self.loadToken
+	C_Timer.After(LIVE_SETTLE_DELAY, function()
+		if self.loadToken == token and type(self.SetPaused) == "function" then
+			self:SetPaused(true)
+		end
+	end)
+end
+
+local function NewLiveModel(button, levelOffset, dx, dy)
 	local ok, model = pcall(CreateFrame, "PlayerModel", nil, button)
 	if not (ok and model and type(model.SetDisplayInfo) == "function") then
-		button.liveModel = false
 		return nil
 	end
 	-- Same box as bgImage: 128x64 at TOPLEFT -4, 13.
 	model:SetSize(128, 64)
-	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4, 13)
-	model:SetFrameLevel(button:GetFrameLevel() + 1)
+	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4 + dx, 13 + dy)
+	model:SetFrameLevel(button:GetFrameLevel() + levelOffset)
 	model:EnableMouse(false)
-	model:SetScript("OnModelLoaded", function(self)
-		FrameLiveModel(self)
-		-- Hold still once the turn-and-settle animation after loading is done.
-		-- The token drops a pause meant for a display this button no longer shows.
-		local token = self.loadToken
-		C_Timer.After(LIVE_SETTLE_DELAY, function()
-			if self.loadToken == token and type(self.SetPaused) == "function" then
-				self:SetPaused(true)
-			end
-		end)
-	end)
-	button.liveModel = model
+	model:SetScript("OnModelLoaded", OnLiveModelLoaded)
 	liveModels[#liveModels + 1] = model
 	return model
+end
+
+local function GetLiveModel(button)
+	if button.liveModel ~= nil then return button.liveModel or nil end
+	local model = NewLiveModel(button, 2, 0, 0)
+	if not model then
+		button.liveModel = false
+		return nil
+	end
+	-- The shadow sits one level below its creature.
+	model.shadow = NewLiveModel(button, 1, LIVE_SHADOW_DX, LIVE_SHADOW_DY)
+	if model.shadow then model.shadow.isShadow = true end
+	button.liveModel = model
+	return model
+end
+
+local function DropLiveModel(model)
+	if not model then return end
+	model.displayId = nil
+	model.loadToken = (model.loadToken or 0) + 1
+	model:Hide()
+end
+
+local function LoadLiveModel(model, displayId)
+	model:Show()
+	if model.displayId ~= displayId then
+		-- Recycled onto a different boss: drop the old creature and load this one.
+		model.displayId = displayId
+		model.loadToken = (model.loadToken or 0) + 1
+		if type(model.SetPaused) == "function" then model:SetPaused(false) end
+		model:ClearModel()
+		model:SetDisplayInfo(displayId)
+	end
+	FrameLiveModel(model)
+	if model.isShadow then Silhouette(model) end
 end
 
 -- Returns whether a model is showing, so the caller knows to hide the picture.
@@ -226,34 +309,63 @@ local function ShowLiveModel(button, encounter, instance, discovered)
 	local model = displayId and GetLiveModel(button)
 	if not model then
 		if button.liveModel then
-			button.liveModel.displayId = nil
-			button.liveModel.loadToken = (button.liveModel.loadToken or 0) + 1
-			button.liveModel:Hide()
+			DropLiveModel(button.liveModel)
+			DropLiveModel(button.liveModel.shadow)
 		end
 		return false
 	end
-	model:Show()
-	if model.displayId ~= displayId then
-		-- Recycled onto a different boss: drop the old creature and load this one.
-		model.displayId = displayId
-		model.loadToken = (model.loadToken or 0) + 1
-		if type(model.SetPaused) == "function" then model:SetPaused(false) end
-		model:ClearModel()
-		model:SetDisplayInfo(displayId)
+	LoadLiveModel(model, displayId)
+	if model.shadow then
+		if liveShadowOn then
+			LoadLiveModel(model.shadow, displayId)
+		else
+			DropLiveModel(model.shadow)
+		end
 	end
-	FrameLiveModel(model)
 	return true
+end
+
+local function ReloadLiveModels()
+	-- Force every model to reload and reframe with the new settings.
+	for _, model in ipairs(liveModels) do model.displayId = nil end
+	component.RefreshEncounters()
 end
 
 _G.AGC_LiveBossModels = function(on, zoom, lift)
 	liveModelsOn = on and true or false
 	if zoom then liveDefault.zoom = zoom end
 	if lift then liveDefault.lift = lift end
-	-- Force every model to reload and reframe with the new settings.
-	for _, model in ipairs(liveModels) do model.displayId = nil end
-	component.RefreshEncounters()
+	ReloadLiveModels()
 	print(("|cff66ff66[AGC]|r live boss models %s (zoom %.2f, lift %.2f)"):format(
 		liveModelsOn and "on" or "off", liveDefault.zoom, liveDefault.lift))
+end
+
+_G.AGC_LiveBossShadow = function(on)
+	liveShadowOn = on and true or false
+	ReloadLiveModels()
+	print(("|cff66ff66[AGC]|r live boss shadows %s"):format(liveShadowOn and "on" or "off"))
+end
+
+-- Crude cost readout, to compare shadows on and off.
+_G.AGC_LiveBossStats = function()
+	local shown, shadows, shadowsShown = 0, 0, 0
+	local methods = { }
+	for _, model in ipairs(liveModels) do
+		if model:IsVisible() then shown = shown + 1 end
+		if model.isShadow then
+			shadows = shadows + 1
+			if model:IsVisible() then
+				shadowsShown = shadowsShown + 1
+				local method = model.silhouetteMethod or "not yet loaded"
+				methods[method] = (methods[method] or 0) + 1
+			end
+		end
+	end
+	print(("|cff66ff66[AGC]|r model frames %d (%d visible), shadows %d (%d visible), %.1f fps"):format(
+		#liveModels, shown, shadows, shadowsShown, GetFramerate()))
+	for method, count in pairs(methods) do
+		print(("|cff66ff66[AGC]|r   silhouette %s: %d"):format(method, count))
+	end
 end
 -- END SPIKE
 
