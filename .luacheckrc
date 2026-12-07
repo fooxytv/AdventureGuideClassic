@@ -112,6 +112,8 @@ read_globals = {
 
     -- Mixins and helpers
     "Mixin", "CreateFromMixins", "CreateColor", "AutoScalingFontStringMixin",
+    -- spike/live-boss-models: shadow lighting and the cost readout
+    "CreateVector3D", "GetFramerate",
     "ScrollUtil", "CreateDataProvider", "CreateScrollBoxListLinearView",
     "CreateScrollBoxListGridView", "ScrollFrame_OnLoad",
     "PanelTemplates_SetTab", "PanelTemplates_TabResize",
