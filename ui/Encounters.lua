@@ -216,9 +216,10 @@ end
 local function OnLiveModelLoaded(self)
 	-- A late load of the boss this recycled button showed before is not this
 	-- boss loading: marking it loaded would leave a blank box and pause early.
-	-- A client that reports no display at all is taken at its word, not refused.
+	-- A client that reports no display at all (nil, or 0 as some do) is taken at
+	-- its word, not refused.
 	local shown = type(self.GetDisplayInfo) == "function" and self:GetDisplayInfo()
-	if shown and shown ~= self.displayId then return end
+	if shown and shown > 0 and shown ~= self.displayId then return end
 	self.loaded = true
 	FrameLiveModel(self)
 	-- Hold still once the turn-and-settle animation after loading is done.
@@ -259,10 +260,17 @@ local function EditStep()
 	return IsShiftKeyDown() and 5 or 1
 end
 
+-- A paused model may not redraw a camera change, so every edit unpauses it.
+local function Unpause(model)
+	if type(model.SetPaused) == "function" then model:SetPaused(false) end
+end
+
+-- Same direction as the studio's wheel, so wheel-up does the same in both.
 local function OnLiveModelWheel(self, delta)
 	if not (editMode and self.pose) then return end
 	self.pose.zoom = math.max(EDIT_MIN_ZOOM, math.min(EDIT_MAX_ZOOM,
-		self.pose.zoom - 0.1 * delta * EditStep()))
+		self.pose.zoom + 0.1 * delta * EditStep()))
+	Unpause(self)
 	FrameLiveModel(self)
 end
 
@@ -305,6 +313,7 @@ local function SaveLiveModelPose(self)
 		store[self.displayId] = nil
 		-- Back to whatever stands without it: a shipped pose, or the default bust.
 		self.pose = PoseFor(self.displayId)
+		Unpause(self)
 		FrameLiveModel(self)
 		print(EDIT_PREFIX .. ("cleared the framing of display %s."):format(self.displayId))
 		return
@@ -325,7 +334,7 @@ local function OnLiveModelMouseDown(self, mouseButton)
 		facing = self.pose.facing, side = self.pose.side, height = self.pose.height,
 	}
 	self.dragging = true
-	if type(self.SetPaused) == "function" then self:SetPaused(false) end
+	Unpause(self)
 	self:SetScript("OnUpdate", OnLiveModelDrag)
 end
 
@@ -392,6 +401,8 @@ local function LoadLiveModel(model, displayId)
 	model:Show()
 	if model.displayId ~= displayId then
 		-- Recycled onto a different boss: drop the old creature and load this one.
+		-- A drag in progress belongs to the old boss and must not carry over.
+		StopLiveModelDrag(model)
 		model.displayId = displayId
 		-- A fresh working copy, so the editor never edits the stored pose itself.
 		model.pose = PoseFor(displayId)
