@@ -301,9 +301,11 @@ Frame = function()
 	}
 	if studio.run then
 		-- A boss whose models rest facing the wrong way is turned once by hand; the
-		-- Turn buttons save that per display, and the run keeps it. Zoom, lift and
-		-- pan stay fixed so the offline crop always sees the whole creature.
-		local facing = studio.poseIsSaved and studio.facing or studio.run.facing
+		-- Turn buttons save that per display, and the run keeps it. Every other boss
+		-- keeps its own resting turn (facing 0): carrying the studio's current turn
+		-- onto them turned Varrox Bleakhoof away. Zoom, lift and pan stay fixed so
+		-- the offline crop always sees the whole creature.
+		local facing = studio.poseIsSaved and studio.facing or 0
 		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = facing }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
@@ -956,10 +958,6 @@ local function ShootAll()
 		queue = { },
 		at = 0,
 		chroma = studio.chroma,
-		-- The turn set before pressing Shoot all, so every boss faces the same way
-		-- the hand-made portraits do. Taken now because a boss's saved pose would
-		-- otherwise change it part-way through the run.
-		facing = studio.facing,
 		shot = 0,
 		skipped = 0,
 		failed = 0,
