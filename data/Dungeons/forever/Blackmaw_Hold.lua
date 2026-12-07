@@ -150,7 +150,7 @@ InstanceService.AddDungeon({
 		name = "Unbound Spirit",
 		defeated = 0,
 		encounterID = 3336,
-		portrait = 521744,
+		portrait = I.UIEJBossUnboundSpirit,
 		loot = {
 			{ id = 280071, filter = "forever" }, -- Flamebreak Talisman
 			{ id = 280072, filter = "forever" }, -- Cowl of Dark Ambition
