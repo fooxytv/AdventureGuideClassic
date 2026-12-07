@@ -156,8 +156,8 @@ end
 	checks it: a pause or a timeout meant for the boss a button used to show does
 	nothing to the boss it shows now.
 
-	editMode stays false here; the framing editor turns it on, and while it is on
-	a boss with no pose yet shows at DefaultPose so there is something to frame.
+	editMode is the framing editor, AGC_EditBossModels below. While it is on a boss
+	with no pose yet shows at DefaultPose so there is something to frame.
 ]]
 local LIVE_SETTLE_DELAY = 5.0
 local LIVE_LOAD_TIMEOUT = 3
@@ -189,9 +189,10 @@ local function PoseFor(displayId)
 		or nil
 end
 
--- A pose as an AimCameraAt preset, or nil when the display has no pose.
-local function PresetFor(displayId)
-	local pose = PoseFor(displayId)
+-- A pose as an AimCameraAt preset, or nil when the display has no pose. The pose
+-- is the display's own unless one is passed, as the editor's working copy is.
+local function PresetFor(displayId, pose)
+	pose = pose or PoseFor(displayId)
 	if not pose then return nil end
 	return {
 		scale = pose.zoom * STUDIO_GUIDE_FIT,
@@ -203,7 +204,7 @@ end
 
 local function FrameLiveModel(model)
 	if not model.displayId then return end
-	local preset = PresetFor(model.displayId)
+	local preset = PresetFor(model.displayId, model.pose)
 	if not preset then return end
 	if components and components.ModelFrame and components.ModelFrame.AimCameraAt then
 		components.ModelFrame.AimCameraAt(model,
@@ -213,16 +214,133 @@ local function FrameLiveModel(model)
 end
 
 local function OnLiveModelLoaded(self)
+	-- A late load of the boss this recycled button showed before is not this
+	-- boss loading: marking it loaded would leave a blank box and pause early.
+	-- A client that reports no display at all is taken at its word, not refused.
+	local shown = type(self.GetDisplayInfo) == "function" and self:GetDisplayInfo()
+	if shown and shown ~= self.displayId then return end
 	self.loaded = true
 	FrameLiveModel(self)
 	-- Hold still once the turn-and-settle animation after loading is done.
-	-- The token drops a pause meant for a display this button no longer shows.
+	-- The token drops a pause meant for a display this button no longer shows,
+	-- and a model being dragged in the editor is left moving.
 	local token = self.loadToken
 	C_Timer.After(LIVE_SETTLE_DELAY, function()
-		if self.loadToken == token and type(self.SetPaused) == "function" then
+		if self.loadToken == token and not self.dragging
+			and type(self.SetPaused) == "function" then
 			self:SetPaused(true)
 		end
 	end)
+end
+
+--[[
+	The framing editor: AGC_EditBossModels(true) frames each boss in place, in the
+	box players will see it in, rather than in the studio's guide box.
+
+	Only in edit mode does a model take the mouse, so outside it the button
+	underneath behaves exactly as it always has. In edit mode the model takes the
+	clicks instead, so a left-click on it frames rather than selects the boss.
+
+	Every control edits model.pose, the button's working copy, in the studio's
+	units and with its steps and limits, and reframes at once. Nothing is stored
+	until a right-click saves it under the display id in the studio's own store,
+	so framing here and framing in the studio are the same thing.
+
+	Dragging pans with the model following the hand, as the studio's Nudge has it:
+	the camera moves the other way to the cursor. The travel is in UI units and
+	scaled by the camera's distance, so the creature tracks the cursor at any zoom.
+]]
+local EDIT_MIN_ZOOM, EDIT_MAX_ZOOM = 0.1, 6
+local EDIT_TURN_SPEED = 0.02
+local EDIT_PAN_PER_DISTANCE = 0.01
+local EDIT_PREFIX = "|cff66ff66[AGC]|r "
+
+local function EditStep()
+	return IsShiftKeyDown() and 5 or 1
+end
+
+local function OnLiveModelWheel(self, delta)
+	if not (editMode and self.pose) then return end
+	self.pose.zoom = math.max(EDIT_MIN_ZOOM, math.min(EDIT_MAX_ZOOM,
+		self.pose.zoom - 0.1 * delta * EditStep()))
+	FrameLiveModel(self)
+end
+
+local function CursorInUnits(self)
+	local x, y = GetCursorPosition()
+	local scale = self:GetEffectiveScale()
+	return x / scale, y / scale
+end
+
+local function OnLiveModelDrag(self)
+	local pose, start = self.pose, self.dragStart
+	if not (pose and start) then return end
+	local x, y = CursorInUnits(self)
+	local dx, dy = x - start.x, y - start.y
+	if start.turning then
+		pose.facing = start.facing + dx * EDIT_TURN_SPEED
+	else
+		local height = CreatureModelService.GetHeight(self.displayId)
+			or LIVE_DEFAULT_HEIGHT
+		-- The camera's distance as AimCameraAt works it out (its distance factor).
+		local distance = pose.zoom * STUDIO_GUIDE_FIT * height * 1.2
+		local speed = EDIT_PAN_PER_DISTANCE * distance
+		pose.side = start.side - dx * speed
+		pose.height = start.height - dy * speed
+	end
+	FrameLiveModel(self)
+end
+
+local function StopLiveModelDrag(self)
+	self.dragging = false
+	self.dragStart = nil
+	self:SetScript("OnUpdate", nil)
+end
+
+local function SaveLiveModelPose(self)
+	if not (SavedVariables and self.displayId and self.pose) then return end
+	SavedVariables.PortraitStudioPoses = SavedVariables.PortraitStudioPoses or { }
+	local store = SavedVariables.PortraitStudioPoses
+	if IsControlKeyDown() then
+		store[self.displayId] = nil
+		-- Back to whatever stands without it: a shipped pose, or the default bust.
+		self.pose = PoseFor(self.displayId)
+		FrameLiveModel(self)
+		print(EDIT_PREFIX .. ("cleared the framing of display %s."):format(self.displayId))
+		return
+	end
+	local pose = self.pose
+	store[self.displayId] = {
+		zoom = pose.zoom, facing = pose.facing, height = pose.height, side = pose.side,
+	}
+	if type(self.SetPaused) == "function" then self:SetPaused(true) end
+	print(EDIT_PREFIX .. ("saved the framing of display %s."):format(self.displayId))
+end
+
+local function OnLiveModelMouseDown(self, mouseButton)
+	if not (editMode and self.pose) or mouseButton ~= "LeftButton" then return end
+	local x, y = CursorInUnits(self)
+	self.dragStart = {
+		x = x, y = y, turning = IsShiftKeyDown(),
+		facing = self.pose.facing, side = self.pose.side, height = self.pose.height,
+	}
+	self.dragging = true
+	if type(self.SetPaused) == "function" then self:SetPaused(false) end
+	self:SetScript("OnUpdate", OnLiveModelDrag)
+end
+
+local function OnLiveModelMouseUp(self, mouseButton)
+	if mouseButton == "LeftButton" then
+		StopLiveModelDrag(self)
+	elseif mouseButton == "RightButton" and editMode then
+		SaveLiveModelPose(self)
+	end
+end
+
+local function SetLiveModelMouse(model)
+	model:EnableMouse(editMode)
+	model:EnableMouseWheel(editMode)
+	if not editMode then StopLiveModelDrag(model) end
 end
 
 local function GetLiveModel(button)
@@ -237,8 +355,12 @@ local function GetLiveModel(button)
 	model:SetSize(128, 64)
 	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4, 13)
 	model:SetFrameLevel(button:GetFrameLevel() + 2)
-	model:EnableMouse(false)
 	model:SetScript("OnModelLoaded", OnLiveModelLoaded)
+	model:SetScript("OnMouseWheel", OnLiveModelWheel)
+	model:SetScript("OnMouseDown", OnLiveModelMouseDown)
+	model:SetScript("OnMouseUp", OnLiveModelMouseUp)
+	model:SetScript("OnHide", StopLiveModelDrag)
+	SetLiveModelMouse(model)
 	model.button = button
 	liveModels[#liveModels + 1] = model
 	button.liveModel = model
@@ -271,6 +393,8 @@ local function LoadLiveModel(model, displayId)
 	if model.displayId ~= displayId then
 		-- Recycled onto a different boss: drop the old creature and load this one.
 		model.displayId = displayId
+		-- A fresh working copy, so the editor never edits the stored pose itself.
+		model.pose = PoseFor(displayId)
 		model.failed = nil
 		model.loaded = false
 		model.loadToken = (model.loadToken or 0) + 1
@@ -305,6 +429,20 @@ end
 function component.RefreshLiveModels()
 	for _, model in ipairs(liveModels) do model.displayId = nil end
 	component.RefreshEncounters()
+end
+
+-- A real global, so it can be /run: see the editor comment above GetLiveModel.
+_G.AGC_EditBossModels = function(on)
+	editMode = on and true or false
+	for _, model in ipairs(liveModels) do SetLiveModelMouse(model) end
+	if editMode then
+		print(EDIT_PREFIX .. "boss model editing on: wheel zoom, drag pan and lift, "
+			.. "Shift-drag turn, right-click save, Ctrl-right-click clear. "
+			.. "AGC_EditBossModels(false) to stop.")
+	else
+		print(EDIT_PREFIX .. "boss model editing off.")
+	end
+	component.RefreshLiveModels()
 end
 
 function component.Init(components_)
