@@ -133,6 +133,130 @@ local function EncounterButton_OnClick(self)
 	end
 end
 
+--[[
+	SPIKE (spike/live-boss-models): a live, posed creature model in each boss
+	button instead of the static 128x64 portrait. Throwaway -- here to find out
+	whether it looks and performs well enough, not to be merged as is.
+
+	Alcaz Prison only. /run AGC_LiveBossModels(false) puts the pictures back,
+	/run AGC_LiveBossModels(true) brings the models back. Two optional extra
+	arguments tune the default framing live: AGC_LiveBossModels(true, zoom, lift),
+	zoom as a camera distance multiple and lift as a fraction of model height.
+
+	Framing: the boss's Portrait Studio pose if one is saved for its display id,
+	else the default head-and-shoulders below. A studio pose was dialled in to fill
+	the studio's guide box (61 * GUIDE_SCALE 3.6 = 220 of the model's 512 height,
+	both centred on the same point), so its zoom is scaled by that ratio to put
+	the guide box's contents into a 64 high button.
+]]
+local LIVE_INSTANCE = "Alcaz Prison"
+local LIVE_SETTLE_DELAY = 5.0
+local STUDIO_GUIDE_FIT = (61 * 3.6) / 512
+local LIVE_DEFAULT_HEIGHT = 2
+local liveModelsOn = true
+local liveModels = { }
+-- The default bust: close in, centred on the upper chest so the crown sits near
+-- the top, slightly turned like the shipped portraits.
+local liveDefault = { zoom = 0.45, lift = 0.42, facing = 0.35 }
+
+local function LivePreset(displayId)
+	local poses = SavedVariables and SavedVariables.PortraitStudioPoses
+	local saved = poses and poses[displayId]
+	if saved then
+		return {
+			scale = (saved.zoom or 1) * STUDIO_GUIDE_FIT,
+			y = saved.side or 0,
+			z = saved.height or 0,
+			facing = saved.facing or 0,
+		}
+	end
+	local height = CreatureModelService.GetHeight(displayId) or LIVE_DEFAULT_HEIGHT
+	return {
+		scale = liveDefault.zoom,
+		y = 0,
+		z = liveDefault.lift * height,
+		facing = liveDefault.facing,
+	}
+end
+
+local function FrameLiveModel(model)
+	if not model.displayId then return end
+	local preset = LivePreset(model.displayId)
+	if components and components.ModelFrame and components.ModelFrame.AimCameraAt then
+		components.ModelFrame.AimCameraAt(model,
+			CreatureModelService.GetHeight(model.displayId), preset)
+	end
+	if model.SetFacing then model:SetFacing(preset.facing) end
+end
+
+local function GetLiveModel(button)
+	if button.liveModel ~= nil then return button.liveModel or nil end
+	local ok, model = pcall(CreateFrame, "PlayerModel", nil, button)
+	if not (ok and model and type(model.SetDisplayInfo) == "function") then
+		button.liveModel = false
+		return nil
+	end
+	-- Same box as bgImage: 128x64 at TOPLEFT -4, 13.
+	model:SetSize(128, 64)
+	model:SetPoint("TOPLEFT", button, "TOPLEFT", -4, 13)
+	model:SetFrameLevel(button:GetFrameLevel() + 1)
+	model:EnableMouse(false)
+	model:SetScript("OnModelLoaded", function(self)
+		FrameLiveModel(self)
+		-- Hold still once the turn-and-settle animation after loading is done.
+		-- The token drops a pause meant for a display this button no longer shows.
+		local token = self.loadToken
+		C_Timer.After(LIVE_SETTLE_DELAY, function()
+			if self.loadToken == token and type(self.SetPaused) == "function" then
+				self:SetPaused(true)
+			end
+		end)
+	end)
+	button.liveModel = model
+	liveModels[#liveModels + 1] = model
+	return model
+end
+
+-- Returns whether a model is showing, so the caller knows to hide the picture.
+local function ShowLiveModel(button, encounter, instance, discovered)
+	local displayIds = liveModelsOn and discovered
+		and instance and instance.name == LIVE_INSTANCE
+		and CreatureModelService.GetDisplayIds(encounter.encounterID)
+	local displayId = displayIds and displayIds[1]
+	local model = displayId and GetLiveModel(button)
+	if not model then
+		if button.liveModel then
+			button.liveModel.displayId = nil
+			button.liveModel.loadToken = (button.liveModel.loadToken or 0) + 1
+			button.liveModel:Hide()
+		end
+		return false
+	end
+	model:Show()
+	if model.displayId ~= displayId then
+		-- Recycled onto a different boss: drop the old creature and load this one.
+		model.displayId = displayId
+		model.loadToken = (model.loadToken or 0) + 1
+		if type(model.SetPaused) == "function" then model:SetPaused(false) end
+		model:ClearModel()
+		model:SetDisplayInfo(displayId)
+	end
+	FrameLiveModel(model)
+	return true
+end
+
+_G.AGC_LiveBossModels = function(on, zoom, lift)
+	liveModelsOn = on and true or false
+	if zoom then liveDefault.zoom = zoom end
+	if lift then liveDefault.lift = lift end
+	-- Force every model to reload and reframe with the new settings.
+	for _, model in ipairs(liveModels) do model.displayId = nil end
+	component.RefreshEncounters()
+	print(("|cff66ff66[AGC]|r live boss models %s (zoom %.2f, lift %.2f)"):format(
+		liveModelsOn and "on" or "off", liveDefault.zoom, liveDefault.lift))
+end
+-- END SPIKE
+
 function component.Init(components_)
 	components = components_
 	local info = EncounterJournal.encounter.info
@@ -215,6 +339,12 @@ function component.Init(components_)
 		-- Same fallback as ModelFrame does for a missing instance splash.
 		button.bgImage:SetTexture((discovered and encounter.portrait)
 			or "Interface/EncounterJournal/UI-EJ-BOSS-Default");
+		-- SPIKE: a live model in place of the picture, where there is one.
+		if ShowLiveModel(button, encounter, instance, discovered) then
+			button.bgImage:Hide()
+		else
+			button.bgImage:Show()
+		end
 		if (encounter.defeated == 1) then
 			button.DefeatedOverlay:Show()
 		else
