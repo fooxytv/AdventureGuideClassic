@@ -77,3 +77,32 @@ end
 function CreatureModelService.HasModels(encounterID)
 	return CreatureModelService.GetDisplayIds(encounterID) ~= nil
 end
+
+--[[
+	Poses, from data/BossModelPoses.lua: [displayId] = { zoom, facing, height, side },
+	in studio units. A pose saved on this machine (SavedVariables.PortraitStudioPoses)
+	wins over the shipped one, so tuning a boss in game shows at once.
+]]
+local shippedPoses = {}
+
+local POSE_DEFAULTS = { zoom = 1, facing = 0, height = 0, side = 0 }
+
+function CreatureModelService.RegisterPoses(poses)
+	for displayId, pose in pairs(poses) do
+		shippedPoses[displayId] = pose
+	end
+end
+
+-- A new table with all four fields filled in, or nil when neither store has the display.
+function CreatureModelService.GetPose(displayId)
+	if not displayId then return nil end
+	-- Read here, not at file scope: SavedVariables is bound after this file loads.
+	local saved = SavedVariables and SavedVariables.PortraitStudioPoses
+	local source = (saved and saved[displayId]) or shippedPoses[displayId]
+	if not source then return nil end
+	local pose = {}
+	for key, default in pairs(POSE_DEFAULTS) do
+		pose[key] = source[key] or default
+	end
+	return pose
+end

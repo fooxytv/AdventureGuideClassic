@@ -1353,6 +1353,25 @@ PROBE = """
     SlashCmdList["Leatrix_Maps"], _G.WorldMapFrame = nil, nil
     out.leatrix = table.concat(leatrix, ", ")
 
+    --[[
+        Boss model poses: a local pose wins over a shipped one, and either comes back
+        with all four fields filled in. Nothing is shipped yet, so 7914 starts empty.
+    ]]
+    local savedPoses = SavedVariables.PortraitStudioPoses
+    local function pose(p)
+        if not p then return "nil" end
+        return table.concat({ p.zoom, p.facing, p.height, p.side }, "/")
+    end
+    local poses = {}
+    SavedVariables.PortraitStudioPoses = {}
+    poses[#poses + 1] = pose(CreatureModelService.GetPose(7914))
+    CreatureModelService.RegisterPoses({ [7914] = { zoom = 2, facing = 0.3 } })
+    poses[#poses + 1] = pose(CreatureModelService.GetPose(7914))
+    SavedVariables.PortraitStudioPoses[7914] = { zoom = 3 }
+    poses[#poses + 1] = pose(CreatureModelService.GetPose(7914))
+    SavedVariables.PortraitStudioPoses = savedPoses
+    out.poses = table.concat(poses, ", ")
+
     return out
 
 """
@@ -2030,6 +2049,9 @@ def main():
 
         for key, want in expected.items():
             check(f"{name}.{key}", probe[key], want)
+
+        # Same on every client, so it lives here rather than in each EXPECTED table.
+        check(f"{name}.poses", probe["poses"], "nil, 2/0.3/0/0, 3/0/0/0")
 
         # Era and Forever must not both offer the same instance list; a count of zero
         # would mean the data layer never registered anything at all.
