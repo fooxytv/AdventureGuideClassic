@@ -1084,17 +1084,30 @@ def _solid(alpha):
     return alpha.point(lambda v: 255 if v > STANDARD_SOLID else 0)
 
 
-def head_top(alpha, min_run):
+# The solid run head_top asks for, as a share of the creature's height. Sized to
+# the head, not the shot: a slim humanoid in a 3840-wide shot is about 345 tall
+# with a head 28-37 across (Katerina the Cleaner, The Questioner) against 45-50
+# for a dwarf (Overseer Wrex), so a run of 1% of the shot's width -- 38 -- skipped
+# the slim heads and framed the shoulders. 4% asks 14 there, which those crowns
+# reach within four rows, while a horn or spear tip is a few pixels across.
+HEAD_RUN_SHARE = 0.04
+HEAD_RUN_FLOOR = 4
+
+
+def head_top(alpha, min_run=None):
     """The first row with a solid run of at least `min_run` pixels, or None.
 
     Not simply the topmost solid row: a horn, antenna or spear tip stands above
     the head and would frame the portrait round a sliver. A head is wide on its
     second row already, so asking for a run loses nothing off the crown.
+    `min_run` defaults to HEAD_RUN_SHARE of the creature's height.
     """
     solid = _solid(alpha)
     box = solid.getbbox()
     if not box:
         return None
+    if min_run is None:
+        min_run = max(HEAD_RUN_FLOOR, int(HEAD_RUN_SHARE * (box[3] - box[1])))
     band = solid.crop(box)
     width = band.width
     data = band.tobytes()
@@ -1144,7 +1157,7 @@ def bust_crop(alpha, variant):
     box = solid.getbbox()
     if not box:
         return None
-    top = head_top(alpha, max(6, alpha.width // 100))
+    top = head_top(alpha)
     if top is None:
         # specks and threads only: nothing a portrait could be framed on
         return None

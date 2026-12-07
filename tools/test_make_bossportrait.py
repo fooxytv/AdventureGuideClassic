@@ -416,6 +416,32 @@ def figure(dx=0, dy=0, spike=True, narrow=False):
     return im
 
 
+SLIM_HEAD_TOP = 940
+SLIM_CHIN = 980
+
+
+def slim_figure(spike=False):
+    """A slim humanoid at the scale of a real 3840x2160 shot, as `matte` hands it on.
+
+    Measured on Katerina the Cleaner: about 350 pixels tall, a head about 30
+    across, shoulders about 110. `spike` adds a 6-pixel spear tip standing 40
+    above the head.
+    """
+    im = Image.new("RGBA", (3840, 2160), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    skin, cloth = (200, 160, 120, 255), (120, 90, 60, 255)
+    if spike:
+        draw.rectangle((1917, SLIM_HEAD_TOP - 40, 1922, SLIM_HEAD_TOP + 5), fill=skin)
+    draw.ellipse((1905, SLIM_HEAD_TOP, 1935, SLIM_CHIN), fill=skin)
+    draw.rectangle((1912, SLIM_CHIN - 2, 1928, SLIM_CHIN + 8), fill=skin)
+    draw.polygon([(1895, SLIM_CHIN + 8), (1945, SLIM_CHIN + 8),
+                  (1975, SLIM_CHIN + 30), (1865, SLIM_CHIN + 30)], fill=cloth)
+    draw.rectangle((1865, SLIM_CHIN + 30, 1974, SLIM_CHIN + 150), fill=cloth)
+    draw.rectangle((1885, SLIM_CHIN + 150, 1915, SLIM_HEAD_TOP + 350), fill=cloth)
+    draw.rectangle((1925, SLIM_CHIN + 150, 1955, SLIM_HEAD_TOP + 350), fill=cloth)
+    return im
+
+
 FIGURE_SLICE = 260
 
 
@@ -518,6 +544,21 @@ class CandidatesTest(unittest.TestCase):
         top = mb.head_top(figure().getchannel("A"), 8)
         self.assertGreaterEqual(top, FIGURE_HEAD_TOP)
         self.assertLessEqual(top, FIGURE_HEAD_TOP + 2)
+
+    def test_head_top_finds_a_slim_head_in_a_4k_shot(self):
+        # a run sized to the shot's width (38 at 3840) is wider than a slim
+        # head, so the crown was taken to be the shoulders
+        for spike in (False, True):
+            top = mb.head_top(slim_figure(spike=spike).getchannel("A"))
+            self.assertGreaterEqual(top, SLIM_HEAD_TOP, spike)
+            self.assertLessEqual(top, SLIM_HEAD_TOP + 4, spike)
+
+    def test_slim_figure_bust_starts_above_the_head(self):
+        alpha = slim_figure(spike=True).getchannel("A")
+        for variant in mb.VARIANTS:
+            y0, y1 = mb.bust_crop(alpha, variant)[1::2]
+            self.assertLess(y0, SLIM_HEAD_TOP, variant)
+            self.assertGreater(y1, SLIM_CHIN, variant)
 
     def test_medium_candidate_meets_standard(self):
         medium = mb.candidates(figure())["medium"]
