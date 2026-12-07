@@ -161,7 +161,7 @@ InstanceService.AddDungeon({
 		name = "Blazeroar",
 		defeated = 0,
 		encounterID = 3409,
-		portrait = 521744,
+		portrait = I.UIEJBossBlazeroar,
 		loot = {
 			{ id = 276744, filter = "forever" }, -- Zarla's Snack Pouch
 			{ id = 276745, filter = "forever" }, -- Beastbond Robe
