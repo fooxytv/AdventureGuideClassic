@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "Blackmaw Hold",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonBlackmawHold,
+	icon = I.UIEJDungeonPortraitBlackmawHold,
+	splash = I.UIEJLoreBGBlackmawHold,
 	mapID = 2974,
 	seasonFilter = "forever",
 	overview = "Behind the sealed furbolg gates of northern Azshara lies the city of the Blackmaw, a clan apart from the Timbermaw of the forests to the west. A corruption has taken root in its depths, satyrs of the Legashi now contest the tunnels, and demons walk the halls the furbolg built. The deepest passages run on towards the Barrow Deeps.",

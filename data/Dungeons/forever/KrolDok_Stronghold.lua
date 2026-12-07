@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "Krol'dok Stronghold",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonKrolDokStronghold,
+	icon = I.UIEJDungeonPortraitKrolDokStronghold,
+	splash = I.UIEJLoreBGKrolDokStronghold,
 	mapID = 3039,
 	seasonFilter = "forever",
 	overview = "Travellers have been going missing across the Riverglades, and the trail ends at an ogre fortress on the hill above the river. The Krol'dok clan holds the walls, but Twilight's Hammer cultists have moved in beside them, and the chanting heard from inside after dark is theirs.",
