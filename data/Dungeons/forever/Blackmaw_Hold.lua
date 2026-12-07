@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Withermaw",
 		defeated = 0,
 		encounterID = 3315,
-		portrait = 521744,
+		portrait = I.UIEJBossWithermaw,
 		loot = {
 			{ id = 249697, filter = "forever" }, -- Claws of the Great Bear
 			{ id = 280062, filter = "forever" }, -- Cloak of the Fleshborer
@@ -84,7 +84,7 @@ InstanceService.AddDungeon({
 		name = "Bonesnout the Unbroken",
 		defeated = 0,
 		encounterID = 3322,
-		portrait = 521744,
+		portrait = I.UIEJBossBonesnoutTheUnbroken,
 		loot = {
 			{ id = 249696, filter = "forever" }, -- Tusks of the Unbroken
 			{ id = 280059, filter = "forever" }, -- Tuskblade Halberd
@@ -106,7 +106,7 @@ InstanceService.AddDungeon({
 		name = "Varrox Bleakhoof",
 		defeated = 0,
 		encounterID = 3334,
-		portrait = 521744,
+		portrait = I.UIEJBossVarroxBleakhoof,
 		loot = {
 			{ id = 249692, filter = "forever" }, -- Head of Varrox Bleakhoof
 			{ id = 272027, filter = "forever" }, -- Mark of Xavius
@@ -129,7 +129,7 @@ InstanceService.AddDungeon({
 		name = "Blackmaw Behemoth",
 		defeated = 0,
 		encounterID = 3323,
-		portrait = 521744,
+		portrait = I.UIEJBossBlackmawBehemoth,
 		loot = {
 			{ id = 280065, filter = "forever" }, -- Behemoth Bones
 			{ id = 280066, filter = "forever" }, -- Trousers of the Ebon Giant
