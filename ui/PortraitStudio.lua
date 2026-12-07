@@ -707,9 +707,10 @@ end
 	TGA only: the second, PNG copy Shoot takes would be a third file per boss
 	sharing a stamp.
 ]]
--- Three seconds: a model plays a turn or spawn animation just after it loads, and
+-- Five seconds: a model plays a turn or spawn animation just after it loads, and
 -- the freeze below has to catch it once that has finished, not part-way through.
-local SETTLE_DELAY = 3.0
+-- Three was enough for most of Alcaz Prison but caught Tidemistress Ca'zass mid-turn.
+local SETTLE_DELAY = 5.0
 local STAMP_POLL = 0.1
 --[[
 	How long a boss's model may take to load before the run shoots it anyway.
