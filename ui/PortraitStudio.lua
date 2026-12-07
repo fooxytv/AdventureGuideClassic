@@ -762,22 +762,15 @@ local pauseWarned = false
 ]]
 local function Freeze(paused)
 	local model = studio.model
-	-- FreezeAnimation(animId, variation, frame) holds the stand pose at one fixed
-	-- frame, which a bare pause does not: a model still turning from its spawn
-	-- animation can run on under SetPaused. Paused as well, where that exists.
-	local canFreeze = type(model.FreezeAnimation) == "function"
-	if not paused then
-		-- Back to the stand animation first, which also lifts a FreezeAnimation hold.
-		if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
-		if type(model.SetPaused) == "function" then model:SetPaused(false) end
-		return
-	end
-	if canFreeze then model:FreezeAnimation(0, 0, 0) end
+	-- Not FreezeAnimation: tried on Forever, it left every boss moving slightly
+	-- between plates and a flying one flapping, where SetPaused alone held four of
+	-- five still. The naga that moved under SetPaused was mid-turn after loading,
+	-- which SETTLE_DELAY now waits out.
 	if type(model.SetPaused) == "function" then
-		model:SetPaused(true)
+		model:SetPaused(paused)
 		return
 	end
-	if canFreeze then return end
+	if not paused then return end
 	if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
 	if not pauseWarned then
 		pauseWarned = true
