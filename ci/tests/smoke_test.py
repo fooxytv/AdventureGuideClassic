@@ -1372,6 +1372,19 @@ PROBE = """
     SavedVariables.PortraitStudioPoses = savedPoses
     out.poses = table.concat(poses, ", ")
 
+    --[[
+        Live boss models option: on by default, and turning it off lands in the
+        saved settings. The setter must cope with no Encounters.RefreshLiveModels.
+    ]]
+    local savedSettings = SavedVariables.Settings
+    SavedVariables.Settings = nil
+    local live = { tostring(SettingsService.GetLiveBossModelsEnabled()) }
+    SettingsService.SetLiveBossModelsEnabled(false)
+    live[#live + 1] = tostring(SettingsService.GetLiveBossModelsEnabled())
+    live[#live + 1] = tostring(SavedVariables.Settings.LiveBossModels)
+    SavedVariables.Settings = savedSettings
+    out.liveModels = table.concat(live, ", ")
+
     return out
 
 """
@@ -2052,6 +2065,7 @@ def main():
 
         # Same on every client, so it lives here rather than in each EXPECTED table.
         check(f"{name}.poses", probe["poses"], "nil, 2/0.3/0/0, 3/0/0/0")
+        check(f"{name}.liveModels", probe["liveModels"], "true, false, false")
 
         # Era and Forever must not both offer the same instance list; a count of zero
         # would mean the data layer never registered anything at all.

@@ -329,7 +329,7 @@ function component.Init(components_)
 
 	local appearanceContainer = CreateFrame("Frame", "AGCSettingsAppearanceContainer", content)
 	appearanceContainer:SetPoint("TOPLEFT", appearanceDesc, "BOTTOMLEFT", 0, -8)
-	appearanceContainer:SetSize(400, 116)
+	appearanceContainer:SetSize(400, 152)
 
 	local scaleMin, scaleMax = SettingsService.GetScaleBounds()
 	settingsPanel.scaleRow = CreateOptionsSlider(
@@ -361,6 +361,17 @@ function component.Init(components_)
 		settingsPanel.scaleRow
 	)
 
+	settingsPanel.liveBossModelsRow = CreateOptionsCheckbox(
+		appearanceContainer,
+		"LiveBossModels",
+		"Show live boss models",
+		"Bosses the journal has a framing for show their 3D model instead of a picture.",
+		nil,
+		function() return SettingsService.GetLiveBossModelsEnabled() end,
+		function(val) SettingsService.SetLiveBossModelsEnabled(val) end,
+		settingsPanel.minimapButtonRow
+	)
+
 	local toastPosHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	toastPosHeader:SetPoint("TOPLEFT", appearanceContainer, "BOTTOMLEFT", 0, -8)
 	toastPosHeader:SetText("Toast Position & Scale")
@@ -387,6 +398,7 @@ function component.Init(components_)
 		settingsPanel.minimapButtonRow.checkbox:SetChecked(MinimapButton.IsShown())
 		settingsPanel.minimapButtonRow.SetAvailable(MinimapButton.IsAvailable(),
 			"Unavailable: this copy of the addon shipped without LibDBIcon.")
+		settingsPanel.liveBossModelsRow.checkbox:SetChecked(SettingsService.GetLiveBossModelsEnabled())
 		settingsPanel.scaleRow.Refresh()
 		settingsPanel.levelUpPositionRow.Refresh()
 		settingsPanel.bossDefeatedPositionRow.Refresh()

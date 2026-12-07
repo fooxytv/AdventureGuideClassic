@@ -23,6 +23,8 @@ local defaults = {
 	-- Learnable-spell row on the level-up toast. Off by default while the data is
 	-- still being validated; opt-in from the settings panel.
 	LevelUpSpells = false,
+	-- Bosses with a shipped framing show their 3D model instead of the portrait.
+	LiveBossModels = true,
 }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
@@ -87,6 +89,23 @@ end
 function SettingsService.SetLevelUpSpellsEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.LevelUpSpells = enabled
+end
+
+function SettingsService.GetLiveBossModelsEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.LiveBossModels
+	if value == nil then return defaults.LiveBossModels end
+	return value
+end
+
+function SettingsService.SetLiveBossModelsEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.LiveBossModels = enabled
+	-- Looked up at call time: services load before the UI, so no load-order dependency.
+	local encounters = UI and UI.GetComponent and UI.GetComponent("Encounters")
+	if encounters and encounters.RefreshLiveModels then
+		encounters.RefreshLiveModels()
+	end
 end
 
 function SettingsService.IsLevelUpToastEnabled()
