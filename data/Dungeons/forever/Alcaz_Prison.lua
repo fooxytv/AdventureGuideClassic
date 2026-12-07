@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "Alcaz Prison",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonAlcazPrison,
+	icon = I.UIEJDungeonPortraitAlcazPrison,
+	splash = I.UIEJLoreBGAlcazPrison,
 	mapID = 2994,
 	seasonFilter = "forever",
 	overview = "Beneath the old tower on Alcaz Island, off the coast of Dustwallow Marsh, the Defias Brotherhood kept a jail for nobles worth a ransom -- and rumour has long put a king among them. The cells are open now, the Defias jailers are at war with the Strashaz naga who have pushed in from the sea, and both Horde and Alliance have sent people down to learn who was really held there.",
