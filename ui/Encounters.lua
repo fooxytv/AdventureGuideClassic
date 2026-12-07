@@ -148,18 +148,19 @@ end
 	put the guide box's contents into a 64 high button. side and height pan the
 	camera, facing turns the creature.
 
-	Each model holds still LIVE_SETTLE_DELAY after it loads, once the turn and
-	settle animation is done, so a list of bosses is not a list of idle loops. One
-	that has not loaded within LIVE_LOAD_TIMEOUT gives way to the picture.
+	A model never moves outside edit mode: it is invisible (alpha 0) while it loads,
+	and the moment it has loaded it is framed, set to the stand animation, paused
+	and only then shown, so neither the load-in motion nor an idle loop is seen.
+	Showing the same display again leaves it paused. One that has not loaded within
+	LIVE_LOAD_TIMEOUT gives way to the picture.
 
-	The scroll box recycles buttons, so every load bumps a token and every timer
-	checks it: a pause or a timeout meant for the boss a button used to show does
-	nothing to the boss it shows now.
+	The scroll box recycles buttons, so every load bumps a token and the timeout
+	checks it: a timeout meant for the boss a button used to show does nothing to
+	the boss it shows now.
 
 	editMode is the framing editor, AGC_EditBossModels below. While it is on a boss
 	with no pose yet shows at DefaultPose so there is something to frame.
 ]]
-local LIVE_SETTLE_DELAY = 5.0
 local LIVE_LOAD_TIMEOUT = 3
 local STUDIO_GUIDE_FIT = (61 * 3.6) / 512
 local LIVE_DEFAULT_HEIGHT = 2
@@ -213,6 +214,12 @@ local function FrameLiveModel(model)
 	if model.SetFacing then model:SetFacing(preset.facing) end
 end
 
+-- The stand animation, frozen, so a model is never caught mid-cycle.
+local function StandStill(model)
+	if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
+	if type(model.SetPaused) == "function" then model:SetPaused(true) end
+end
+
 local function OnLiveModelLoaded(self)
 	-- A late load of the boss this recycled button showed before is not this
 	-- boss loading: marking it loaded would leave a blank box and pause early.
@@ -222,16 +229,10 @@ local function OnLiveModelLoaded(self)
 	if shown and shown > 0 and shown ~= self.displayId then return end
 	self.loaded = true
 	FrameLiveModel(self)
-	-- Hold still once the turn-and-settle animation after loading is done.
-	-- The token drops a pause meant for a display this button no longer shows,
-	-- and a model being dragged in the editor is left moving.
-	local token = self.loadToken
-	C_Timer.After(LIVE_SETTLE_DELAY, function()
-		if self.loadToken == token and not self.dragging
-			and type(self.SetPaused) == "function" then
-			self:SetPaused(true)
-		end
-	end)
+	-- Stand still from the first visible frame: the stand pose, paused, and only
+	-- then shown, so the load-in motion is never seen.
+	StandStill(self)
+	self:SetAlpha(1)
 end
 
 --[[
@@ -322,7 +323,7 @@ local function SaveLiveModelPose(self)
 	store[self.displayId] = {
 		zoom = pose.zoom, facing = pose.facing, height = pose.height, side = pose.side,
 	}
-	if type(self.SetPaused) == "function" then self:SetPaused(true) end
+	StandStill(self)
 	print(EDIT_PREFIX .. ("saved the framing of display %s."):format(self.displayId))
 end
 
@@ -414,6 +415,8 @@ local function LoadLiveModel(model, displayId)
 		model.failed = nil
 		model.loaded = false
 		model.loadToken = (model.loadToken or 0) + 1
+		-- Invisible until loaded, framed and paused; OnLiveModelLoaded shows it.
+		model:SetAlpha(0)
 		if type(model.SetPaused) == "function" then model:SetPaused(false) end
 		model:ClearModel()
 		WatchLiveModelLoad(model)
