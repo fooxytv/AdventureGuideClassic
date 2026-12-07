@@ -355,7 +355,12 @@ end
 local function GetLiveModel(button)
 	if button.liveModel ~= nil then return button.liveModel or nil end
 	local ok, model = pcall(CreateFrame, "PlayerModel", nil, button)
-	if not (ok and model and type(model.SetDisplayInfo) == "function") then
+	-- Framing needs a custom camera; without one the automatic camera sits inside the model.
+	if not (ok and model and type(model.SetDisplayInfo) == "function"
+			and type(model.MakeCurrentCameraCustom) == "function"
+			and type(model.SetCameraPosition) == "function"
+			and type(model.SetCameraTarget) == "function") then
+		if ok and model and model.Hide then model:Hide() end
 		-- No model frames on this client: remember that and keep the pictures.
 		button.liveModel = false
 		return nil

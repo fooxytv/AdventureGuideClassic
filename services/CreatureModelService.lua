@@ -98,8 +98,9 @@ function CreatureModelService.GetPose(displayId)
 	if not displayId then return nil end
 	-- Read here, not at file scope: SavedVariables is bound after this file loads.
 	local saved = SavedVariables and SavedVariables.PortraitStudioPoses
-	local source = (saved and saved[displayId]) or shippedPoses[displayId]
-	if not source then return nil end
+	local source = saved and saved[displayId]
+	if type(source) ~= "table" then source = shippedPoses[displayId] end
+	if type(source) ~= "table" then return nil end
 	local pose = {}
 	for key, default in pairs(POSE_DEFAULTS) do
 		pose[key] = source[key] or default
