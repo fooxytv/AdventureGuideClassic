@@ -707,7 +707,9 @@ end
 	TGA only: the second, PNG copy Shoot takes would be a third file per boss
 	sharing a stamp.
 ]]
-local SETTLE_DELAY = 1.0
+-- Three seconds: a model plays a turn or spawn animation just after it loads, and
+-- the freeze below has to catch it once that has finished, not part-way through.
+local SETTLE_DELAY = 3.0
 local STAMP_POLL = 0.1
 --[[
 	How long a boss's model may take to load before the run shoots it anyway.
@@ -760,11 +762,22 @@ local pauseWarned = false
 ]]
 local function Freeze(paused)
 	local model = studio.model
-	if type(model.SetPaused) == "function" then
-		model:SetPaused(paused)
+	-- FreezeAnimation(animId, variation, frame) holds the stand pose at one fixed
+	-- frame, which a bare pause does not: a model still turning from its spawn
+	-- animation can run on under SetPaused. Paused as well, where that exists.
+	local canFreeze = type(model.FreezeAnimation) == "function"
+	if not paused then
+		-- Back to the stand animation first, which also lifts a FreezeAnimation hold.
+		if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
+		if type(model.SetPaused) == "function" then model:SetPaused(false) end
 		return
 	end
-	if not paused then return end
+	if canFreeze then model:FreezeAnimation(0, 0, 0) end
+	if type(model.SetPaused) == "function" then
+		model:SetPaused(true)
+		return
+	end
+	if canFreeze then return end
 	if type(model.SetAnimation) == "function" then model:SetAnimation(0) end
 	if not pauseWarned then
 		pauseWarned = true
