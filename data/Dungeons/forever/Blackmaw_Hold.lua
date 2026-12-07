@@ -40,7 +40,7 @@ InstanceService.AddDungeon({
 		name = "Impaan the Imprisoner",
 		defeated = 0,
 		encounterID = 3316,
-		portrait = 521744,
+		portrait = I.UIEJBossImpaanTheImprisoner,
 		loot = {
 			{ id = 280056, filter = "forever" }, -- Flameslash Crescent
 			{ id = 280057, filter = "forever" }, -- Robes of Dark Summons
@@ -61,7 +61,7 @@ InstanceService.AddDungeon({
 		name = "Elder Shaman Bloodmane",
 		defeated = 0,
 		encounterID = 3327,
-		portrait = 521744,
+		portrait = I.UIEJBossElderShamanBloodmane,
 		loot = {
 			{ id = 276893, filter = "forever" }, -- Blackmaw Ritual Totem
 			{ id = 280068, filter = "forever" }, -- Bloody Claws of Attack
