@@ -479,6 +479,25 @@ def standard_warnings(m):
     return _outside(m, STANDARD_WARNINGS)
 
 
+# Width and left margin stand in for zoom: a finished PNG has no chin to find,
+# and a waist-up figure framed too far out (Atrexis, Lyn, Shade) is narrow and
+# leaves a wide margin. A bust `auto` sized on the head (framed_on_head) has
+# the template's head size by construction, so for it they say only that the
+# creature is slim -- Katerina the Cleaner framed head and shoulders is 53
+# across -- and are reported as warnings. Every other rule still fails.
+ON_HEAD_WARNS = ("width", "left margin")
+
+
+def judge(m, on_head=False):
+    """([(rule, message)] failures, [(rule, message)] warnings) for a portrait;
+    `on_head` when `auto` sized it on the creature's head."""
+    failures, warnings = against_standard(m), standard_warnings(m)
+    if on_head:
+        warnings = warnings + [f for f in failures if f[0] in ON_HEAD_WARNS]
+        failures = [f for f in failures if f[0] not in ON_HEAD_WARNS]
+    return failures, warnings
+
+
 def check(path, key):
     """([report lines], [(rule, message)]) for one portrait."""
     im = open_any(path)
@@ -1033,15 +1052,36 @@ def matte(on_magenta, on_green):
 # Framing a bust from a shot of the whole creature.
 #
 # The template's portraits are all busts: crown near the top, cut across the
-# chest, a little left of centre. What sets how tight a bust is, is how wide
-# the creature is where the bottom edge cuts it, so that is what the crop is
-# searched for, and three widths give three candidates to choose between.
+# chest, a little left of centre. For anything standing upright, how tight a
+# bust is is how big the head is in it, so that is what the crop is sized by;
+# for anything wider than tall, which has no head to measure from, it is how
+# wide the creature is where the bottom edge cuts it. Three sizes give three
+# candidates to choose between.
 VARIANTS = ("tight", "medium", "loose")
 
-# Creature width on the bottom row (first to last solid pixel), measured from
-# UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width: lower quartile 63, median
-# 73, upper quartile 84.75. A tighter crop magnifies the creature, so it is
-# wider where it is cut.
+# Rows of the 64 the head takes, from head_top's crown to the chin, in the
+# template's 42 humanoid layers (judged by eye on 4x enlargements; the beasts,
+# constructs and winged things are left out): 20-36, lower quartile 24, median
+# 26.5, upper quartile 30. So the medium bust is the template's median head and
+# tight and loose its quartiles. The chin sits at row 34 of 64 on the median
+# layer: the frame is the head and as much again of shoulders and chest.
+HEAD_ROWS = {"tight": 30, "medium": 26.5, "loose": 24}
+
+# A shot's head, crown to chin, as a share of the creature's height from
+# head_top: 0.130 for Katerina the Cleaner, 0.135 for The Questioner and 0.146
+# for Overseer Wrex, on 3840x2160 shots. The chin cannot be found on the
+# silhouette instead -- the narrowest row under the crown is the brow on Wrex
+# (row 31, chin at 57) and The Questioner (19 against 48), because shoulder
+# armour rises level with the jaw -- so the head is taken as this share of
+# the height, which the three agree on to within a tenth.
+HEAD_SHARE = 0.135
+
+# For a creature wider than tall: its width on the bottom row (first to last
+# solid pixel), measured from UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width:
+# lower quartile 63, median 73, upper quartile 84.75. A tighter crop magnifies
+# the creature, so it is wider where it is cut. It does not size an upright
+# bust: a waist-length crop of a broad-shouldered figure is as wide as a
+# head-and-shoulders one of a slim figure.
 WIDTH_TARGET = {"tight": 85, "medium": 73, "loose": 63}
 
 # Where the template's layers put the crown and the middle: the medians of
@@ -1057,8 +1097,9 @@ CENTRE_TARGET = 57
 MIN_BUST_SHARE = 0.25
 
 # Bust heights, as a share of the creature's height from its crown, for the
-# shapes the width search cannot tell apart. A robe widens all the way to the
-# hem and a reared serpent never widens, so no target is met above the floor;
+# shapes the width search cannot tell apart (those wider than tall; anything
+# upright is sized on its head instead). A robe widens all the way to the
+# hem, so no target is met above the floor;
 # a spider's legs are wider than any crop, so every target is met at once.
 # Either way the three variants would be the same picture.
 #
@@ -1132,13 +1173,24 @@ def _row_widths(solid, box):
     return widths
 
 
+def framed_on_head(alpha):
+    """True when the bust is sized by the head: the creature, from head_top
+    down, is taller than it is wide. A beast side on, a spider or a robe that
+    spreads to the hem is not, and is sized by its width instead."""
+    box = _solid(alpha).getbbox()
+    top = head_top(alpha) if box else None
+    return top is not None and box[3] - top > box[2] - box[0]
+
+
 def bust_crop(alpha, variant):
     """(x0, y0, x1, y1) of the 2:1 bust in shot pixels, or None for no creature.
 
-    The crop's top sits TOP_TARGET above the head (scaled to the crop), and its
-    height is searched so the creature's width on its bottom row, scaled to 128,
-    lands nearest WIDTH_TARGET[variant]. The box may run past the shot; the
-    renderer pads that with clear pixels.
+    The crop's top sits TOP_TARGET above the head (scaled to the crop). For an
+    upright creature (framed_on_head) its height puts a head of HEAD_SHARE of
+    the creature's height at HEAD_ROWS[variant] of the 64. Otherwise the height
+    is searched so the creature's width on its bottom row, scaled to 128, lands
+    nearest WIDTH_TARGET[variant]. The box may run past the shot; the renderer
+    pads that with clear pixels.
 
     The search runs from the crop that takes in the whole creature downwards
     and stops at the first height that reaches the width. Searching every height
@@ -1181,11 +1233,16 @@ def bust_crop(alpha, variant):
                 return best[1], True
         return best[1], False
 
-    found = [search(WIDTH_TARGET[v]) for v in VARIANTS]
-    distinct = all(reached for _, reached in found) and all(
-        tighter < looser * (1 - DISTINCT_SHARE)
-        for (tighter, _), (looser, _) in zip(found, found[1:]))
-    if distinct:
+    if framed_on_head(alpha):
+        found, distinct = None, False
+    else:
+        found = [search(WIDTH_TARGET[v]) for v in VARIANTS]
+        distinct = all(reached for _, reached in found) and all(
+            tighter < looser * (1 - DISTINCT_SHARE)
+            for (tighter, _), (looser, _) in zip(found, found[1:]))
+    if found is None:
+        h = max(2, int(round(HEAD_SHARE * height * HEIGHT / HEAD_ROWS[variant])))
+    elif distinct:
         h = found[VARIANTS.index(variant)][0]
     elif variant == "loose":
         h = tallest
@@ -1423,12 +1480,13 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
             rgba, note = None, "shot failed"
         else:
             rgba, note = matte(*plates)
+        on_head = bool(rgba) and framed_on_head(rgba.getchannel("A"))
         for variant, im in (candidates(rgba) if rgba else {}).items():
             file = "%s-%s.png" % (key, variant)
             im.save(os.path.join(work_dir, file))
-            measured = measure(im)
-            failed = [rule for rule, _ in against_standard(measured)]
-            warnings = [rule for rule, _ in standard_warnings(measured)]
+            failures, warned = judge(measure(im), on_head)
+            failed = [rule for rule, _ in failures]
+            warnings = [rule for rule, _ in warned]
             results[variant] = failed
             info[variant] = {
                 "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),

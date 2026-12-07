@@ -365,6 +365,13 @@ Arcane Anomaly's fringe -- so that one still needs eyes.
 looks like, but horizontal arms or a throne back measure the same way. So it is
 printed as a `[warn]` and never fails a portrait or the exit code; look at the art.
 
+`width` and `left margin` stand in for zoom, which a finished PNG cannot show
+directly: a waist-up figure framed too far out (Atrexis, Lyn, Shade) is narrow and
+sits right. They do not separate that from a slim figure framed correctly --
+Katerina the Cleaner head and shoulders is 53 across. So for a bust `auto` sized on
+the head (below), whose zoom is the template's by construction, they are warnings
+rather than failures; `check` still fails them.
+
 ### Shooting one yourself, start to finish
 
 Read this before taking a single screenshot. Everything in it was learned by
@@ -494,6 +501,19 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
 If the log has shots but none pairs with a screenshot, `auto` stops and prints
 the newest stamps from each side rather than drawing an empty sheet: usually the
 wrong Screenshots folder, or a SavedVariables file copied before the `/reload`.
+
+**How the busts are framed.** The template frames head and shoulders: on its 42
+humanoid layers the head, crown to chin, takes 20-36 of the 64 rows -- quartiles
+24 and 30, median 26.5 -- with the chin at about row 34. Medium is sized to the
+median head, tight to the upper quartile and loose to the lower. The chin cannot be
+found on a shot's silhouette (shoulder armour rises level with the jaw, so the
+narrowest row under the crown is the brow), so the head is taken as 0.135 of the
+creature's height from its crown: 0.130, 0.135 and 0.146 on Katerina the Cleaner,
+The Questioner and Overseer Wrex. That applies to anything taller than it is wide.
+A creature wider than tall -- a beast side on, a spider, a dragonhawk with its
+wings out -- has no head to size by, and is sized by its width where the bottom
+edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).
+The crown sits at row 6 and the middle at x 57 either way.
 
 The pick is medium if it meets the standard, else tight, else loose, else none --
 a boss with no pick is left alone and needs the studio. A boss whose current

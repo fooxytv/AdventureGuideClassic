@@ -442,6 +442,40 @@ def slim_figure(spike=False):
     return im
 
 
+BUST_HEAD_TOP = 900
+BUST_CHIN = 947
+BUST_FEET = 1246
+BUST_WAIST = 1060
+
+
+def bust_figure(shoulders=96):
+    """A slim standing humanoid at 4K, proportioned like the real shots.
+
+    Measured on Katerina the Cleaner, Overseer Wrex and The Questioner: about
+    346 tall from the crown, crown to chin 0.13-0.15 of that (47 here), the
+    waist about a third of the way down. `shoulders` is the chest's width; 96
+    is Katerina's without her arms, narrower than any layer of the template
+    once framed head and shoulders.
+    """
+    im = Image.new("RGBA", (3840, 2160), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    skin, cloth = (200, 160, 120, 255), (120, 90, 60, 255)
+    half = shoulders // 2
+    draw.ellipse((1903, BUST_HEAD_TOP, 1937, BUST_CHIN), fill=skin)
+    draw.rectangle((1912, BUST_CHIN - 4, 1928, BUST_CHIN + 8), fill=skin)
+    draw.polygon([(1900, BUST_CHIN + 8), (1940, BUST_CHIN + 8),
+                  (1920 + half, BUST_CHIN + 25), (1920 - half, BUST_CHIN + 25)], fill=cloth)
+    draw.rectangle((1920 - half, BUST_CHIN + 25, 1920 + half - 1, BUST_WAIST), fill=cloth)
+    draw.rectangle((1890, BUST_WAIST, 1915, BUST_FEET - 1), fill=cloth)
+    draw.rectangle((1925, BUST_WAIST, 1950, BUST_FEET - 1), fill=cloth)
+    return im
+
+
+def head_rows(crop, top=BUST_HEAD_TOP, chin=BUST_CHIN):
+    """Rows of the 64 the head takes, crown to chin, in the portrait `crop` frames."""
+    return (chin - top) * mb.HEIGHT / float(crop[3] - crop[1])
+
+
 FIGURE_SLICE = 260
 
 
@@ -559,6 +593,53 @@ class CandidatesTest(unittest.TestCase):
             y0, y1 = mb.bust_crop(alpha, variant)[1::2]
             self.assertLess(y0, SLIM_HEAD_TOP, variant)
             self.assertGreater(y1, SLIM_CHIN, variant)
+
+    def test_medium_frames_the_head_as_large_as_the_template_does(self):
+        # The template's 42 humanoid layers: crown to chin 24-30 rows of the 64
+        # (quartiles), median 26.5. A crop searched on shoulder width took Wrex
+        # and The Questioner to the waist, where the head is 15 rows.
+        crop = mb.bust_crop(bust_figure().getchannel("A"), "medium")
+        self.assertGreaterEqual(head_rows(crop), 25)
+        self.assertLessEqual(head_rows(crop), 28)
+
+    def test_tight_and_loose_follow_the_templates_spread(self):
+        alpha = bust_figure().getchannel("A")
+        rows = [head_rows(mb.bust_crop(alpha, v)) for v in ("tight", "medium", "loose")]
+        self.assertGreater(rows[0], rows[1])
+        self.assertGreater(rows[1], rows[2])
+        for got in rows:
+            self.assertGreaterEqual(got, 23)
+            self.assertLessEqual(got, 31)
+
+    def test_every_variant_is_head_and_shoulders_not_waist(self):
+        alpha = bust_figure().getchannel("A")
+        for variant in mb.VARIANTS:
+            y0, y1 = mb.bust_crop(alpha, variant)[1::2]
+            self.assertLess(y0, BUST_HEAD_TOP, variant)
+            self.assertGreater(y1, BUST_CHIN + 25, variant)   # shoulders in
+            self.assertLess(y1, BUST_WAIST, variant)          # waist out
+
+    def test_upright_creatures_are_framed_on_the_head(self):
+        for shot in (bust_figure(), slim_figure(), figure(), serpent()):
+            self.assertTrue(mb.framed_on_head(shot.getchannel("A")))
+        # wider than tall: the head is not where a frame can be measured from
+        for shot in (beast(), spider(), robe()):
+            self.assertFalse(mb.framed_on_head(shot.getchannel("A")))
+
+    def test_slim_figure_framed_on_its_head_is_not_failed_on_width(self):
+        # Katerina the Cleaner, correctly framed, is narrower than any layer
+        # of the template and so sits further right than its widest margin.
+        medium = mb.measure(mb.candidates(bust_figure())["medium"])
+        missed = [rule for rule, _ in mb.against_standard(medium)]
+        self.assertIn("left margin", missed)
+        self.assertLessEqual(set(missed), {"width", "left margin"})
+        failures, warnings = mb.judge(medium, on_head=True)
+        self.assertEqual(failures, [])
+        self.assertEqual([rule for rule, _ in warnings], missed)
+
+    def test_judge_off_the_head_is_the_standard(self):
+        m = mb.measure(portrait((33, 10, 87, 64)))
+        self.assertEqual(mb.judge(m), (mb.against_standard(m), mb.standard_warnings(m)))
 
     def test_medium_candidate_meets_standard(self):
         medium = mb.candidates(figure())["medium"]
@@ -914,6 +995,12 @@ class AutoTest(unittest.TestCase):
         self.assertIn("clipped (top", title)
         warned = {variant: warnings for variant, _, _, warnings in shown}
         self.assertIn("flat top", warned["medium"])
+
+    def test_slim_figure_is_picked_with_its_margin_as_a_warning(self):
+        _, manifest = self.auto(image=bust_figure())
+        entry = manifest["bosses"][0]
+        self.assertEqual(entry["pick"], "medium")
+        self.assertIn("left margin", entry["candidates"]["medium"]["warnings"])
 
     def test_unclipped_creature_is_not_flagged(self):
         _, manifest = self.auto(image=robe())
