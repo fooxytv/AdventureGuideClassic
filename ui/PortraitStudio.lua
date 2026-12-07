@@ -711,11 +711,12 @@ end
 	TGA only: the second, PNG copy Shoot takes would be a third file per boss
 	sharing a stamp.
 ]]
--- Three seconds: a model plays a turn or spawn animation just after it loads, and
+-- Two seconds: a model plays a turn or spawn animation just after it loads, and
 -- the freeze below has to catch it once that has finished, not part-way through.
--- Five was tried for Tidemistress Ca'zass, but her turning is her idle, not a
--- settle, so waiting longer did not help her and only slowed every run.
-local SETTLE_DELAY = 3.0
+-- One caught Overseer Wrex mid-turn; three and five held every model the
+-- maintainer checked but made a run feel slow. Five did not help Tidemistress
+-- Ca'zass either: her turning is her idle, not a settle.
+local SETTLE_DELAY = 2.0
 local STAMP_POLL = 0.1
 --[[
 	How long a boss's model may take to load before the run shoots it anyway.
