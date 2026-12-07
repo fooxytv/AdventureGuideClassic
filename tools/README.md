@@ -511,10 +511,13 @@ narrowest row under the crown is the brow), so the head is taken as 0.135 of the
 creature's height from its crown: 0.130, 0.135 and 0.146 on Katerina the Cleaner,
 The Questioner and Overseer Wrex. That applies to anything taller than it is wide.
 It overstates a short, broad creature's head, so such a bust is then made taller,
-and so smaller, until it is no wider than 100 of the 128 columns (113 tight, 91
-loose): the template's layers are 57-128 wide, upper quartile 93, and only 8 of 60
-are wider than 100. Wrex's shoulders filled all 128 and his head took 33 rows to
-The Questioner's 28; capped, it takes 27. The Questioner (84 wide) and Katerina
+and so smaller, until it is no wider than 85 of the 128 columns (96 tight, 77
+loose): the template's layers are 57-128 wide, median 85, and Blizzard's Blackrock
+Depths male dwarves (Angerforge, Hurley, Thaurissan, Fineous) are 81-85 wide with
+heads of 17-22 rows. Wrex's shoulders filled all 128 and his head took 33 rows to
+The Questioner's 28; a cap of 100 still left him 103 wide with a head of about 26,
+a size larger than those dwarves. At 85 he is 86 wide, head about 19-22 rows. The
+Questioner (84 wide, so 85 is the lowest cap that leaves him alone) and Katerina
 (53) are untouched. A creature wider than tall -- a beast side on, a spider, a dragonhawk with its
 wings out -- has no head to size by, and is sized by its width where the bottom
 edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).

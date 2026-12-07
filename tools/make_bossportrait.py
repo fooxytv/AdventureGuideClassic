@@ -1081,12 +1081,16 @@ HEAD_SHARE = 0.135
 # shoulders are 210 across against 140 for The Questioner at the same height,
 # so his bust filled all 128 columns and his head, crown to chin, took 33 rows
 # to The Questioner's 28. The template's 60 layers are 57-128 wide, median 85,
-# upper quartile 93, and only 8 are wider than 100; The Questioner is 84 and
-# Katerina the Cleaner 53, so neither is touched. Capping Wrex at 100 widens
-# his crop from 109 to 136 rows of the shot and puts his head at 27 rows.
-# Tight and loose scale it by their head sizes (113 and 91), so a broad
-# creature's three variants stay three different pictures.
-BUST_WIDTH_MAX = 100
+# upper quartile 93. Blizzard's own dwarves agree: the Blackrock Depths male
+# dwarf portraits (Angerforge, Hurley, Thaurissan, Fineous) are 81, 85, 83 and
+# 85 wide shadow included, crown at rows 4-7, head 17-22 rows crown to chin. A
+# cap of 100 still left Wrex 103 wide with a head of about 26 rows; at 85 he is
+# 86 wide, crown at row 3 (his topknot) and the head about 19-22 rows, among
+# them. The Questioner is 84 (between 84 and 85: a cap of 84 re-crops him) and
+# Katerina the Cleaner 53, so neither is touched. Tight and loose scale it by
+# their head sizes (96 and 77), so a broad creature's three variants stay
+# three different pictures.
+BUST_WIDTH_MAX = 85
 
 # For a creature wider than tall: its width on the bottom row (first to last
 # solid pixel), measured from UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width:

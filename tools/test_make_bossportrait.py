@@ -479,11 +479,11 @@ def head_rows(crop, top=BUST_HEAD_TOP, chin=BUST_CHIN):
 FIGURE_SLICE = 260
 
 
-def sliced_figure():
+def sliced_figure(narrow=False):
     """figure() with its head sliced flat, as the studio's model frame cuts a
     creature too big for it -- well inside the shot, so the shot's edge says
     nothing."""
-    im = figure(spike=False)
+    im = figure(spike=False, narrow=narrow)
     ImageDraw.Draw(im).rectangle((0, 0, im.width - 1, FIGURE_SLICE - 1), fill=(0, 0, 0, 0))
     return im
 
@@ -622,7 +622,9 @@ class CandidatesTest(unittest.TestCase):
     def test_a_broad_figure_is_framed_no_wider_than_the_template(self):
         # Overseer Wrex: a dwarf whose shoulders are four heads across. Sized
         # on his height alone, they filled all 128 columns and his head came
-        # out a sixth larger than The Questioner's.
+        # out a sixth larger than The Questioner's. Capped at Blizzard's own
+        # Blackrock Depths dwarves (81-85 wide), his head is their size.
+        self.assertLessEqual(mb.BUST_WIDTH_MAX, 85)
         for variant in mb.VARIANTS:
             crop = mb.bust_crop(bust_figure(shoulders=200).getchannel("A"), variant)
             scale = mb.HEIGHT / float(crop[3] - crop[1])
@@ -633,8 +635,9 @@ class CandidatesTest(unittest.TestCase):
         self.assertLess(broad, slim - 2)
 
     def test_a_figure_within_the_templates_width_is_not_resized(self):
-        # The Questioner and Katerina the Cleaner: the cap leaves them alone.
-        alpha = bust_figure(shoulders=160).getchannel("A")
+        # The Questioner (shoulders 140 across) and Katerina the Cleaner: the
+        # cap leaves them alone.
+        alpha = bust_figure(shoulders=140).getchannel("A")
         top = mb.head_top(alpha)
         height = alpha.getbbox()[3] - top
         for variant in mb.VARIANTS:
@@ -1009,8 +1012,11 @@ class AutoTest(unittest.TestCase):
 
     def test_clipped_creature_is_flagged_and_its_warnings_drawn(self):
         drawn = []
+        # Narrow, so the width cap leaves the bust at head size: figure()'s
+        # chest is over three heads across, and capped its head draws small
+        # enough that the shadow's top row, not the cut, is the topmost.
         with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
-            _, manifest = self.auto(image=sliced_figure())
+            _, manifest = self.auto(image=sliced_figure(narrow=True))
         entry = manifest["bosses"][0]
         self.assertIn("top", entry["clipped"])
         self.assertIn("flat top", entry["candidates"]["medium"]["warnings"])
