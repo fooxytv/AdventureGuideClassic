@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Overseer Wrex",
 		defeated = 0,
 		encounterID = 3403,
-		portrait = 521744,
+		portrait = I.UIEJBossOverseerWrex,
 		loot = {
 			{ id = 263992, filter = "forever" }, -- Overseer's Keyring
 			{ id = 276732, filter = "forever" }, -- Alcaz Willcrusher
@@ -90,7 +90,7 @@ InstanceService.AddDungeon({
 		name = "Katerina the Cleaner",
 		defeated = 0,
 		encounterID = 3418,
-		portrait = 521744,
+		portrait = I.UIEJBossKaterinaTheCleaner,
 		loot = {
 			{ id = 276738, filter = "forever" }, -- Katerina's Shanker
 			{ id = 276739, filter = "forever" }, -- Cutthroat Chestguard
@@ -125,7 +125,7 @@ InstanceService.AddDungeon({
 		name = "The Questioner",
 		defeated = 0,
 		encounterID = 3415,
-		portrait = 521744,
+		portrait = I.UIEJBossTheQuestioner,
 		loot = {
 			{ id = 274029, filter = "forever" }, -- Ornate Shackle Key
 			{ id = 276741, filter = "forever" }, -- Defias Enforcer's Shoulderpads
