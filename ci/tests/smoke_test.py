@@ -1382,6 +1382,9 @@ PROBE = """
     SettingsService.SetLiveBossModelsEnabled(false)
     live[#live + 1] = tostring(SettingsService.GetLiveBossModelsEnabled())
     live[#live + 1] = tostring(SavedVariables.Settings.LiveBossModels)
+    SettingsService.SetLiveBossModelsEnabled(true)
+    SettingsService.SetLiveBossModelsEnabled(nil)
+    live[#live + 1] = tostring(SettingsService.GetLiveBossModelsEnabled())
     SavedVariables.Settings = savedSettings
     out.liveModels = table.concat(live, ", ")
 
@@ -2065,7 +2068,7 @@ def main():
 
         # Same on every client, so it lives here rather than in each EXPECTED table.
         check(f"{name}.poses", probe["poses"], "nil, 2/0.3/0/0, 3/0/0/0")
-        check(f"{name}.liveModels", probe["liveModels"], "true, false, false")
+        check(f"{name}.liveModels", probe["liveModels"], "true, false, false, false")
 
         # Era and Forever must not both offer the same instance list; a count of zero
         # would mean the data layer never registered anything at all.

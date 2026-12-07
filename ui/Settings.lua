@@ -371,6 +371,8 @@ function component.Init(components_)
 		function(val) SettingsService.SetLiveBossModelsEnabled(val) end,
 		settingsPanel.minimapButtonRow
 	)
+	-- anchorBelow adds the left padding again; the minimap row already carries it.
+	settingsPanel.liveBossModelsRow:SetPoint("TOPLEFT", settingsPanel.minimapButtonRow, "BOTTOMLEFT", 0, 0)
 
 	local toastPosHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	toastPosHeader:SetPoint("TOPLEFT", appearanceContainer, "BOTTOMLEFT", 0, -8)

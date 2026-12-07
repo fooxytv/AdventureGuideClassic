@@ -100,7 +100,9 @@ end
 
 function SettingsService.SetLiveBossModelsEnabled(enabled)
 	EnsureSettings()
-	SavedVariables.Settings.LiveBossModels = enabled
+	-- GetChecked() can hand back nil for unticked; nil would read as "unset" and
+	-- fall back to the default of true.
+	SavedVariables.Settings.LiveBossModels = enabled and true or false
 	-- Looked up at call time: services load before the UI, so no load-order dependency.
 	local encounters = UI and UI.GetComponent and UI.GetComponent("Encounters")
 	if encounters and encounters.RefreshLiveModels then
