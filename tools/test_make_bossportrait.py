@@ -619,6 +619,29 @@ class CandidatesTest(unittest.TestCase):
             self.assertGreater(y1, BUST_CHIN + 25, variant)   # shoulders in
             self.assertLess(y1, BUST_WAIST, variant)          # waist out
 
+    def test_a_broad_figure_is_framed_no_wider_than_the_template(self):
+        # Overseer Wrex: a dwarf whose shoulders are four heads across. Sized
+        # on his height alone, they filled all 128 columns and his head came
+        # out a sixth larger than The Questioner's.
+        for variant in mb.VARIANTS:
+            crop = mb.bust_crop(bust_figure(shoulders=200).getchannel("A"), variant)
+            scale = mb.HEIGHT / float(crop[3] - crop[1])
+            self.assertLessEqual(200 * scale, mb.bust_width_max(variant) + 1, variant)
+        self.assertThreeDistinctBusts(bust_figure(shoulders=200))
+        broad = head_rows(mb.bust_crop(bust_figure(shoulders=200).getchannel("A"), "medium"))
+        slim = head_rows(mb.bust_crop(bust_figure().getchannel("A"), "medium"))
+        self.assertLess(broad, slim - 2)
+
+    def test_a_figure_within_the_templates_width_is_not_resized(self):
+        # The Questioner and Katerina the Cleaner: the cap leaves them alone.
+        alpha = bust_figure(shoulders=160).getchannel("A")
+        top = mb.head_top(alpha)
+        height = alpha.getbbox()[3] - top
+        for variant in mb.VARIANTS:
+            crop = mb.bust_crop(alpha, variant)
+            self.assertEqual(crop[3] - crop[1], int(round(
+                mb.HEAD_SHARE * height * mb.HEIGHT / mb.HEAD_ROWS[variant])), variant)
+
     def test_upright_creatures_are_framed_on_the_head(self):
         for shot in (bust_figure(), slim_figure(), figure(), serpent()):
             self.assertTrue(mb.framed_on_head(shot.getchannel("A")))

@@ -1076,6 +1076,18 @@ HEAD_ROWS = {"tight": 30, "medium": 26.5, "loose": 24}
 # the height, which the three agree on to within a tenth.
 HEAD_SHARE = 0.135
 
+# The widest a medium bust sized on the head is drawn, in columns of the 128.
+# HEAD_SHARE overstates the head of a short, broad creature: Overseer Wrex's
+# shoulders are 210 across against 140 for The Questioner at the same height,
+# so his bust filled all 128 columns and his head, crown to chin, took 33 rows
+# to The Questioner's 28. The template's 60 layers are 57-128 wide, median 85,
+# upper quartile 93, and only 8 are wider than 100; The Questioner is 84 and
+# Katerina the Cleaner 53, so neither is touched. Capping Wrex at 100 widens
+# his crop from 109 to 136 rows of the shot and puts his head at 27 rows.
+# Tight and loose scale it by their head sizes (113 and 91), so a broad
+# creature's three variants stay three different pictures.
+BUST_WIDTH_MAX = 100
+
 # For a creature wider than tall: its width on the bottom row (first to last
 # solid pixel), measured from UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width:
 # lower quartile 63, median 73, upper quartile 84.75. A tighter crop magnifies
@@ -1173,6 +1185,11 @@ def _row_widths(solid, box):
     return widths
 
 
+def bust_width_max(variant):
+    """BUST_WIDTH_MAX scaled to `variant`'s head size, in columns of the 128."""
+    return BUST_WIDTH_MAX * HEAD_ROWS[variant] / HEAD_ROWS["medium"]
+
+
 def framed_on_head(alpha):
     """True when the bust is sized by the head: the creature, from head_top
     down, is taller than it is wide. A beast side on, a spider or a robe that
@@ -1187,7 +1204,8 @@ def bust_crop(alpha, variant):
 
     The crop's top sits TOP_TARGET above the head (scaled to the crop). For an
     upright creature (framed_on_head) its height puts a head of HEAD_SHARE of
-    the creature's height at HEAD_ROWS[variant] of the 64. Otherwise the height
+    the creature's height at HEAD_ROWS[variant] of the 64, made taller where
+    that would draw the bust wider than bust_width_max. Otherwise the height
     is searched so the creature's width on its bottom row, scaled to 128, lands
     nearest WIDTH_TARGET[variant]. The box may run past the shot; the renderer
     pads that with clear pixels.
@@ -1240,8 +1258,20 @@ def bust_crop(alpha, variant):
         distinct = all(reached for _, reached in found) and all(
             tighter < looser * (1 - DISTINCT_SHARE)
             for (tighter, _), (looser, _) in zip(found, found[1:]))
+    def band(h):
+        """The bbox of what a crop `h` tall shows of the creature."""
+        y0 = crop_top(h)
+        return solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
+
     if found is None:
         h = max(2, int(round(HEAD_SHARE * height * HEIGHT / HEAD_ROWS[variant])))
+        # Taller, and so smaller, until the bust is no wider than the template's.
+        limit = bust_width_max(variant)
+        while True:
+            shown = band(h)
+            if (shown[2] - shown[0]) * WIDTH / (2.0 * h) <= limit:
+                break
+            h += 1
     elif distinct:
         h = found[VARIANTS.index(variant)][0]
     elif variant == "loose":
@@ -1251,8 +1281,8 @@ def bust_crop(alpha, variant):
     y0 = crop_top(h)
     # Centred on what is in the frame, not on the whole creature: a tail or an
     # outstretched arm below the cut should not pull the bust sideways.
-    band = solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
-    middle = (band[0] + band[2]) / 2.0
+    shown = band(h)
+    middle = (shown[0] + shown[2]) / 2.0
     x0 = int(round(middle - CENTRE_TARGET * 2 * h / float(WIDTH)))
     return (x0, y0, x0 + 2 * h, y0 + h)
 
