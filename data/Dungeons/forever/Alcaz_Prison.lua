@@ -54,7 +54,7 @@ InstanceService.AddDungeon({
 		name = "Tidemistress Ca'zass",
 		defeated = 0,
 		encounterID = 3410,
-		portrait = 521744,
+		portrait = I.UIEJBossTidemistressCaZass,
 		loot = {
 			{ id = 273883, filter = "forever" }, -- Ca'zass's Head
 			{ id = 276735, filter = "forever" }, -- Tidesong Wand
