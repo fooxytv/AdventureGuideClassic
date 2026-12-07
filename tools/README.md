@@ -630,6 +630,21 @@ the feet out of frame is the only thing that works.
 One tolerance note. Fire and magenta share red and blue, so a burning model keyed at
 the default 48 keeps magenta inside the flames. Harbinger of Sin needed 75.
 
+### Shipping live-model poses
+
+Poses set in the portrait studio live in the player's SavedVariables
+(`PortraitStudioPoses`, keyed by creature display id) and win over anything shipped.
+To ship yours to everyone:
+
+```bash
+python tools/make_bossportrait.py poses "<WTF>/Account/<name>/SavedVariables/AdventureGuideClassic.lua"
+```
+
+That rewrites `data/BossModelPoses.lua` (CRLF, rows sorted by display id, numbers to
+three decimals; a missing field takes the addon's default). Entries with a non-numeric
+key or a non-table value are skipped and listed. `--out` writes somewhere else. It
+rewrites the whole file, so a pose you did not save on that machine is dropped.
+
 ## make_dungeonbutton.py
 
 Builds an instance's two smaller pictures: the tile in the instance list, and the

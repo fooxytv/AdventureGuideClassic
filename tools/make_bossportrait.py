@@ -817,6 +817,94 @@ def read_portrait_shots(sv_path):
     return shots if isinstance(shots, list) else []
 
 
+POSE_FIELDS = (("zoom", 1), ("facing", 0), ("height", 0), ("side", 0))
+POSES_FILE = os.path.join(AG_ROOT, "data", "BossModelPoses.lua")
+
+
+def read_poses(sv_path, skipped=None):
+    """{displayId: {zoom, facing, height, side}} from SavedVariables.PortraitStudioPoses.
+
+    Only numeric keys with table values are poses; anything else is appended to
+    `skipped` (when given) as a description. Missing fields take the defaults the
+    addon itself uses. {} if the file has no pose store.
+    """
+    text = read_text(sv_path)
+    marker = '["PortraitStudioPoses"]'
+    at = text.find(marker)
+    if at < 0:
+        return {}
+    try:
+        tokens = tokenize_lua(text[at + len(marker):])
+        if not tokens or tokens[0] != "=":
+            return {}
+        store, _ = parse_lua_value(tokens, 1)
+    except (IndexError, ValueError, TypeError):
+        sys.exit("cannot read PortraitStudioPoses from %s -- the file looks "
+                 "truncated or damaged" % sv_path)
+    if not isinstance(store, dict):
+        return {}
+    poses = {}
+    for key, value in store.items():
+        if isinstance(key, bool) or not isinstance(key, int):
+            if skipped is not None:
+                skipped.append("key %r is not a display id" % (key,))
+        elif not isinstance(value, dict):
+            if skipped is not None:
+                skipped.append("[%s] is not a table" % key)
+        else:
+            pose = {}
+            for name, default in POSE_FIELDS:
+                number = value.get(name)
+                numeric = isinstance(number, (int, float)) and not isinstance(number, bool)
+                pose[name] = number if numeric else default
+            poses[key] = pose
+    return poses
+
+
+def lua_number(value):
+    """Three decimals, trailing zeros trimmed: 2.6, 0.346, 1, 0."""
+    text = ("%.3f" % value).rstrip("0").rstrip(".")
+    return "0" if text in ("-0", "") else text
+
+
+def write_poses_file(poses, path):
+    """data/BossModelPoses.lua: the generated Lua, CRLF, rows sorted by display id."""
+    lines = [
+        "--[[",
+        "Copyright (C) 2023 FooxyTV (simon@fooxy.tv)",
+        "All rights reserved.",
+        "",
+        "Programming by: TomCat / TomCat's Gaming",
+        "",
+        "GENERATED FILE -- do not edit by hand. Regenerate with:",
+        "    python tools/make_bossportrait.py poses <SavedVariables file>",
+        "",
+        "How each boss model is posed, keyed by creature display id: zoom, facing, height",
+        "and side, in studio units. Poses saved on the player's own machine",
+        "(SavedVariables.PortraitStudioPoses) win over these.",
+        "]]",
+        "select(2, ...).SetupGlobalFacade()",
+        "",
+        "CreatureModelService.RegisterPoses({",
+    ]
+    for display in sorted(poses):
+        fields = ", ".join("%s = %s" % (name, lua_number(poses[display][name]))
+                           for name, _ in POSE_FIELDS)
+        lines.append("\t[%d] = { %s }," % (display, fields))
+    lines.append("})")
+    with open(path, "w", newline="", encoding="utf-8") as fh:
+        fh.write("\r\n".join(lines) + "\r\n")
+
+
+def cmd_poses(args):
+    skipped = []
+    poses = read_poses(args.sv, skipped)
+    write_poses_file(poses, args.out)
+    print("%d pose%s written to %s" % (len(poses), "" if len(poses) == 1 else "s", args.out))
+    for line in skipped:
+        print("  skipped: %s" % line)
+
+
 def screenshot_stamp(filename):
     """`MMDDYY_HHMMSS` from a WoWScrnShot_ name, or None for any other file."""
     match = re.match(r"WoWScrnShot_(\d{6}_\d{6})", os.path.basename(filename))
@@ -1730,6 +1818,13 @@ def main():
     a.add_argument("--wire", action="store_true",
                    help="wire exactly what the latest sheet showed; no --pick")
     a.set_defaults(func=cmd_auto)
+
+    p = sub.add_parser("poses", help="write data/BossModelPoses.lua from the poses "
+                                     "saved in the portrait studio")
+    p.add_argument("sv", help="the SavedVariables file, AdventureGuideClassic.lua")
+    p.add_argument("--out", default=POSES_FILE, metavar="FILE",
+                   help="default data/BossModelPoses.lua")
+    p.set_defaults(func=cmd_poses)
 
     args = ap.parse_args()
     args.func(args)
