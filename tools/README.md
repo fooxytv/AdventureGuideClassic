@@ -467,6 +467,8 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
 `auto` turns that folder of anonymous screenshots into portraits, in six steps:
 
 1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
+   Turn the first model the way the portraits face before pressing Shoot all:
+   every boss in the run is shot at that turn. Zoom, lift and pan are fixed.
    Shoot all walks the bosses in the studio's current scope, so with "Needs art"
    on it shoots only the bosses still carrying the placeholder.
 2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`

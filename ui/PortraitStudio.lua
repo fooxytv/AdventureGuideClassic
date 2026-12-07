@@ -285,7 +285,7 @@ end
 	the neutral one, so they still need an eye on them.
 
 	During Shoot all the pose is set aside for a fixed one: WIDE_ZOOM, no lift, no
-	pan, the default facing. That is done here rather than by the run, because the
+	pan, and the facing the studio had when Shoot all was pressed. That is done here rather than by the run, because the
 	model reframes itself through this when it finishes loading: a framing set
 	anywhere else would be undone a frame later.
 ]]
@@ -300,7 +300,7 @@ Frame = function()
 		facing = studio.facing,
 	}
 	if studio.run then
-		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = 0 }
+		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = studio.run.facing }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
 	studio.modelHeight = height
@@ -943,6 +943,10 @@ local function ShootAll()
 		queue = { },
 		at = 0,
 		chroma = studio.chroma,
+		-- The turn set before pressing Shoot all, so every boss faces the same way
+		-- the hand-made portraits do. Taken now because a boss's saved pose would
+		-- otherwise change it part-way through the run.
+		facing = studio.facing,
 		shot = 0,
 		skipped = 0,
 		failed = 0,
