@@ -831,6 +831,8 @@ PROBE = """
             out.trackerRaidNeedsAssist = DungeonTrackerService.ShouldMark("target") and 0 or 1
             _G.AGC_TEST_GROUP_ROLE = "assist"
             out.trackerRaidAssistMarks = DungeonTrackerService.ShouldMark("target") and 1 or 0
+            _G.AGC_TEST_GROUP_ROLE = "leader"
+            out.trackerRaidLeaderMarks = DungeonTrackerService.ShouldMark("target") and 1 or 0
             _G.AGC_TEST_IN_RAID = false
             _G.AGC_TEST_GROUP_ROLE = nil
 
@@ -840,6 +842,31 @@ PROBE = """
 
             _G.AGC_TEST_UNITS = {}
             out.trackerNoMarkWithoutUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
+
+            --[[
+                A listener runs inside the kill handlers, so one that errors must
+                not take the rest of the kill with it, nor the listeners after it.
+                The error still has to reach the client's handler, not vanish.
+            ]]
+            local explode, afterBoom = false, 0
+            DungeonTrackerService.RegisterListener(function()
+                if explode then error("listener blew up") end
+            end)
+            DungeonTrackerService.RegisterListener(function()
+                afterBoom = afterBoom + 1
+            end)
+            local gilnid
+            for _, encounter in ipairs(current) do
+                if encounter.name == "Gilnid" then gilnid = encounter end
+            end
+            explode = true
+            local errorsBefore = #_G.AGC_TEST_ERRORS
+            local killOk = pcall(_G.AGC_MarkDefeated, "The Deadmines", "Gilnid")
+            explode = false
+            out.trackerListenerErrorContained = (killOk and afterBoom == 1
+                and gilnid and gilnid.defeated == 1
+                and ProgressService.IsDefeated("The Deadmines", gilnid)) and 1 or 0
+            out.trackerListenerErrorReported = #_G.AGC_TEST_ERRORS > errorsBefore and 1 or 0
 
             before = trackerChanges
             _G.AGC_ResetInstance("The Deadmines")
@@ -851,10 +878,50 @@ PROBE = """
             _G.AGC_ResetAllEncounters()
             out.trackerNotifiesOnResetAll = trackerChanges > before and 1 or 0
 
+            --[[
+                Discovery on, nothing met: the row must hide the boss exactly as the
+                journal list does, while still carrying the real encounter for the
+                click-through. Toggling the mode has to redraw the tracker too.
+            ]]
+            before = trackerChanges
+            DiscoveryService.SetEnabled(true)
+            out.trackerNotifiesOnDiscovery = trackerChanges > before and 1 or 0
+            local hidden = DungeonTrackerService.GetRows(current)[1]
+            out.trackerHidesUndiscovered = (hidden and hidden.name == "???"
+                and hidden.portrait == "Interface/EncounterJournal/UI-EJ-BOSS-Default"
+                and hidden.discovered == false
+                and hidden.encounter.name == "Rhahk'Zor") and 1 or 0
+            DiscoveryService.SetEnabled(false)
+
             before = trackerChanges
             ProgressService.Hydrate()
             out.trackerNotifiesOnHydrate = trackerChanges > before and 1 or 0
         end
+
+        --[[
+            The GUID lookup against a hand-made instance, for the shapes no real
+            dungeon is guaranteed to carry: a vehicle boss, two bosses sharing an
+            NPC id (journal order wins), a boss with no npcs, and GUID kinds that
+            are never a boss.
+        ]]
+        local synthetic = {
+            name = "Synthetic",
+            { name = "First", npcs = { 100, 200 } },
+            { name = "NoNpcs" },
+            { name = "Second", npcs = { 200 } },
+            { name = "Vehicle", npcs = { 300 } },
+        }
+        local function guidName(guid)
+            local hit = DungeonTrackerService.FindEncounterByGuid(synthetic, guid)
+            return hit and hit.name or "nil"
+        end
+        out.trackerGuidSynthetic = table.concat({
+            guidName("Vehicle-0-0-0-0-300-0"),
+            guidName("Creature-0-0-0-0-200-0"),
+            guidName("Creature-0-0-0-0-999-0"),
+            guidName("Pet-0-0-0-0-100-0"),
+            guidName("GameObject-0-0-0-0-100-0"),
+        }, ",")
 
         -- Preview overrides the client's answer, and nil hands it back.
         _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
@@ -1509,6 +1576,12 @@ TRACKER_EXPECTED = {
     "trackerAutoMarkOff": 1,
     "trackerRaidNeedsAssist": 1,
     "trackerRaidAssistMarks": 1,
+    "trackerRaidLeaderMarks": 1,
+    "trackerListenerErrorContained": 1,
+    "trackerListenerErrorReported": 1,
+    "trackerNotifiesOnDiscovery": 1,
+    "trackerHidesUndiscovered": 1,
+    "trackerGuidSynthetic": "Vehicle,First,nil,nil,nil",
     "trackerNoMarkOutside": 1,
     "trackerNoMarkWithoutUnit": 1,
     "trackerNotifiesOnReset": 1,

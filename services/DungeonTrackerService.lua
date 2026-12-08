@@ -110,9 +110,9 @@ end
 ]]
 function DungeonTrackerService.FindEncounterByGuid(instance, guid)
 	if not instance or type(guid) ~= "string" then return nil end
-	local unitType = strsplit("-", guid)
+	local unitType, _, _, _, _, npcIdText = strsplit("-", guid)
 	if unitType ~= "Creature" and unitType ~= "Vehicle" then return nil end
-	local npcId = tonumber((select(6, strsplit("-", guid))))
+	local npcId = tonumber(npcIdText)
 	if not npcId then return nil end
 	return GetNpcMap(instance)[npcId]
 end
@@ -147,11 +147,20 @@ end
 
 --[[
 	Defeat state changed somewhere: a kill, an instance reset, a reset of
-	everything, or the login hydrate. Listeners are called directly, not through
-	pcall, so a fault in one surfaces rather than being swallowed.
+	everything, the login hydrate, or discovery mode switching.
+
+	Called from inside the kill handlers, so a listener's error must not escape:
+	it would skip the rest of the kill path (the toast, the journal's refresh
+	flag) and every listener after it. Each call is pcall'd and a failure is
+	handed to the client's error handler, so it still surfaces as a Lua error
+	popup rather than being swallowed.
 ]]
 function DungeonTrackerService.NotifyChanged()
 	for _, fn in ipairs(listeners) do
-		fn()
+		local ok, err = pcall(fn)
+		if not ok then
+			local handler = geterrorhandler and geterrorhandler()
+			if handler then handler(err) end
+		end
 	end
 end

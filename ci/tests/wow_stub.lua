@@ -462,6 +462,16 @@ end
 	The player's group: AGC_TEST_IN_RAID, and AGC_TEST_GROUP_ROLE as "leader",
 	"assist" or nil. Solo by default.
 ]]
+--[[
+	The client's error handler, counting what reaches it, so a test can tell an
+	error that was reported from one that was swallowed.
+]]
+_G.AGC_TEST_ERRORS = {}
+_G.geterrorhandler = function()
+	return function(err)
+		table.insert(_G.AGC_TEST_ERRORS, tostring(err))
+	end
+end
 _G.AGC_TEST_IN_RAID = false
 _G.AGC_TEST_GROUP_ROLE = nil
 _G.IsInRaid = function() return _G.AGC_TEST_IN_RAID == true end

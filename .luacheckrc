@@ -160,6 +160,9 @@ read_globals = {
     -- marker it carries, and whether this player may mark in a raid.
     "UnitExists", "UnitIsDead", "GetRaidTargetIndex", "SetRaidTarget",
     "UnitIsGroupLeader", "UnitIsGroupAssistant",
+    -- Where the tracker's listener list reports a listener's error, so it
+    -- surfaces without breaking the kill handler that fired it.
+    "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
     -- GetItemIcon is guarded at every call site and QUESTION_MARK_ICON has a
     -- literal fallback beside it, so neither has to exist on every client.

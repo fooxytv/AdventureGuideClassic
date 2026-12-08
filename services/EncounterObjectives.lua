@@ -112,11 +112,17 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
         return
     end
 
+    -- Reached on every kill through TriggerDefeatNotification, normally after
+    -- MarkEncounterDefeatedInInstanceData has already set the flag and notified,
+    -- so the tracker is told only when this actually changes something.
+    local changed = false
+
     local instanceDungeons = InstanceService.GetDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
             for i, encounter in ipairs(dungeon) do
                 if type(encounter) == "table" and encounter.name == bossName then
+                    if encounter.defeated ~= 1 then changed = true end
                     encounter.defeated = 1
                 end
             end
@@ -129,11 +135,16 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
         if raid.name == dungeonName then
             for i, encounter in ipairs(raid) do
                 if type(encounter) == "table" and encounter.name == bossName then
+                    if encounter.defeated ~= 1 then changed = true end
                     encounter.defeated = 1
                 end
             end
             break
         end
+    end
+
+    if changed then
+        DungeonTrackerService.NotifyChanged()
     end
 end
 
