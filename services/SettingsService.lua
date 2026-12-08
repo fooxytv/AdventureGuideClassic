@@ -106,23 +106,20 @@ function SettingsService.SetDungeonTrackerEnabled(enabled)
 end
 
 --[[
-	A plain { point, relPoint, x, y } table, copied both ways so the caller can
-	never hand in, or get back, something saved state shares. nil means "not moved
-	yet"; the tracker picks its own default spot.
+	The same { anchor, relativeAnchor, x, y } shape the toasts save, copied both ways
+	so the caller can never hand in, or get back, something saved state shares. nil
+	means "not moved yet"; the tracker picks its own default spot.
 ]]
-local function CopyTrackerPosition(pos)
-	if type(pos) ~= "table" then return nil end
-	return { point = pos.point, relPoint = pos.relPoint, x = pos.x, y = pos.y }
-end
-
 function SettingsService.GetDungeonTrackerPosition()
 	EnsureSettings()
-	return CopyTrackerPosition(SavedVariables.Settings.DungeonTrackerPosition)
+	local saved = SavedVariables.Settings.DungeonTrackerPosition
+	if type(saved) ~= "table" then return nil end
+	return CopyPosition(saved)
 end
 
 function SettingsService.SetDungeonTrackerPosition(pos)
 	EnsureSettings()
-	SavedVariables.Settings.DungeonTrackerPosition = CopyTrackerPosition(pos)
+	SavedVariables.Settings.DungeonTrackerPosition = type(pos) == "table" and CopyPosition(pos) or nil
 end
 
 function SettingsService.IsLevelUpToastEnabled()

@@ -174,7 +174,9 @@ end
     the search results do; the boss is matched by name.
 ]]
 function UI.ShowEncounter(instanceName, bossName)
-    local instance = InstanceService.GetInstanceByName(instanceName)
+    -- The filtered lists first: on SoD a name can be both an Era dungeon and a SoD
+    -- raid, and the one this client shows is the one meant.
+    local instance, isRaid = InstanceService.ResolveInstance(instanceName)
     if not instance then return end
     EnsureInitialized()
     -- Showing the journal plays its own open sound in OnShow, so the page-turn
@@ -191,13 +193,6 @@ function UI.ShowEncounter(instanceName, bossName)
         instance list behind it has to be the one Home will draw. The nav bar works
         dungeon-or-raid out from the selection itself, so this only has to match it.
     ]]
-    local isRaid = false
-    for _, raid in ipairs(InstanceService.GetRaids() or { }) do
-        if raid.name == instance.name then
-            isRaid = true
-            break
-        end
-    end
     AdventureGuideNavigationService.SetInstances(
             isRaid and InstanceService.GetRaids() or InstanceService.GetDungeons())
     components.InstanceSelect.SetTitle(isRaid and RAIDS or DUNGEONS)

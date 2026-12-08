@@ -25,6 +25,8 @@ end
 
 function InstanceService.SetExpansionFilter(filter)
 	SavedVariables.ExpansionFilter = filter
+	-- The filter decides which instances the tracker can find, so redraw it.
+	DungeonTrackerService.NotifyChanged()
 end
 
 function InstanceService.GetDifficulty()
@@ -135,6 +137,39 @@ function InstanceService.GetRaids()
 	end
 	table.sort(filteredRaids, ByDisplayName)
 	return filteredRaids
+end
+
+--[[
+	The instance this client shows under that name, and whether it is a raid. Only
+	the filtered lists: on SoD, Blackfathom Deeps, Gnomeregan and The Temple of
+	Atal'hakkar exist both as an Era dungeon and as a SoD raid, and only one of each
+	pair belongs to the client.
+]]
+function InstanceService.FindFilteredInstance(name)
+	if not name then return nil end
+	for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+		if dungeon.name == name then return dungeon, false end
+	end
+	for _, raid in ipairs(InstanceService.GetRaids()) do
+		if raid.name == name then return raid, true end
+	end
+	return nil
+end
+
+--[[
+	FindFilteredInstance, falling back to every registered instance for a name the
+	filters hide. The second value says which list it came from.
+]]
+function InstanceService.ResolveInstance(name)
+	local instance, isRaid = InstanceService.FindFilteredInstance(name)
+	if instance then return instance, isRaid end
+	for _, dungeon in ipairs(dungeons) do
+		if dungeon.name == name then return dungeon, false end
+	end
+	for _, raid in ipairs(raids) do
+		if raid.name == name then return raid, true end
+	end
+	return nil
 end
 
 function InstanceService.GetInstanceByName(name)

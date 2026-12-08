@@ -27,23 +27,20 @@ local listeners = { }
 	would never tick.
 ]]
 local function FindInstanceByName(instanceName)
-	if not instanceName then return nil end
-	for _, dungeon in ipairs(InstanceService.GetDungeons()) do
-		if dungeon.name == instanceName then return dungeon end
-	end
-	for _, raid in ipairs(InstanceService.GetRaids()) do
-		if raid.name == instanceName then return raid end
-	end
-	return nil
+	return (InstanceService.FindFilteredInstance(instanceName))
 end
 
 --[[
 	Test seam for the /run preview helper: pretend to be inside this instance.
-	nil goes back to asking the client.
+	nil goes back to asking the client. A name this client does not show clears the
+	preview rather than leaving the tracker blind to the real instance, and returns
+	false so the helper can say so.
 ]]
 function DungeonTrackerService.SetPreviewInstance(instanceName)
-	previewName = instanceName
+	local found = instanceName == nil or FindInstanceByName(instanceName) ~= nil
+	previewName = found and instanceName or nil
 	DungeonTrackerService.NotifyChanged()
+	return found
 end
 
 function DungeonTrackerService.GetCurrentInstance()

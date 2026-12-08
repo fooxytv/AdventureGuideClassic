@@ -25,7 +25,7 @@ local ICON_SIZE = 16
 local PADDING = 6
 
 -- Right side of the screen, below the minimap, where the quest tracker sits.
-local DEFAULT_POSITION = { point = "TOPRIGHT", relPoint = "TOPRIGHT", x = -90, y = -260 }
+local DEFAULT_POSITION = { anchor = "TOPRIGHT", relativeAnchor = "TOPRIGHT", x = -90, y = -260 }
 
 local CHECK_TEXTURE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 
@@ -42,9 +42,9 @@ local currentInstance
 
 local function ApplyPosition()
 	local pos = SettingsService.GetDungeonTrackerPosition() or DEFAULT_POSITION
-	local point = pos.point or DEFAULT_POSITION.point
+	local anchor = pos.anchor or DEFAULT_POSITION.anchor
 	frame:ClearAllPoints()
-	frame:SetPoint(point, UIParent, pos.relPoint or point, pos.x or 0, pos.y or 0)
+	frame:SetPoint(anchor, UIParent, pos.relativeAnchor or anchor, pos.x or 0, pos.y or 0)
 end
 
 local function OnRowClick(button)
@@ -174,8 +174,8 @@ local function CreateTrackerFrame()
 		f:StopMovingOrSizing()
 		local point, _, relPoint, x, y = f:GetPoint()
 		SettingsService.SetDungeonTrackerPosition({
-			point = point or DEFAULT_POSITION.point,
-			relPoint = relPoint or point or DEFAULT_POSITION.relPoint,
+			anchor = point or DEFAULT_POSITION.anchor,
+			relativeAnchor = relPoint or point or DEFAULT_POSITION.relativeAnchor,
 			x = x or 0,
 			y = y or 0,
 		})
@@ -203,8 +203,7 @@ end)
 	/run AGC_PreviewTracker() to go back to the real instance.
 ]]
 _G.AGC_PreviewTracker = function(instanceName)
-	DungeonTrackerService.SetPreviewInstance(instanceName)
-	if instanceName and not DungeonTrackerService.GetCurrentInstance() then
+	if not DungeonTrackerService.SetPreviewInstance(instanceName) then
 		print("|cffff5555[AGC]|r no dungeon or raid named " .. tostring(instanceName))
 	end
 	Refresh()

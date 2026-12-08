@@ -863,6 +863,30 @@ PROBE = """
         DungeonTrackerService.SetPreviewInstance(nil)
         out.trackerPreviewCleared = DungeonTrackerService.GetCurrentInstance() == nil and 1 or 0
 
+        -- A mistyped preview must not leave the tracker blind to the real instance.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        local typoFound = DungeonTrackerService.SetPreviewInstance("The Deadmine")
+        local afterTypo = DungeonTrackerService.GetCurrentInstance()
+        out.trackerPreviewTypoClears = (typoFound == false and afterTypo
+            and afterTypo.name == "The Deadmines") and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+
+        -- The expansion filter decides what the tracker can find, so it redraws.
+        local filterWas = SavedVariables.ExpansionFilter
+        local beforeFilter = trackerChanges
+        InstanceService.SetExpansionFilter(InstanceService.GetExpansionFilter())
+        out.trackerNotifiesOnFilter = trackerChanges > beforeFilter and 1 or 0
+        SavedVariables.ExpansionFilter = filterWas
+
+        --[[
+            On SoD, Blackfathom Deeps is both an Era dungeon (restricted) and a SoD
+            raid (exclusive). The journal click-through has to land on the one this
+            client shows: the raid on SoD, the dungeon everywhere else.
+        ]]
+        local bfd, bfdIsRaid = InstanceService.ResolveInstance("Blackfathom Deeps")
+        out.resolveBlackfathom = bfd and (bfdIsRaid and "raid" or "dungeon") or "none"
+
         -- A Forever-only dungeon: five bosses there, unknown everywhere else.
         _G.AGC_TEST_INSTANCE = { name = "Alcaz Prison", type = "party" }
         local alcaz = DungeonTrackerService.GetCurrentInstance()
@@ -874,9 +898,9 @@ PROBE = """
         end
 
         out.trackerDefaultsOn = SettingsService.GetDungeonTrackerEnabled() and 1 or 0
-        SettingsService.SetDungeonTrackerPosition({ point = "RIGHT", relPoint = "RIGHT", x = -40, y = 10 })
+        SettingsService.SetDungeonTrackerPosition({ anchor = "RIGHT", relativeAnchor = "RIGHT", x = -40, y = 10 })
         local pos = SettingsService.GetDungeonTrackerPosition()
-        out.trackerPositionRoundTrips = (pos and pos.point == "RIGHT" and pos.relPoint == "RIGHT"
+        out.trackerPositionRoundTrips = (pos and pos.anchor == "RIGHT" and pos.relativeAnchor == "RIGHT"
             and pos.x == -40 and pos.y == 10) and 1 or 0
         SettingsService.SetDungeonTrackerPosition(nil)
         out.trackerPositionClears = SettingsService.GetDungeonTrackerPosition() == nil and 1 or 0
@@ -1507,6 +1531,8 @@ TRACKER_EXPECTED = {
     "trackerNotifiesOnHydrate": 1,
     "trackerPreview": 1,
     "trackerPreviewCleared": 1,
+    "trackerPreviewTypoClears": 1,
+    "trackerNotifiesOnFilter": 1,
     "trackerDefaultsOn": 1,
     "trackerPositionRoundTrips": 1,
     "trackerPositionClears": 1,
@@ -1516,6 +1542,7 @@ TRACKER_EXPECTED = {
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 1, "combatLogAvailable": 1,
@@ -1644,6 +1671,7 @@ EXPECTED = {
         "trackerForeverTotal": -1,
     },
     "sod": {
+        "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 1, "isEra": 0, "combatLogAvailable": 1,
@@ -1772,6 +1800,7 @@ EXPECTED = {
         "trackerForeverTotal": -1,
     },
     "tbc": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
         "isVanillaLoot": 0, "isSoD": 0, "isEra": 0, "combatLogAvailable": 1,
@@ -1915,6 +1944,7 @@ EXPECTED = {
     # and unknown beats hidden. Forever lists no raids because its only two were
     # names with no data behind them and are unregistered in data/Data.xml.
     "forever": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
@@ -2044,6 +2074,7 @@ EXPECTED = {
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
