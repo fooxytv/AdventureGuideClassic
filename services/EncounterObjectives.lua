@@ -176,6 +176,7 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
                 if type(enc) == "table" and enc.name == encounterName then
                     enc.defeated = 1
                     ProgressService.MarkDefeated(dungeon.name, enc)
+                    DungeonTrackerService.RecordKill(dungeon.name, enc.name)
                     DebugPrint("Marked defeated in dungeon data:", encounterName)
                     DungeonTrackerService.NotifyChanged()
                     return true
@@ -192,6 +193,7 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
                 if type(enc) == "table" and enc.name == encounterName then
                     enc.defeated = 1
                     ProgressService.MarkDefeated(raid.name, enc)
+                    DungeonTrackerService.RecordKill(raid.name, enc.name)
                     DebugPrint("Marked defeated in raid data:", encounterName)
                     DungeonTrackerService.NotifyChanged()
                     return true
@@ -331,7 +333,9 @@ local function ResetEncountersForInstance(instanceName)
         it back on the next login.
     ]]
     local cleared = ProgressService.ClearInstance(instanceName)
-    if found or cleared then
+    -- A run with nothing killed yet still has a clock to clear.
+    local runCleared = DungeonTrackerService.ClearRun(instanceName)
+    if found or cleared or runCleared then
         _G.AdventureGuideClassic_UI_Encounters_Refresh = true
         DungeonTrackerService.NotifyChanged()
         DebugPrint("Reset encounters for:", instanceName)
@@ -362,6 +366,7 @@ local function ResetAllEncounters()
     end
 
     ProgressService.ClearAll()
+    DungeonTrackerService.ClearRun(nil)
     _G.AdventureGuideClassic_UI_Encounters_Refresh = true
     DungeonTrackerService.NotifyChanged()
     DebugPrint("All instance encounters have been reset")

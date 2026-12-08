@@ -27,6 +27,8 @@ local defaults = {
 	-- frame is first dragged.
 	DungeonTracker = true,
 	DungeonTrackerPosition = nil,
+	-- The run clock and per-boss split times on the tracker.
+	DungeonTrackerTimer = true,
 }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
@@ -103,6 +105,18 @@ end
 function SettingsService.SetDungeonTrackerEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.DungeonTracker = enabled and true or false
+end
+
+function SettingsService.GetDungeonTrackerTimerEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTrackerTimer
+	if value == nil then return defaults.DungeonTrackerTimer end
+	return value and true or false
+end
+
+function SettingsService.SetDungeonTrackerTimerEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerTimer = enabled and true or false
 end
 
 --[[

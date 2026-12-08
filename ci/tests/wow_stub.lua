@@ -488,6 +488,12 @@ end
 
 _G.time = os.time
 _G.date = os.date
+--[[
+	The server's clock, settable so the tracker's run timer can be checked to the
+	second: AGC_TEST_NOW = 1000. nil falls back to the real clock.
+]]
+_G.AGC_TEST_NOW = nil
+_G.GetServerTime = function() return _G.AGC_TEST_NOW or os.time() end
 
 -- WoW's string metatable carries these; Lua's does not.
 local stringMeta = getmetatable("")

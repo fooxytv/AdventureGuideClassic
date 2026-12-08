@@ -105,3 +105,214 @@ function DungeonTrackerService.NotifyChanged()
 		end
 	end
 end
+
+--[[
+	The run clock: when the first pull in the tracked instance happened, the time
+	from then to each boss's death, and when the last boss died.
+
+	A run is { instanceName, startedAt, endedAt|nil, splits = { [bossName] = seconds } }.
+	startedAt and endedAt are wall-clock seconds, not GetTime(), so a run survives
+	/reload, a disconnect and a corpse run. At most one run is kept: starting one
+	for an instance discards any other, which is how entering a different instance
+	resets the clock.
+
+	Per character and in memory first, mirrored into SavedVariables once it exists,
+	as ProgressService does: services load before Main.lua binds SavedVariables.
+]]
+local runs = { }
+local runsLoadedFrom = nil
+
+local function Now()
+	if GetServerTime then return GetServerTime() end
+	return time()
+end
+
+local function GetCharacterKey()
+	local name = UnitName("player")
+	local realm = GetRealmName()
+	if not name or not realm then return nil end
+	return name .. "-" .. realm
+end
+
+local function InstanceNameOf(instance)
+	if type(instance) == "table" then return instance.name end
+	return instance
+end
+
+local function StoreRuns()
+	if not (SavedVariables and runsLoadedFrom == SavedVariables) then return end
+	local charKey = GetCharacterKey()
+	if not charKey then return end
+	SavedVariables.TrackerRuns = SavedVariables.TrackerRuns or { }
+	SavedVariables.TrackerRuns[charKey] = runs
+end
+
+--[[
+	Read once per SavedVariables table, then stay authoritative in memory. Keyed on
+	which table was read rather than a plain flag: a new SavedVariables table is a
+	new session's saved state, and that is how the smoke test stands in for a
+	/reload. A malformed saved run is dropped rather than trusted.
+]]
+local function LoadRuns()
+	if SavedVariables and runsLoadedFrom == SavedVariables then return true end
+	if not SavedVariables then return false end
+	local charKey = GetCharacterKey()
+	if not charKey then return false end
+	local saved = SavedVariables.TrackerRuns and SavedVariables.TrackerRuns[charKey]
+	runs = { }
+	if type(saved) == "table" then
+		for instanceName, run in pairs(saved) do
+			if type(run) == "table" and type(run.startedAt) == "number" then
+				run.instanceName = instanceName
+				if type(run.splits) ~= "table" then run.splits = { } end
+				if type(run.endedAt) ~= "number" then run.endedAt = nil end
+				runs[instanceName] = run
+			end
+		end
+	end
+	runsLoadedFrom = SavedVariables
+	StoreRuns()
+	return true
+end
+
+-- Every boss in the instance is down. An instance this client cannot find is
+-- never finished, so its clock is not stopped on a guess.
+local function IsInstanceCleared(instanceName)
+	local instance = FindInstanceByName(instanceName)
+	if not instance then return false end
+	local any = false
+	for _, encounter in ipairs(instance) do
+		if type(encounter) == "table" and encounter.name then
+			if encounter.defeated ~= 1 then return false end
+			any = true
+		end
+	end
+	return any
+end
+
+local function BeginRun(instanceName, now)
+	runs = { }
+	local run = { instanceName = instanceName, startedAt = now, splits = { } }
+	runs[instanceName] = run
+	return run
+end
+
+--[[
+	The run for this instance (an instance table or its name), or nil. The table
+	returned is the live one: read it, do not change it.
+]]
+function DungeonTrackerService.GetRun(instance)
+	LoadRuns()
+	local instanceName = InstanceNameOf(instance)
+	return instanceName and runs[instanceName] or nil
+end
+
+--[[
+	Start the clock for this instance now. A run that already exists for it, live
+	or finished, is returned untouched, so every pull after the first is a no-op.
+	Redraws only when a run is actually created.
+]]
+function DungeonTrackerService.StartRun(instance)
+	LoadRuns()
+	local instanceName = InstanceNameOf(instance)
+	if not instanceName then return nil end
+	local run = runs[instanceName]
+	if run then return run end
+	run = BeginRun(instanceName, Now())
+	StoreRuns()
+	DungeonTrackerService.NotifyChanged()
+	return run
+end
+
+--[[
+	A boss died. Records the time since the pull, keeping the first time if the
+	boss is reported twice, and stops the clock once every boss is down. A kill with
+	no run yet (a one-shot before combat registered, or a /run helper) starts the
+	run at that moment, so its split is 0:00.
+
+	Called after the defeat flag is set, so the clear check sees this kill. Does not
+	notify: the kill path that calls it does.
+]]
+function DungeonTrackerService.RecordKill(instanceName, bossName)
+	LoadRuns()
+	if not instanceName or not bossName then return nil end
+	local now = Now()
+	local run = runs[instanceName] or BeginRun(instanceName, now)
+	if not run.endedAt then
+		if run.splits[bossName] == nil then
+			run.splits[bossName] = math.max(now - run.startedAt, 0)
+		end
+		if IsInstanceCleared(instanceName) then
+			run.endedAt = now
+		end
+	end
+	StoreRuns()
+	return run
+end
+
+--[[
+	Forget the run for one instance, or every run with nil. Returns whether anything
+	was removed. Does not notify: the reset paths that call it do.
+]]
+function DungeonTrackerService.ClearRun(instanceName)
+	LoadRuns()
+	local cleared = false
+	if instanceName == nil then
+		cleared = next(runs) ~= nil
+		runs = { }
+	elseif runs[instanceName] then
+		runs[instanceName] = nil
+		cleared = true
+	end
+	StoreRuns()
+	return cleared
+end
+
+-- Seconds on the clock: up to now while live, frozen at the end once finished.
+function DungeonTrackerService.GetElapsed(run, now)
+	if type(run) ~= "table" or type(run.startedAt) ~= "number" then return 0 end
+	local stop = run.endedAt or now or Now()
+	return math.max(stop - run.startedAt, 0)
+end
+
+-- m:ss, or h:mm:ss from an hour up. Fractions round down; nil or negative is 0:00.
+function DungeonTrackerService.FormatTime(seconds)
+	seconds = math.floor(math.max(tonumber(seconds) or 0, 0))
+	local hours = math.floor(seconds / 3600)
+	local minutes = math.floor((seconds % 3600) / 60)
+	local secs = seconds % 60
+	if hours > 0 then
+		return ("%d:%02d:%02d"):format(hours, minutes, secs)
+	end
+	return ("%d:%02d"):format(minutes, secs)
+end
+
+--[[
+	The first pull inside the tracked instance starts the clock. A preview is not
+	where the player is, so combat does nothing while one is active; use
+	AGC_StartTrackerRun for that.
+]]
+local combatFrame = CreateFrame("Frame")
+combatFrame:SetScript("OnEvent", function()
+	if previewName then return end
+	local instance = DungeonTrackerService.GetCurrentInstance()
+	if instance then
+		DungeonTrackerService.StartRun(instance)
+	end
+end)
+Compat.RegisterEvents(combatFrame, "PLAYER_REGEN_DISABLED")
+
+--[[
+	/run AGC_StartTrackerRun() starts the clock for the current instance, or the
+	previewed one, without a pull.
+]]
+_G.AGC_StartTrackerRun = function()
+	local instance = DungeonTrackerService.GetCurrentInstance()
+	if not instance then
+		print("|cffff9900[AGC]|r Not in a tracked instance; try AGC_PreviewTracker(\"The Deadmines\") first")
+		return
+	end
+	local run = DungeonTrackerService.StartRun(instance)
+	print(("|cff00ff00[AGC]|r Run clock for %s: %s")
+		:format(instance.name, DungeonTrackerService.FormatTime(DungeonTrackerService.GetElapsed(run))))
+end

@@ -910,6 +910,190 @@ PROBE = """
     end
 
     --[[
+        The tracker's run clock: started by the first pull inside the tracked
+        instance, a split recorded per kill, stopped on the last boss, cleared by a
+        reset. The clock is wall-clock seconds, so the stub's GetServerTime is driven
+        by AGC_TEST_NOW and every time below is exact.
+
+        Kills and resets go through AGC_MarkDefeated, AGC_MarkInstanceDefeated,
+        AGC_ResetInstance and AGC_ResetAllEncounters, which reach the same
+        EncounterObjectives functions a real kill and a real reset do.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local savedWas = SavedVariables
+        local charKey = UnitName("player") .. "-" .. GetRealmName()
+        local runChanges = 0
+        DungeonTrackerService.RegisterListener(function()
+            runChanges = runChanges + 1
+        end)
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        out.trackerRunNoneAtFirst = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        -- A pull in the open world starts nothing.
+        _G.AGC_TEST_NOW = 1000
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        out.trackerRunNotInOpenWorld = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        -- Nor does one while previewing: the preview is not where the player is.
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        out.trackerRunNotInPreview = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+
+        -- The first pull inside starts the clock, and redraws.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        local before = runChanges
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        local run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStartsOnPull = (run and run.instanceName == "The Deadmines"
+            and run.startedAt == 1000 and run.endedAt == nil
+            and type(run.splits) == "table" and next(run.splits) == nil) and 1 or 0
+        out.trackerRunStartNotifies = runChanges > before and 1 or 0
+
+        -- Every later pull is the same run.
+        _G.AGC_TEST_NOW = 1050
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        local again = DungeonTrackerService.StartRun(deadmines)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStartIdempotent = (run and again == run and run.startedAt == 1000) and 1 or 0
+
+        -- A kill records the time since the pull.
+        _G.AGC_TEST_NOW = 1075
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKillSplit = (run and run.splits["Rhahk'Zor"] == 75) and 1 or 0
+        out.trackerRunLiveAfterFirstKill = (run and run.endedAt == nil) and 1 or 0
+        out.trackerRunElapsed = run and DungeonTrackerService.GetElapsed(run, 1100) or -1
+        out.trackerRunElapsedNoRun = DungeonTrackerService.GetElapsed(nil, 1100)
+
+        --[[
+            /reload: the client hands back what it saved, as a fresh table. Swapping
+            SavedVariables for a deep copy is exactly that, and the run has to carry
+            on from the saved start, not from the reload.
+        ]]
+        local function deepcopy(value)
+            if type(value) ~= "table" then return value end
+            local copy = {}
+            for k, v in pairs(value) do copy[k] = deepcopy(v) end
+            return copy
+        end
+        out.trackerRunPersisted = (SavedVariables.TrackerRuns
+            and SavedVariables.TrackerRuns[charKey]
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"]
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"].startedAt == 1000) and 1 or 0
+        SavedVariables = deepcopy(SavedVariables)
+        local reloaded = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunSurvivesReload = (reloaded and reloaded ~= run
+            and reloaded.startedAt == 1000 and reloaded.endedAt == nil
+            and reloaded.splits["Rhahk'Zor"] == 75) and 1 or 0
+        _G.AGC_TEST_NOW = 1200
+        _G.AGC_MarkDefeated("The Deadmines", "Sneed's Shredder")
+        out.trackerRunKillAfterReload = (SavedVariables.TrackerRuns[charKey]["The Deadmines"]
+            .splits["Sneed's Shredder"] == 200) and 1 or 0
+
+        -- The last boss stops the clock; a boss killed twice keeps its first time.
+        _G.AGC_TEST_NOW = 1600
+        _G.AGC_MarkInstanceDefeated("The Deadmines")
+        run = DungeonTrackerService.GetRun(deadmines)
+        local splitCount = 0
+        for _ in pairs(run and run.splits or {}) do splitCount = splitCount + 1 end
+        out.trackerRunEndsOnLastKill = (run and run.endedAt == 1600) and 1 or 0
+        out.trackerRunSplitCount = splitCount
+        out.trackerRunSplitKept = (run and run.splits["Rhahk'Zor"] == 75) and 1 or 0
+        out.trackerRunElapsedFrozen = run and DungeonTrackerService.GetElapsed(run, 5000) or -1
+
+        -- A pull after the end is not a new run.
+        _G.AGC_TEST_NOW = 1700
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunEndedStays = (run and run.startedAt == 1000 and run.endedAt == 1600) and 1 or 0
+
+        -- Resetting the instance clears the run, in memory and saved, and redraws.
+        before = runChanges
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerRunResetClears = (DungeonTrackerService.GetRun(deadmines) == nil
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == nil) and 1 or 0
+        out.trackerRunResetNotifies = runChanges > before and 1 or 0
+
+        -- A pull with no kill yet, then a reset: still cleared.
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        before = runChanges
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerRunResetClearsUnkilled = (DungeonTrackerService.GetRun(deadmines) == nil
+            and runChanges > before) and 1 or 0
+
+        -- A kill with no pull before it (a one-shot) starts the run at the kill.
+        _G.AGC_TEST_NOW = 2000
+        local killOk = pcall(_G.AGC_MarkDefeated, "The Deadmines", "Gilnid")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKillBeforeStart = (killOk and run and run.startedAt == 2000
+            and run.splits["Gilnid"] == 0 and run.endedAt == nil) and 1 or 0
+
+        -- A run in another instance replaces this one.
+        local other
+        for _, candidate in ipairs(InstanceService.GetDungeons()) do
+            if candidate.name ~= "The Deadmines" and candidate[1] then
+                other = candidate
+                break
+            end
+        end
+        if other then
+            DungeonTrackerService.StartRun(other)
+            out.trackerRunOtherDiscards = (DungeonTrackerService.GetRun(deadmines) == nil
+                and DungeonTrackerService.GetRun(other) ~= nil
+                and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == nil) and 1 or 0
+            _G.AGC_ResetAllEncounters()
+            out.trackerRunResetAllClears = DungeonTrackerService.GetRun(other) == nil and 1 or 0
+        else
+            out.trackerRunOtherDiscards = 0
+            out.trackerRunResetAllClears = 0
+        end
+
+        DungeonTrackerService.StartRun(deadmines)
+        DungeonTrackerService.ClearRun(nil)
+        out.trackerRunClearAll = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        -- The /run helper starts the clock for the previewed instance, no pull.
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        _G.AGC_TEST_NOW = 3000
+        local outsideOk = pcall(_G.AGC_StartTrackerRun)
+        out.trackerRunHelperOutsideSafe = (outsideOk
+            and DungeonTrackerService.GetRun(deadmines) == nil) and 1 or 0
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        _G.AGC_StartTrackerRun()
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunHelperStarts = (run and run.startedAt == 3000) and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+        DungeonTrackerService.ClearRun(nil)
+
+        out.trackerFormat0 = DungeonTrackerService.FormatTime(0)
+        out.trackerFormat75 = DungeonTrackerService.FormatTime(75)
+        out.trackerFormat3725 = DungeonTrackerService.FormatTime(3725)
+        out.trackerFormatNegative = DungeonTrackerService.FormatTime(-5)
+        out.trackerFormatFraction = DungeonTrackerService.FormatTime(59.9)
+
+        out.trackerTimerDefaultsOn = SettingsService.GetDungeonTrackerTimerEnabled() and 1 or 0
+        SettingsService.SetDungeonTrackerTimerEnabled(false)
+        local timerOff = SettingsService.GetDungeonTrackerTimerEnabled()
+        SettingsService.SetDungeonTrackerTimerEnabled("yes")
+        local timerOn = SettingsService.GetDungeonTrackerTimerEnabled()
+        out.trackerTimerSettingCoerces = (timerOff == false and timerOn == true) and 1 or 0
+        SettingsService.SetDungeonTrackerTimerEnabled(true)
+
+        SavedVariables = savedWas
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
         The suggestion ranking.
 
         Two real instances are doctored and put back, rather than named, because
@@ -1536,6 +1720,40 @@ TRACKER_EXPECTED = {
     "trackerDefaultsOn": 1,
     "trackerPositionRoundTrips": 1,
     "trackerPositionClears": 1,
+    "trackerRunNoneAtFirst": 1,
+    "trackerRunNotInOpenWorld": 1,
+    "trackerRunNotInPreview": 1,
+    "trackerRunStartsOnPull": 1,
+    "trackerRunStartNotifies": 1,
+    "trackerRunStartIdempotent": 1,
+    "trackerRunKillSplit": 1,
+    "trackerRunLiveAfterFirstKill": 1,
+    "trackerRunElapsed": 100,
+    "trackerRunElapsedNoRun": 0,
+    "trackerRunPersisted": 1,
+    "trackerRunSurvivesReload": 1,
+    "trackerRunKillAfterReload": 1,
+    "trackerRunEndsOnLastKill": 1,
+    "trackerRunSplitCount": 7,
+    "trackerRunSplitKept": 1,
+    "trackerRunElapsedFrozen": 600,
+    "trackerRunEndedStays": 1,
+    "trackerRunResetClears": 1,
+    "trackerRunResetNotifies": 1,
+    "trackerRunResetClearsUnkilled": 1,
+    "trackerRunKillBeforeStart": 1,
+    "trackerRunOtherDiscards": 1,
+    "trackerRunResetAllClears": 1,
+    "trackerRunClearAll": 1,
+    "trackerRunHelperOutsideSafe": 1,
+    "trackerRunHelperStarts": 1,
+    "trackerFormat0": "0:00",
+    "trackerFormat75": "1:15",
+    "trackerFormat3725": "1:02:05",
+    "trackerFormatNegative": "0:00",
+    "trackerFormatFraction": "0:59",
+    "trackerTimerDefaultsOn": 1,
+    "trackerTimerSettingCoerces": 1,
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
