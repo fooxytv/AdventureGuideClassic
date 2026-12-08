@@ -20,7 +20,7 @@ select(2, ...).SetupGlobalFacade()
 ]]
 WhatsNewWindow = { }
 
-local WINDOW_WIDTH, WINDOW_HEIGHT = 560, 540
+local WINDOW_WIDTH, WINDOW_HEIGHT = 560, 620
 local INSET_TOP, INSET_BOTTOM = 60, 36
 local PAD = 16
 -- The inset sits 4px in from each side of the window, as the journal's does.
@@ -29,6 +29,9 @@ local CONTENT_WIDTH = WINDOW_WIDTH - 8 - PAD * 2
 local IMAGE_WIDTH = math.min(512, CONTENT_WIDTH)
 local IMAGE_HEIGHT = IMAGE_WIDTH / 2
 local NAV_WIDTH = 100
+local TITLE_HEIGHT = 20
+-- A feature's text is held to this many lines so every page of a carousel is the same height.
+local TEXT_LINES, TEXT_LINE_HEIGHT = 3, 15
 -- Room for UIPanelScrollFrameTemplate's bar, which hangs off the frame's right edge.
 local CHANGES_WIDTH = CONTENT_WIDTH - 24
 local BULLET = "\226\128\162"
@@ -39,6 +42,7 @@ local frame
 local current -- the entry on show
 local featureIndex = 1
 local changeRows = { }
+local skinned = false
 
 local function GetSkin()
 	return UI and UI.GetComponent and UI.GetComponent("EllesmereUISkin")
@@ -50,16 +54,35 @@ local function SetTitle(entry)
 	end
 end
 
-local function RenderFeature()
+--[[
+	The carousel is one height for the whole entry, so paging never moves the
+	changes list beneath it: room for a screenshot if any feature has one, a title
+	row, and TEXT_LINES of text. An entry with no features has no carousel, and the
+	changes start at the top of the inset.
+]]
+local function LayoutCarousel()
 	local features = current.features
-	local count = #features
-	if count == 0 then
+	frame.changesHeader:ClearAllPoints()
+	if #features == 0 then
 		frame.carousel:Hide()
-		frame.changesHeader:ClearAllPoints()
 		frame.changesHeader:SetPoint("TOPLEFT", frame.inset, "TOPLEFT", PAD, -PAD)
 		return
 	end
+	local hasImage = false
+	for _, feature in ipairs(features) do
+		if feature.image then hasImage = true end
+	end
+	local height = PAD + TITLE_HEIGHT + 6 + TEXT_LINES * TEXT_LINE_HEIGHT
+	if hasImage then height = height + IMAGE_HEIGHT + 10 end
+	frame.carousel:SetHeight(height)
 	frame.carousel:Show()
+	frame.changesHeader:SetPoint("TOPLEFT", frame.carousel, "BOTTOMLEFT", PAD, -10)
+end
+
+local function RenderFeature()
+	local features = current.features
+	local count = #features
+	if count == 0 then return end
 	featureIndex = math.min(math.max(featureIndex, 1), count)
 	local feature = features[featureIndex]
 
@@ -91,9 +114,6 @@ local function RenderFeature()
 	else
 		frame.nav:Hide()
 	end
-
-	frame.changesHeader:ClearAllPoints()
-	frame.changesHeader:SetPoint("TOPLEFT", frame.featureText, "BOTTOMLEFT", 0, -14)
 end
 
 local function GetChangeRow(index)
@@ -143,6 +163,7 @@ local function Render(entry)
 	current = entry
 	featureIndex = 1
 	SetTitle(entry)
+	LayoutCarousel()
 	RenderFeature()
 	RenderChanges()
 	UIDropDownMenu_SetText(frame.versions, entry.version)
@@ -193,6 +214,8 @@ local function Build()
 	frame:EnableMouse(true)
 	frame:SetMovable(true)
 	frame:SetClampedToScreen(true)
+	-- Hidden before the sound scripts go on, or building it would play the close sound.
+	frame:Hide()
 
 	-- PortraitFrameTemplate's parts are named globals on some clients and keys on others.
 	frame.title = _G[name .. "TitleText"] or frame.TitleText
@@ -229,8 +252,10 @@ local function Build()
 	frame.inset = inset
 
 	-- Everything the carousel draws hangs off this, so hiding it hides the lot.
+	-- Its height is set per entry in LayoutCarousel.
 	local carousel = CreateFrame("Frame", nil, inset)
-	carousel:SetAllPoints(inset)
+	carousel:SetPoint("TOPLEFT", inset, "TOPLEFT")
+	carousel:SetPoint("TOPRIGHT", inset, "TOPRIGHT")
 	frame.carousel = carousel
 
 	frame.image = carousel:CreateTexture(nil, "ARTWORK")
@@ -246,6 +271,10 @@ local function Build()
 	frame.featureText:SetWidth(CONTENT_WIDTH)
 	frame.featureText:SetJustifyH("LEFT")
 	frame.featureText:SetJustifyV("TOP")
+	-- Longer text is cut at TEXT_LINES with an ellipsis rather than pushing into the changes.
+	frame.featureText:SetHeight(TEXT_LINES * TEXT_LINE_HEIGHT)
+	if frame.featureText.SetWordWrap then frame.featureText:SetWordWrap(true) end
+	if frame.featureText.SetMaxLines then frame.featureText:SetMaxLines(TEXT_LINES) end
 
 	local nav = CreateFrame("Frame", nil, carousel)
 	nav:SetSize(NAV_WIDTH, 26)
@@ -264,7 +293,8 @@ local function Build()
 
 	local scroll = CreateFrame("ScrollFrame", name .. "Changes", inset, "UIPanelScrollFrameTemplate")
 	scroll:SetPoint("TOPLEFT", frame.changesHeader, "BOTTOMLEFT", 0, -6)
-	scroll:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -(PAD + 22), 8)
+	-- 20 from the bottom so the scroll bar's down button stays inside the inset.
+	scroll:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -(PAD + 22), 20)
 	frame.changesContent = CreateFrame("Frame", nil, scroll)
 	frame.changesContent:SetSize(CHANGES_WIDTH, 1)
 	scroll:SetScrollChild(frame.changesContent)
@@ -280,23 +310,32 @@ local function Build()
 	UIDropDownMenu_SetWidth(frame.versions, 90)
 	UIDropDownMenu_Initialize(frame.versions, InitializeVersionDropdown)
 
-	frame:Hide()
 	table.insert(UISpecialFrames, name)
+end
 
+--[[
+	Tried on every open until it takes, so an EllesmereUI skin that registers after
+	the window was first built is still picked up. Apply is idempotent, and once
+	applied this is one boolean test.
+]]
+local function ApplySkin()
+	if skinned then return end
 	local skin = GetSkin()
-	if skin and skin.Apply then
-		skin.Apply("Shell", frame)
-		skin.Apply("Inset", inset)
-		skin.Apply("Font", frame.title)
-		skin.Apply("CloseButton", frame.closeButton)
-		skin.Apply("Dropdown", frame.versions)
-	end
+	if not (skin and skin.Apply and skin.IsSkinned and skin.IsSkinned()) then return end
+	skin.Apply("Shell", frame)
+	skin.Apply("Inset", frame.inset)
+	skin.Apply("Font", frame.title)
+	skin.Apply("CloseButton", frame.closeButton)
+	skin.Apply("Dropdown", frame.versions)
+	skinned = true
 end
 
 local function Open(entry)
 	if not frame then Build() end
-	Render(entry)
+	ApplySkin()
+	-- Shown first, so the change rows are measured on a frame that is on screen.
 	frame:Show()
+	Render(entry)
 	if frame.Raise then frame:Raise() end
 end
 
