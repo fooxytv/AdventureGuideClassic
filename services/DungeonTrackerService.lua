@@ -24,8 +24,8 @@ local listeners = { }
 	Matched by exact name against what this client and season have, ignoring the
 	journal's expansion browse filter: browsing TBC content only must not hide the
 	dungeon the player is standing in. The SoD dungeon/raid twins still resolve to
-	the season's one. Kill detection in EncounterObjectives still walks the browse-
-	filtered lists, so under a filter that hides this instance its bosses do not tick.
+	the season's one. Kill detection in EncounterObjectives walks the same client
+	lists, so what the tracker finds is what ticks.
 ]]
 local function FindInstanceByName(instanceName)
 	return (InstanceService.FindClientInstance(instanceName))
@@ -467,16 +467,17 @@ end
 local STALE_RUN_SECONDS = 4 * 3600
 
 --[[
-	On entering, a run started more than four hours ago is dropped -- the run
-	only, the ticks stay -- so the next pull starts a fresh clock. Dungeons and
-	raids alike, since it is only the clock. A run the fresh-run reset will take on
-	the first pull (an ended full clear of a dungeon) is left for it, or that reset
-	would find no run and leave the old ticks standing.
+	On entering a dungeon, a run started more than four hours ago is dropped --
+	the run only, the ticks stay -- so the next pull starts a fresh clock. Not
+	raids: a raid night runs long and is left and re-entered, and its run is kept.
+	A run the fresh-run reset will take on the first pull (an ended full clear) is
+	left for it, or that reset would find no run and leave the old ticks standing.
 ]]
 local function DropStaleRun(instance, isDungeon)
+	if not isDungeon then return end
 	local run = DungeonTrackerService.GetRun(instance)
 	if not run or Now() - run.startedAt <= STALE_RUN_SECONDS then return end
-	if isDungeon and run.endedAt and IsInstanceCleared(instance.name) then return end
+	if run.endedAt and IsInstanceCleared(instance.name) then return end
 	DungeonTrackerService.ClearRun(instance.name)
 	DungeonTrackerService.NotifyChanged()
 end

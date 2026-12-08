@@ -162,6 +162,30 @@ function InstanceService.FindFilteredInstance(name)
 end
 
 --[[
+	GetDungeons and GetRaids without the journal's expansion browse filter: what
+	this client and season have, for kill detection and resets, which are about
+	where the player is rather than what the journal is browsing.
+]]
+local function ClientList(list)
+	local out = { }
+	for _, instance in ipairs(list) do
+		if ShouldIncludeInstance(instance, true) then
+			table.insert(out, instance)
+		end
+	end
+	table.sort(out, ByDisplayName)
+	return out
+end
+
+function InstanceService.GetClientDungeons()
+	return ClientList(dungeons)
+end
+
+function InstanceService.GetClientRaids()
+	return ClientList(raids)
+end
+
+--[[
 	FindFilteredInstance without the journal's expansion browse filter: the instance
 	this client and season have under that name, and whether it is a raid. For
 	where the player is standing, which a TBC player browsing only TBC content is
@@ -170,11 +194,11 @@ end
 ]]
 function InstanceService.FindClientInstance(name)
 	if not name then return nil end
-	for _, dungeon in ipairs(dungeons) do
-		if dungeon.name == name and ShouldIncludeInstance(dungeon, true) then return dungeon, false end
+	for _, dungeon in ipairs(InstanceService.GetClientDungeons()) do
+		if dungeon.name == name then return dungeon, false end
 	end
-	for _, raid in ipairs(raids) do
-		if raid.name == name and ShouldIncludeInstance(raid, true) then return raid, true end
+	for _, raid in ipairs(InstanceService.GetClientRaids()) do
+		if raid.name == name then return raid, true end
 	end
 	return nil
 end

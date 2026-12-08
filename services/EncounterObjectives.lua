@@ -1,6 +1,10 @@
 select(2, ...).SetupGlobalFacade()
 
 -- On the facade, so the tracker service can reach the reset path below.
+--
+-- Kill detection and resets walk the client lists (GetClientDungeons/Raids), not
+-- the journal's: they are about where the player is, and browsing only TBC
+-- content must not stop a Deadmines kill from ticking.
 EncounterObjective = {}
 AdventureGuideClassic_DebugEvents = AdventureGuideClassic_DebugEvents or false
 
@@ -27,7 +31,7 @@ end
 local function BuildNpcLookup(dungeonName)
     local lookup = {}
 
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
             for i, encounter in ipairs(dungeon) do
@@ -42,7 +46,7 @@ local function BuildNpcLookup(dungeonName)
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
             for i, encounter in ipairs(raid) do
@@ -61,7 +65,7 @@ local function BuildNpcLookup(dungeonName)
 end
 
 function EncounterObjective.GetDungeonEncounters(dungeonName)
-    local dungeons = InstanceService.GetDungeons()
+    local dungeons = InstanceService.GetClientDungeons()
     local filteredEncounters = {}
     for _, dungeon in ipairs(dungeons) do
         if dungeon.name == dungeonName then
@@ -83,7 +87,7 @@ function EncounterObjective.CheckEncounterDefeated(bossName)
     if not bossName then return end
     local dungeonName = GetInstanceInfo()
 
-    local dungeons = InstanceService.GetDungeons()
+    local dungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(dungeons) do
         if dungeon.name == dungeonName then
             for i, encounter in ipairs(dungeon) do
@@ -95,7 +99,7 @@ function EncounterObjective.CheckEncounterDefeated(bossName)
         end
     end
 
-    local raids = InstanceService.GetRaids()
+    local raids = InstanceService.GetClientRaids()
     for _, raid in ipairs(raids) do
         if raid.name == dungeonName then
             for i, encounter in ipairs(raid) do
@@ -118,7 +122,7 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
     -- so the tracker is told only when this actually changes something.
     local changed = false
 
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
             for i, encounter in ipairs(dungeon) do
@@ -131,7 +135,7 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
             for i, encounter in ipairs(raid) do
@@ -176,7 +180,7 @@ end
     times.
 ]]
 local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName, quiet)
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
             for i = 1, #dungeon do
@@ -197,7 +201,7 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName, q
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
             for i = 1, #raid do
@@ -325,7 +329,7 @@ end
 
 local function ResetEncountersForInstance(instanceName)
     local found = false
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == instanceName then
             for i = 1, #dungeon do
@@ -339,7 +343,7 @@ local function ResetEncountersForInstance(instanceName)
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == instanceName then
             for i = 1, #raid do
@@ -379,7 +383,7 @@ end
 EncounterObjective.ResetEncountersForInstance = ResetEncountersForInstance
 
 local function ResetAllEncounters()
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         for i = 1, #dungeon do
             local enc = dungeon[i]
@@ -389,7 +393,7 @@ local function ResetAllEncounters()
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         for i = 1, #raid do
             local enc = raid[i]
@@ -592,7 +596,7 @@ end
 ]]
 _G.AGC_ResetAllDungeons = function()
     local cleared, skipped = 0, 0
-    for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+    for _, dungeon in ipairs(InstanceService.GetClientDungeons()) do
         if dungeon.name then
             if IsInstanceSaved(dungeon.name) then
                 skipped = skipped + 1

@@ -1577,14 +1577,15 @@ PROBE = """
         run = DungeonTrackerService.GetRun(deadmines)
         out.trackerStaleNextPullFresh = (run and run.startedAt == 80000 and ticks() == 1) and 1 or 0
 
-        -- The clock only, so raids too.
+        -- Dungeons only: a raid night runs long, and its run is kept across re-entry.
         fresh()
         go(DM_AS_RAID)
         pull(90000)
         go(OUTSIDE)
         _G.AGC_TEST_NOW = 90000 + HOURS4 + 1
         go(DM_AS_RAID)
-        out.trackerStaleDropsRaidRun = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleKeepsRaidRun = (run and run.startedAt == 90000) and 1 or 0
         go(OUTSIDE)
 
         -- An old full clear is still the fresh-run reset's to handle on the pull.
@@ -1642,6 +1643,27 @@ PROBE = """
         _G.AGC_TEST_INSTANCE = DM
         local found = DungeonTrackerService.GetCurrentInstance()
         out.trackerIgnoresBrowseFilter = (found and found.name == "The Deadmines") and 1 or 0
+        --[[
+            Nor does it hide the kills: ENCOUNTER_END (through the NPC lookup) and
+            the helper both tick and record a split, and a reset clears the ticks.
+        ]]
+        pull(170000)
+        _G.AGC_TEST_NOW = 170030
+        _G.__FireEvent("ENCOUNTER_END", 0, "Rhahk'Zor", 1, 5, 1)
+        _G.AGC_TEST_NOW = 170045
+        _G.AGC_MarkDefeated("The Deadmines", "Gilnid")
+        run = DungeonTrackerService.GetRun(deadmines)
+        local rhahkTicked, gilnidTicked
+        for _, encounter in ipairs(deadmines) do
+            if encounter.name == "Rhahk'Zor" then rhahkTicked = encounter.defeated == 1 end
+            if encounter.name == "Gilnid" then gilnidTicked = encounter.defeated == 1 end
+        end
+        out.trackerKillsIgnoreBrowseFilter = (rhahkTicked and gilnidTicked and run
+            and run.splits["Rhahk'Zor"] == 30 and run.splits["Gilnid"] == 45) and 1 or 0
+        deadmines[1].defeated = 1 -- so the reset has something to clear either way
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerResetIgnoresBrowseFilter = (ticks() == 0
+            and DungeonTrackerService.GetRun(deadmines) == nil) and 1 or 0
         SavedVariables.ExpansionFilter = filterWas
         out.trackerClientLookupMatchesFiltered = (InstanceService.FindClientInstance("Blackfathom Deeps")
             == InstanceService.FindFilteredInstance("Blackfathom Deeps")) and 1 or 0
@@ -2373,7 +2395,9 @@ TRACKER_EXPECTED = {
     "trackerStaleKeepsRecent": 1,
     "trackerStaleDropsRun": 1,
     "trackerStaleNextPullFresh": 1,
-    "trackerStaleDropsRaidRun": 1,
+    "trackerStaleKeepsRaidRun": 1,
+    "trackerKillsIgnoreBrowseFilter": 1,
+    "trackerResetIgnoresBrowseFilter": 1,
     "trackerStaleLeavesFreshReset": 1,
     "trackerFreshNotOnCorpseRun": 1,
     "trackerStaleNotOnCorpseRun": 1,
