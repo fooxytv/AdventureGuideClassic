@@ -12,7 +12,9 @@ local DungeonMap = _G.DungeonMap or {}
 local MapNavBar = _G.MapNavBar or {}
 
 -- Our own tiles for an instance, or nil when there are none to draw.
+-- Nil too wherever Leatrix Maps covers it: on Forever our tiles have no art.
 local function OwnMap(instanceName)
+	if LeatrixMapsService.Covers(instanceName) then return end
 	local info = DungeonMapService.GetDungeonMapByInstanceName(instanceName)
 	if info and type(info.layers) == "table" and #info.layers > 0 then return info end
 end

@@ -1340,7 +1340,7 @@ PROBE = """
     C_AddOns.GetAddOnMetadata = function() return version end
     SlashCmdList["Leatrix_Maps"] = function(message) sent = message end
     _G.WorldMapFrame = { IsShown = function() return true end }
-    leatrix[#leatrix + 1] = (LeatrixMapsService.GetStatus("Blackmaw Hold"))
+    leatrix[#leatrix + 1] = (LeatrixMapsService.GetStatus("Scarlet Enclave"))
     version = "1.60.26"
     leatrix[#leatrix + 1] = (LeatrixMapsService.GetStatus("City of Dalaran"))
     version = "1.60.31"
@@ -1349,9 +1349,115 @@ PROBE = """
     _G.LeaMapsDB = nil
     LeatrixMapsService.Open("Krol'dok Stronghold")
     leatrix[#leatrix + 1] = sent
+    -- Blackmaw Hold's map came later than the rest; before it "blackmaw" opens another.
+    version = "1.60.32"
+    leatrix[#leatrix + 1] = (LeatrixMapsService.GetStatus("Blackmaw Hold"))
+    version = "1.60.33"
+    leatrix[#leatrix + 1] = (LeatrixMapsService.GetStatus("Blackmaw Hold"))
+
+    --[[
+        Leatrix Maps 1.60.39's dungeon list, in its order. "/ltm dun <word>" takes a
+        number as an index, otherwise the first entry whose lowercased name contains
+        the word. So each instance's word is run through that same matcher here and
+        must land on the entry named for it, not merely on some entry.
+    ]]
+    local LEATRIX_LIST = {
+        "Ragefire Chasm", "The Deadmines", "Wailing Caverns", "Shadowfang Keep",
+        "The Stockade", "Blackfathom Deeps", "Gnomeregan", "Razorfen Kraul",
+        "Scarlet Monastery", "Razorfen Downs", "Uldaman", "Zul'Farrak", "Maraudon",
+        "Temple of Atal'Hakkar", "Blackrock Depths", "Blackrock Spire", "Molten Core",
+        "Blackwing Lair", "Dire Maul", "Scholomance", "Stratholme", "Zul'Gurub",
+        "Onyxia's Lair", "Ruins of Ahn'Qiraj", "Temple of Ahn'Qiraj", "Naxxramas",
+        "City of Dalaran", "Excavation Site: Wetlands", "The Ruins of Lordaeron",
+        "The Hall of Thanes", "The Drowned City", "Krol'dok Stronghold", "Alcaz Prison",
+        "Blackmaw Hold", "The Shaper's Terrace",
+    }
+    local LEATRIX_ENTRY = {
+        ["Ragefire Chasm"] = "Ragefire Chasm",
+        ["The Deadmines"] = "The Deadmines",
+        ["Wailing Caverns"] = "Wailing Caverns",
+        ["Shadowfang Keep"] = "Shadowfang Keep",
+        ["Stormwind Stockade"] = "The Stockade",
+        ["Blackfathom Deeps"] = "Blackfathom Deeps",
+        ["Gnomeregan"] = "Gnomeregan",
+        ["Razorfen Kraul"] = "Razorfen Kraul",
+        ["Scarlet Monastery"] = "Scarlet Monastery",
+        ["Razorfen Downs"] = "Razorfen Downs",
+        ["Uldaman"] = "Uldaman",
+        ["Zul'Farrak"] = "Zul'Farrak",
+        ["Maraudon"] = "Maraudon",
+        ["The Temple of Atal'hakkar"] = "Temple of Atal'Hakkar",
+        ["Blackrock Depths"] = "Blackrock Depths",
+        ["Blackrock Spire"] = "Blackrock Spire",
+        ["Molten Core"] = "Molten Core",
+        ["Blackwing Lair"] = "Blackwing Lair",
+        ["Dire Maul"] = "Dire Maul",
+        ["Scholomance"] = "Scholomance",
+        ["Stratholme"] = "Stratholme",
+        ["Zul'Gurub"] = "Zul'Gurub",
+        ["Onyxia's Lair"] = "Onyxia's Lair",
+        ["Ruins of Ahn'Qiraj"] = "Ruins of Ahn'Qiraj",
+        ["Temple of Ahn'Qiraj"] = "Temple of Ahn'Qiraj",
+        ["Naxxramas"] = "Naxxramas",
+        ["City of Dalaran"] = "City of Dalaran",
+        ["Excavation Site: Wetlands"] = "Excavation Site: Wetlands",
+        ["Ruins of Lordaeron"] = "The Ruins of Lordaeron",
+        ["The Hall of Thanes"] = "The Hall of Thanes",
+        ["The Drowned City"] = "The Drowned City",
+        ["Krol'dok Stronghold"] = "Krol'dok Stronghold",
+        ["Alcaz Prison"] = "Alcaz Prison",
+        ["Blackmaw Hold"] = "Blackmaw Hold",
+        ["The Shaper's Terrace"] = "The Shaper's Terrace",
+    }
+    local function LeatrixMatch(word)
+        local arg = select(2, string.match(("dun " .. word):lower(), "^(%S+) (%S+)$"))
+        if not arg then return nil end
+        local index = tonumber(arg)
+        if not index then
+            for i, name in ipairs(LEATRIX_LIST) do
+                if string.find(name:lower(), arg, 1, true) then index = i; break end
+            end
+        end
+        return LEATRIX_LIST[index]
+    end
+    local wordProblems, checked = {}, {}
+    local function CheckWord(instanceName)
+        if checked[instanceName] then return end
+        checked[instanceName] = true
+        local want = LEATRIX_ENTRY[instanceName]
+        local status, word = LeatrixMapsService.GetStatus(instanceName)
+        local got = word and LeatrixMatch(word)
+        if not want then
+            wordProblems[#wordProblems + 1] = instanceName .. " has no expected entry"
+        elseif status ~= "ok" or got ~= want then
+            wordProblems[#wordProblems + 1] = ("%s: %s %s opens %s, wanted %s"):format(
+                instanceName, tostring(status), tostring(word), tostring(got), want)
+        end
+    end
+    version = "1.60.39"
+    if Compat.isForever then
+        for _, list in ipairs({ InstanceService.GetDungeons() or {}, InstanceService.GetRaids() or {} }) do
+            for _, instance in ipairs(list) do CheckWord(instance.name) end
+        end
+        for instanceName in pairs(LEATRIX_ENTRY) do CheckWord(instanceName) end
+    end
+    table.sort(wordProblems)
+    out.leatrixWordProblems = table.concat(wordProblems, "; ")
+
     C_AddOns.IsAddOnLoaded, C_AddOns.GetAddOnMetadata = addOns.IsAddOnLoaded, addOns.GetAddOnMetadata
     SlashCmdList["Leatrix_Maps"], _G.WorldMapFrame = nil, nil
     out.leatrix = table.concat(leatrix, ", ")
+
+    -- Covered means the map button goes to Leatrix even where our own tiles exist,
+    -- installed or not, so Forever never opens a blank tiled map. Nowhere else.
+    local covered = 0
+    for _, list in ipairs({ InstanceService.GetDungeons() or {}, InstanceService.GetRaids() or {} }) do
+        for _, instance in ipairs(list) do
+            if LeatrixMapsService.Covers(instance.name) then covered = covered + 1 end
+        end
+    end
+    out.leatrixCovered = covered
+    out.leatrixCoversUnknown = LeatrixMapsService.Covers("Scarlet Enclave") and 1 or 0
 
     return out
 
@@ -1456,7 +1562,10 @@ EXPECTED = {
         "listedKeepsObtained": 1,
         "pinnedHidesObtained": 1,
         "pinnedOffShowsObtained": 1,
-        "leatrix": "unsupported, unsupported, unsupported, unsupported, ",
+        "leatrix": "unsupported, unsupported, unsupported, unsupported, , unsupported, unsupported",
+        "leatrixWordProblems": "",
+        "leatrixCovered": 0,
+        "leatrixCoversUnknown": 0,
         "spellDescription": "Description of spell 12054",
         "spellDescriptionUnknown": 1,
         "spellDescriptionNoId": 1,
@@ -1582,7 +1691,10 @@ EXPECTED = {
         "listedKeepsObtained": 1,
         "pinnedHidesObtained": 1,
         "pinnedOffShowsObtained": 1,
-        "leatrix": "unsupported, unsupported, unsupported, unsupported, ",
+        "leatrix": "unsupported, unsupported, unsupported, unsupported, , unsupported, unsupported",
+        "leatrixWordProblems": "",
+        "leatrixCovered": 0,
+        "leatrixCoversUnknown": 0,
         "spellDescription": "Description of spell 12054",
         "spellDescriptionUnknown": 1,
         "spellDescriptionNoId": 1,
@@ -1708,7 +1820,10 @@ EXPECTED = {
         "listedKeepsObtained": 1,
         "pinnedHidesObtained": 1,
         "pinnedOffShowsObtained": 1,
-        "leatrix": "unsupported, unsupported, unsupported, unsupported, ",
+        "leatrix": "unsupported, unsupported, unsupported, unsupported, , unsupported, unsupported",
+        "leatrixWordProblems": "",
+        "leatrixCovered": 0,
+        "leatrixCoversUnknown": 0,
         "spellDescription": "Description of spell 12054",
         "spellDescriptionUnknown": 1,
         "spellDescriptionNoId": 1,
@@ -1849,7 +1964,10 @@ EXPECTED = {
         "listedKeepsObtained": 1,
         "pinnedHidesObtained": 1,
         "pinnedOffShowsObtained": 1,
-        "leatrix": "missing, nomap, outdated, disabled, dun krol'dok",
+        "leatrix": "missing, nomap, outdated, disabled, dun krol'dok, outdated, ok",
+        "leatrixWordProblems": "",
+        "leatrixCovered": 28,
+        "leatrixCoversUnknown": 0,
         "spellDescription": "Description of spell 12054",
         "spellDescriptionUnknown": 1,
         "spellDescriptionNoId": 1,
@@ -1976,7 +2094,10 @@ EXPECTED = {
         "listedKeepsObtained": 1,
         "pinnedHidesObtained": 1,
         "pinnedOffShowsObtained": 1,
-        "leatrix": "missing, nomap, outdated, disabled, dun krol'dok",
+        "leatrix": "missing, nomap, outdated, disabled, dun krol'dok, outdated, ok",
+        "leatrixWordProblems": "",
+        "leatrixCovered": 28,
+        "leatrixCoversUnknown": 0,
         "spellDescription": "Description of spell 12054",
         "spellDescriptionUnknown": 1,
         "spellDescriptionNoId": 1,
