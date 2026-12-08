@@ -46,6 +46,8 @@
     <Script file="ui/Suggest.lua" />
     <Script file="ui/SeasonalDecor.lua" />
     <Script file="ui/MinimapButton.lua" />
+    <!-- Standalone, not a component: it opens at login, before UI.Init() has run. -->
+    <Script file="ui/WhatsNew.lua" />
 
     <!-- Last: its PostInit skins the frames every component above has built. -->
     <Script file="ui/EllesmereUISkin.lua" />

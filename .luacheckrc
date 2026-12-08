@@ -36,6 +36,8 @@ globals = {
     "SeasonalService", "SuggestionService",
     "TierTokenService", "TokenizedTextService", "WishlistService",
     "WhatsNewService",
+    -- ui/WhatsNew.lua, read from SlashCommands and Settings
+    "WhatsNewWindow",
 
     -- Frames and widget mixins the addon creates. EncounterJournal is in here
     -- rather than read_globals because the addon builds its entire frame tree
@@ -88,6 +90,7 @@ globals = {
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SetLeftOff",
     "AGC_ResetAllDungeons",
+    "AGC_WhatsNew",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",
     "TestLevelUpToast", "TestLevelUpToastAt",
