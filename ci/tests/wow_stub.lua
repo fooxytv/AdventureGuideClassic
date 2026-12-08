@@ -388,7 +388,19 @@ _G.C_CombatLog = {
 -- Loose globals
 --------------------------------------------------------------------------------
 
-_G.GetInstanceInfo = function() return "Test Instance", "party", 1, "Normal", 5 end
+--[[
+	The instance the player is standing in, settable so the dungeon tracker can be
+	put inside one: AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }.
+	nil leaves the default every earlier test was written against.
+]]
+_G.AGC_TEST_INSTANCE = nil
+_G.GetInstanceInfo = function()
+	local instance = _G.AGC_TEST_INSTANCE
+	if instance then
+		return instance.name, instance.type or "party", instance.difficultyID or 1, "Normal", 5
+	end
+	return "Test Instance", "party", 1, "Normal", 5
+end
 _G.GetRealmName = function() return "TestRealm" end
 _G.UnitName = function() return "Tester" end
 --[[
@@ -418,6 +430,19 @@ _G.IsInInstance = function()
 	return false, "none"
 end
 _G.UnitGUID = function() return "Player-1-00000001" end
+-- Whether the player is dead or a ghost, for a corpse run: AGC_TEST_DEAD = true.
+_G.AGC_TEST_DEAD = false
+_G.UnitIsDeadOrGhost = function() return _G.AGC_TEST_DEAD == true end
+--[[
+	The client's error handler, counting what reaches it, so a test can tell an
+	error that was reported from one that was swallowed.
+]]
+_G.AGC_TEST_ERRORS = {}
+_G.geterrorhandler = function()
+	return function(err)
+		table.insert(_G.AGC_TEST_ERRORS, tostring(err))
+	end
+end
 _G.GetInventoryItemID = function() return nil end
 _G.GetItemInfo = function() return nil end
 _G.GetItemInfoInstant = function() return nil end
@@ -466,6 +491,12 @@ end
 
 _G.time = os.time
 _G.date = os.date
+--[[
+	The server's clock, settable so the tracker's run timer can be checked to the
+	second: AGC_TEST_NOW = 1000. nil falls back to the real clock.
+]]
+_G.AGC_TEST_NOW = nil
+_G.GetServerTime = function() return _G.AGC_TEST_NOW or os.time() end
 
 -- WoW's string metatable carries these; Lua's does not.
 local stringMeta = getmetatable("")

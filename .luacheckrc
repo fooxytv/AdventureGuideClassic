@@ -27,7 +27,9 @@ globals = {
     "UI", "Widgets", "Atlas", "DynamicTable", "SavedVariables",
     "SavedVariablesName", "addonName", "LayerProbe",
     "AdventureGuideNavigationService", "AdventureObjectives",
-    "CreatureModelService", "DungeonMapService", "HyperlinkService",
+    "CreatureModelService", "DungeonMapService", "DungeonTrackerService",
+    "EncounterObjective",
+    "HyperlinkService",
     "ProgressService", "DiscoveryService",
     "InstanceService", "LeatrixMapsService", "LootFilterService",
     "ModelPresetService", "NPCService",
@@ -85,7 +87,9 @@ globals = {
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
+    "AGC_SimulateKill",
     "AGC_SetLeftOff",
+    "AGC_PreviewTracker", "AGC_StartTrackerRun",
     "AGC_ResetAllDungeons",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",
@@ -155,6 +159,9 @@ read_globals = {
     "UnitGUID", "UnitLevel", "UnitName",
     -- Group size, so the layer probe can borrow a group member's target.
     "IsInRaid", "GetNumGroupMembers",
+    -- Where the tracker's listener list reports a listener's error, so it
+    -- surfaces without breaking the kill handler that fired it.
+    "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
     -- GetItemIcon is guarded at every call site and QUESTION_MARK_ICON has a
     -- literal fallback beside it, so neither has to exist on every client.
@@ -178,6 +185,10 @@ read_globals = {
 
     -- Lua/WoW shims
     "strsplit", "wipe", "nop", "floor", "mod", "time",
+    -- The tracker's run clock prefers the server's clock to the local one.
+    "GetServerTime",
+    -- A corpse run back into a dungeon is not a fresh entry for the tracker.
+    "UnitIsDeadOrGhost",
 
     -- Encounter-journal section flags, used by data/ to tag boss abilities.
     -- TANK, HEALER, DAMAGE, ALL, IMPORTANT and INTERRUPT are confirmed in the
