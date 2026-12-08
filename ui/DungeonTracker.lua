@@ -17,11 +17,15 @@ select(2, ...).SetupGlobalFacade()
 	row is clicked. What to draw comes from DungeonTrackerService; this file only
 	draws it.
 
-	One frame owns the position and the dragging. Each style ("skin") draws into
-	its own child layer, built the first time that style is chosen and kept: WoW
-	cannot destroy a region, so a switch hides the old layer whole -- and with it
-	every texture, string and row it made -- and shows the new one. The frame, and
-	so the position, never changes.
+	Each style ("skin") draws into its own layer, built the first time that style
+	is chosen and kept: WoW cannot destroy a region, so a switch hides the old
+	layer whole -- and with it every texture, string and row it made -- and shows
+	the new one. The journal and quest styles are child layers of one plain frame.
+	The window style is built on PortraitFrameTemplate, and a template cannot be
+	added to a frame that already exists, so that layer is its own top-level
+	frame. Whichever frame hosts the active style is `frame`; the saved position
+	is one, and a switch to another host hides the old one and applies the
+	position to the new.
 ]]
 
 -- Right side of the screen, below the minimap, where the quest tracker sits.
@@ -37,11 +41,19 @@ local CHECK_TEXTURE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local PORTRAIT_LEFT, PORTRAIT_RIGHT, PORTRAIT_TOP, PORTRAIT_BOTTOM = 0.28, 0.72, 0.0, 0.88
 local PORTRAIT_SIZE = 24
 local ICON_SIZE = 16
--- One width for every style, so switching never moves the frame's edges.
-local TRACKER_WIDTH = 230
+--[[
+	One width for every style, so switching never moves the frame's edges. 260 is
+	about the narrowest the portrait frame looks right at: the portrait and close
+	button take ~80px of its title bar, and "The Temple of Atal'Hakkar" needs the
+	rest.
+]]
+local TRACKER_WIDTH = 260
 local NO_INSETS = { 0, 0, 0, 0 }
 
+-- The host of the active style: baseFrame, or the window style's own frame.
 local frame
+-- The plain frame the journal and quest styles draw into.
+local baseFrame
 local currentInstance
 local activeStyle
 local layers = { }
@@ -50,7 +62,7 @@ local dismissed = false
 -- The run the clock is counting, while there is a live one on screen.
 local liveRun
 local ticker
-local Refresh
+local Refresh, UpdateTicker, StopTicker
 
 local function ApplyPosition()
 	local pos = SettingsService.GetDungeonTrackerPosition() or DEFAULT_POSITION
@@ -83,6 +95,21 @@ local function CreateDragHandle(parent)
 	handle:SetScript("OnDragStart", StartDrag)
 	handle:SetScript("OnDragStop", StopDrag)
 	return handle
+end
+
+-- What every host frame shares: dragging, the clamp, the ticker's show/hide.
+local function SetupHost(host)
+	host:SetFrameStrata("LOW")
+	host:SetClampedToScreen(true)
+	host:SetMovable(true)
+	host:EnableMouse(true)
+	host:RegisterForDrag("LeftButton")
+	host:SetScript("OnDragStart", StartDrag)
+	host:SetScript("OnDragStop", StopDrag)
+	-- Also covers the whole UI being hidden and shown again (Alt-Z).
+	host:SetScript("OnShow", function() UpdateTicker() end)
+	host:SetScript("OnHide", function() StopTicker() end)
+	host:Hide()
 end
 
 local function OnRowClick(button)
@@ -144,7 +171,10 @@ end
 -- Skins
 --
 -- All share TRACKER_WIDTH. Each one gives its metrics (the four insets, header and
--- row height), optionally a template, clampInsets and mouseOnFrame = false, and
+-- row height, measured inside layer.content when it has one), and optionally
+-- chromeLeft/Right/Top/Bottom (the frame around that content), clampInsets,
+-- mouseOnFrame = false, CreateHost() for a style that is its own frame, and
+-- Reskin(layer), called on each refresh. Then
 --   Build(layer, skin)                 the layer's own chrome and header strings
 --   BuildRow(button)                   the regions of one row
 --   DrawHeader(layer, instance, defeated, total, timeText)
@@ -293,86 +323,87 @@ SKINS.quest = {
 }
 
 --[[
-	A standard Blizzard dialog: the UI-DialogBox border and background, the header
-	banner carrying the instance name, and a close button. BackdropTemplate, as
-	ui/Loot.lua and ui/ClientTuner.lua already use on every client; the textures
-	are the classic dialog art every client ships.
+	Blizzard's portrait frame with an inset, built the way the journal
+	(ui/EncounterJournal.lua) and the dungeon map (ui/Map.lua) build theirs, which
+	is what shows it exists on every client. The template names its title,
+	portrait and close button off the frame, hence the fixed frame name.
 ]]
-local BANNER_MIN_WIDTH, BANNER_MAX_WIDTH = 200, TRACKER_WIDTH + 50
--- The plate in the middle of UI-DialogBox-Header is a little under half its width.
-local BANNER_TEXT_SHARE = 0.45
+local WINDOW_NAME = "AGCDungeonTrackerWindow"
+-- The journal's own icon, for an instance with no icon or the placeholder one.
+local GENERIC_INSTANCE_ICON = "Interface\\EncounterJournal\\UI-EJ-PortraitIcon"
+local PLACEHOLDER_ICON = 527422
 
---[[
-	The banner grows with the name, up to a cap, and a name too long for the cap
-	at GameFontNormal drops to GameFontNormalSmall, so "The Temple of Atal'Hakkar"
-	fits whole rather than being cut.
-]]
+local function InstancePortrait(instance)
+	local icon = instance.icon
+	if not icon or icon == PLACEHOLDER_ICON then return GENERIC_INSTANCE_ICON end
+	return icon
+end
+
 local function DrawWindowHeader(layer, instance, defeated, total, timeText)
-	local title = layer.title
-	title:SetFontObject("GameFontNormal")
-	title:SetText(instance.name or "")
-	local textWidth = title:GetStringWidth() or 0
-	if textWidth > BANNER_MAX_WIDTH * BANNER_TEXT_SHARE then
-		title:SetFontObject("GameFontNormalSmall")
-		textWidth = title:GetStringWidth() or 0
-	end
-	local bannerWidth = math.min(math.max(textWidth / BANNER_TEXT_SHARE, BANNER_MIN_WIDTH), BANNER_MAX_WIDTH)
-	layer.banner:SetWidth(bannerWidth)
-	title:SetWidth(bannerWidth * 0.5)
-	layer.handle:SetWidth(bannerWidth * 0.5 + 20)
-
+	if layer.titleText then layer.titleText:SetText(instance.name or "") end
+	if layer.portraitTexture then layer.portraitTexture:SetTexture(InstancePortrait(instance)) end
 	layer.count:SetText(defeated .. "/" .. total)
 	layer.clock:SetText(timeText or "")
 	layer.clock:SetShown(timeText ~= nil)
 end
 
 SKINS.window = {
-	left = 16, right = 16, top = 30, bottom = 14, header = 18, row = 28,
+	-- Inside the inset, which sits as the journal's does: 60 down, 4 and 5 in.
+	left = 8, right = 8, top = 6, bottom = 6, header = 18, row = 28,
+	chromeLeft = 4, chromeRight = 4, chromeTop = 60, chromeBottom = 5,
+	-- The portrait ring overhangs the frame's top-left corner.
+	clampInsets = { -8, 0, 10, 0 },
 	aliveName = { 1, 1, 1 },
-	template = "BackdropTemplate",
-	-- The banner rides 12px above the frame and, at its widest, 25px past each side.
-	clampInsets = { -(BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, (BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, 12, 0 },
-	Build = function(layer, skin)
-		if layer.SetBackdrop then
-			layer:SetBackdrop({
-				bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-				edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-				tile = true, tileSize = 32, edgeSize = 32,
-				insets = { left = 11, right = 12, top = 12, bottom = 11 },
-			})
+	CreateHost = function()
+		local window = CreateFrame("Frame", WINDOW_NAME, UIParent, "PortraitFrameTemplate")
+		window.titleText = _G[WINDOW_NAME .. "TitleText"] or window.TitleText
+		window.portraitTexture = _G[WINDOW_NAME .. "Portrait"] or window.portrait
+		window.closeButton = _G[WINDOW_NAME .. "CloseButton"] or window.CloseButton
+		if window.portraitTexture and window.CreateMaskTexture then
+			local mask = window:CreateMaskTexture()
+			mask:SetAllPoints(window.portraitTexture)
+			mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			window.portraitTexture:AddMaskTexture(mask)
 		end
-
-		layer.banner = layer:CreateTexture(nil, "ARTWORK")
-		layer.banner:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-		layer.banner:SetSize(BANNER_MIN_WIDTH, 52)
-		layer.banner:SetPoint("TOP", layer, "TOP", 0, 12)
-
-		layer.title = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		layer.title:SetPoint("TOP", layer.banner, "TOP", 0, -13)
-		layer.title:SetWordWrap(false)
-
-		-- The banner's plate is a drag handle too; it is the part that looks like one.
-		layer.handle = CreateDragHandle(layer)
-		layer.handle:SetPoint("TOP", layer.banner, "TOP", 0, -4)
-		layer.handle:SetSize(BANNER_MIN_WIDTH * 0.5 + 20, 26)
-
-		layer.clock = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-		layer.clock:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -skin.top)
+		window.inset = CreateFrame("Frame", WINDOW_NAME .. "Inset", window, "InsetFrameTemplate")
+		window.inset:SetPoint("TOPRIGHT", -4, -60)
+		window.inset:SetPoint("BOTTOMLEFT", 4, 5)
+		window.content = window.inset
+		-- The template's button would hide the frame for good; this lasts until
+		-- the next zone change, and leaves the setting alone.
+		if window.closeButton then
+			window.closeButton:SetScript("OnClick", function()
+				dismissed = true
+				Refresh()
+			end)
+		end
+		return window
+	end,
+	Build = function(layer, skin)
+		local content = layer.content
+		layer.clock = content:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		layer.clock:SetPoint("TOPLEFT", content, "TOPLEFT", skin.left, -skin.top)
 		layer.clock:SetJustifyH("LEFT")
 
-		layer.count = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-		layer.count:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -skin.right, -skin.top)
+		layer.count = content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		layer.count:SetPoint("TOPRIGHT", content, "TOPRIGHT", -skin.right, -skin.top)
 		layer.count:SetJustifyH("RIGHT")
-
-		-- Hides the tracker until the next zone change, not the setting.
-		layer.close = CreateFrame("Button", nil, layer, "UIPanelCloseButton")
-		layer.close:SetSize(24, 24)
-		layer.close:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -5, -5)
-		layer.close:SetFrameLevel(layer.handle:GetFrameLevel() + 2)
-		layer.close:SetScript("OnClick", function()
-			dismissed = true
-			Refresh()
-		end)
+	end,
+	--[[
+		EllesmereUI reskins a frame only when it is handed one (ui/EllesmereUISkin.lua),
+		and its skin is not live until PLAYER_LOGIN has run its callback -- possibly
+		after this frame was built. So this asks on each refresh until it is live,
+		then hands the frame over once, the way that file skins the journal.
+	]]
+	Reskin = function(layer)
+		if layer.reskinned then return end
+		local ellesmere = UI.GetComponent("EllesmereUISkin")
+		if not (ellesmere and ellesmere.IsSkinned()) then return end
+		ellesmere.Apply("Shell", layer)
+		ellesmere.Apply("Inset", layer.inset)
+		ellesmere.Apply("Font", layer.titleText)
+		ellesmere.Apply("CloseButton", layer.closeButton)
+		layer.reskinned = true
 	end,
 	BuildRow = BuildPortraitRow,
 	DrawHeader = DrawWindowHeader,
@@ -555,11 +586,12 @@ end
 
 local function CreateRowButton(layer, index)
 	local skin = layer.skin
-	local button = CreateFrame("Button", nil, layer)
-	button.rowWidth = TRACKER_WIDTH - skin.left - skin.right
+	local parent = layer.content or layer
+	local button = CreateFrame("Button", nil, parent)
+	button.rowWidth = TRACKER_WIDTH - (skin.chromeLeft or 0) - (skin.chromeRight or 0) - skin.left - skin.right
 	button.rowHeight = skin.row
 	button:SetSize(button.rowWidth, skin.row)
-	button:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -(skin.top + skin.header + (index - 1) * skin.row))
+	button:SetPoint("TOPLEFT", parent, "TOPLEFT", skin.left, -(skin.top + skin.header + (index - 1) * skin.row))
 	button:RegisterForClicks("LeftButtonUp")
 
 	local highlight = button:CreateTexture(nil, "HIGHLIGHT")
@@ -578,8 +610,15 @@ local function GetLayer(style)
 	local layer = layers[style]
 	if layer then return layer end
 	local skin = SKINS[style]
-	layer = CreateFrame("Frame", nil, frame, skin.template)
-	layer:SetAllPoints(frame)
+	if skin.CreateHost then
+		layer = skin.CreateHost()
+		layer.host = layer
+		SetupHost(layer)
+	else
+		layer = CreateFrame("Frame", nil, baseFrame)
+		layer:SetAllPoints(baseFrame)
+		layer.host = baseFrame
+	end
 	layer.skin = skin
 	layer.style = style
 	layer.rows = { }
@@ -594,20 +633,29 @@ local function ApplyStyle()
 	local style = SettingsService.GetDungeonTrackerStyle()
 	if not SKINS[style] then style = "journal" end
 	if style ~= activeStyle then
-		if activeStyle and layers[activeStyle] then
-			StopLayerAnims(layers[activeStyle])
-			layers[activeStyle]:Hide()
+		local old = activeStyle and layers[activeStyle]
+		if old then
+			StopLayerAnims(old)
+			if old ~= old.host then old:Hide() end
 			-- The close button belongs to the window style; a switch brings it back.
 			dismissed = false
 		end
 		activeStyle = style
 		local layer = GetLayer(style)
-		layer:Show()
+		local host = layer.host
+		-- A host is shown by Refresh, and only when the tracker should show.
+		if layer ~= host then layer:Show() end
+		if host ~= frame then
+			-- Exactly one host on screen, and the one position carried across.
+			frame:Hide()
+			frame = host
+			ApplyPosition()
+		end
 		local skin = layer.skin
 		frame:SetWidth(TRACKER_WIDTH)
 		-- Quest style draws no box, so only its header handle and rows take clicks.
 		frame:EnableMouse(skin.mouseOnFrame ~= false)
-		-- Lets the clamp keep parts drawn outside the frame (the window banner) on screen.
+		-- Lets the clamp keep parts drawn outside the frame (the window's portrait) on screen.
 		local insets = skin.clampInsets or NO_INSETS
 		frame:SetClampRectInsets(insets[1], insets[2], insets[3], insets[4])
 		frame.layer = layer
@@ -619,7 +667,7 @@ end
 -- The clock
 --------------------------------------------------------------------------------
 
-local function StopTicker()
+StopTicker = function()
 	if ticker then
 		ticker:Cancel()
 		ticker = nil
@@ -628,7 +676,7 @@ end
 
 -- One ticker, only while a live run is on screen. Each tick is a full refresh,
 -- which is a handful of rows.
-local function UpdateTicker()
+UpdateTicker = function()
 	if liveRun and frame:IsVisible() then
 		if not ticker then
 			-- Twice a second, so the whole-second clock never skips or repeats a
@@ -699,32 +747,28 @@ Refresh = function()
 		layer.rows[index].row = nil
 		layer.rows[index]:Hide()
 	end
-	frame:SetHeight(skin.top + skin.header + total * skin.row + skin.bottom)
+	frame:SetHeight((skin.chromeTop or 0) + skin.top + skin.header + total * skin.row
+		+ skin.bottom + (skin.chromeBottom or 0))
 	frame:Show()
+	if skin.Reskin then skin.Reskin(layer) end
 
 	liveRun = run and not run.endedAt and run or nil
 	UpdateTicker()
 end
 
 local function CreateTrackerFrame()
-	frame = CreateFrame("Frame", nil, UIParent)
-	frame:SetSize(TRACKER_WIDTH, 1)
-	frame:SetFrameStrata("LOW")
-	frame:SetClampedToScreen(true)
-	frame:Hide()
+	-- Login only ever happens once in game; a test that repeats it gets a clean slate.
+	for _, layer in pairs(layers) do layer.host:Hide() end
+	if frame then frame:Hide() end
 	layers = { }
 	activeStyle = nil
 
 	-- The rows are buttons and take their own clicks, so the header is the handle.
 	-- Whether the frame's own area takes the mouse is the style's call (ApplyStyle).
-	frame:EnableMouse(true)
-	frame:SetMovable(true)
-	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", StartDrag)
-	frame:SetScript("OnDragStop", StopDrag)
-	-- Also covers the whole UI being hidden and shown again (Alt-Z).
-	frame:SetScript("OnShow", UpdateTicker)
-	frame:SetScript("OnHide", StopTicker)
+	baseFrame = CreateFrame("Frame", nil, UIParent)
+	baseFrame:SetSize(TRACKER_WIDTH, 1)
+	SetupHost(baseFrame)
+	frame = baseFrame
 
 	ApplyPosition()
 end
