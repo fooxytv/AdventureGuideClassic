@@ -181,6 +181,7 @@ local function BuildPortraitRow(button)
 	button.check:SetSize(ICON_SIZE, ICON_SIZE)
 	button.check:SetPoint("RIGHT", button, "RIGHT", 0, 0)
 	button.check:SetTexture(CHECK_TEXTURE)
+	button.checkSize = ICON_SIZE
 
 	button.split = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	button.split:SetPoint("RIGHT", button.check, "LEFT", -4, 0)
@@ -216,6 +217,8 @@ local SKINS = { }
 -- Today's look: a dark translucent panel with portraits.
 SKINS.journal = {
 	left = 6, right = 6, top = 6, bottom = 6, header = 20, row = 28,
+	-- The name's colour while the boss is alive, which the defeat animation wipes away.
+	aliveName = { 1, 1, 1 },
 	Build = function(layer, skin)
 		local background = layer:CreateTexture(nil, "BACKGROUND")
 		background:SetAllPoints()
@@ -230,6 +233,7 @@ SKINS.journal = {
 -- Like Blizzard's quest tracker: no box, a gold header, plain objective lines.
 SKINS.quest = {
 	left = 0, right = 0, top = 0, bottom = 0, header = 18, row = 16,
+	aliveName = { 0.8, 0.8, 0.8 },
 	mouseOnFrame = false,
 	Build = function(layer, skin)
 		BuildHeaderLine(layer, skin)
@@ -244,6 +248,7 @@ SKINS.quest = {
 		button.check:SetSize(12, 12)
 		button.check:SetPoint("LEFT", button, "LEFT", 0, 0)
 		button.check:SetTexture(CHECK_TEXTURE)
+		button.checkSize = 12
 
 		button.dash = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		button.dash:SetPoint("LEFT", button, "LEFT", 3, 0)
@@ -312,6 +317,7 @@ end
 
 SKINS.window = {
 	left = 16, right = 16, top = 30, bottom = 14, header = 18, row = 28,
+	aliveName = { 1, 1, 1 },
 	template = "BackdropTemplate",
 	-- The banner rides 12px above the frame and, at its widest, 25px past each side.
 	clampInsets = { -(BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, (BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, 12, 0 },
@@ -363,13 +369,185 @@ SKINS.window = {
 }
 
 --------------------------------------------------------------------------------
+-- The defeat animation
+--
+-- About a second, and only for a kill that has just happened, as the service's
+-- GetLastKill reports it: a soft gold band sweeps the row left to right, the
+-- boss's alive look is wiped away behind it to show the defeated look, and the
+-- tick pops in at the end.
+--
+-- The row itself is drawn in its final, defeated state throughout. The animation
+-- is only what is laid over it -- the band, and a copy of the alive name,
+-- portrait and dash in a frame that clips them and shrinks from the left -- plus
+-- the tick's size and alpha. So stopping it at any point, for any reason, is:
+-- hide the overlays and restore the tick. Nothing is redrawn and a row cannot be
+-- left half-grey.
+--
+-- Driven by OnUpdate and its elapsed time, which every client has. Without
+-- SetClipsChildren the copy cannot be cut, so it fades out over the sweep
+-- instead. The band needs no clipping: it is made of thin slices, and the ones
+-- outside the row are hidden.
+--------------------------------------------------------------------------------
+
+local SWEEP_TIME, POP_TIME = 0.75, 0.25
+local GLOW_PROFILE = { 0.12, 0.3, 0.55, 0.8, 0.55, 0.3, 0.12 }
+local GLOW_SLICE = 5
+local GLOW_WIDTH = #GLOW_PROFILE * GLOW_SLICE
+-- A kill older than this happened while the tracker could not show it; no replay.
+local KILL_FRESH_SECONDS = 2
+local seenKillId = 0
+
+local function BuildDefeatFx(button)
+	local fx = { slices = { } }
+
+	fx.clip = CreateFrame("Frame", nil, button)
+	fx.clip:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+	fx.clip:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
+	fx.clip:SetFrameLevel(button:GetFrameLevel() + 1)
+	fx.clips = type(fx.clip.SetClipsChildren) == "function"
+	if fx.clips then
+		fx.clip:SetClipsChildren(true)
+	end
+	-- Anchored to the row's own regions, so they stay put while the clip shrinks.
+	fx.name = fx.clip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	fx.name:SetAllPoints(button.name)
+	fx.name:SetJustifyH("LEFT")
+	fx.name:SetWordWrap(false)
+	if button.portrait then
+		fx.portrait = fx.clip:CreateTexture(nil, "ARTWORK")
+		fx.portrait:SetAllPoints(button.portrait)
+		fx.portrait:SetTexCoord(PORTRAIT_LEFT, PORTRAIT_RIGHT, PORTRAIT_TOP, PORTRAIT_BOTTOM)
+	end
+	if button.dash then
+		fx.dash = fx.clip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		fx.dash:SetAllPoints(button.dash)
+		fx.dash:SetText("-")
+	end
+
+	fx.glow = CreateFrame("Frame", nil, button)
+	fx.glow:SetAllPoints(button)
+	fx.glow:SetFrameLevel(button:GetFrameLevel() + 2)
+	for i, alpha in ipairs(GLOW_PROFILE) do
+		local slice = fx.glow:CreateTexture(nil, "OVERLAY")
+		slice:SetColorTexture(1, 0.82, 0.3, alpha)
+		slice:SetBlendMode("ADD")
+		slice:SetSize(GLOW_SLICE, button.rowHeight)
+		fx.slices[i] = slice
+	end
+
+	fx.clip:Hide()
+	fx.glow:Hide()
+	button.defeatFx = fx
+	return fx
+end
+
+local function DrawDefeatFrame(button)
+	local state, fx = button.defeatAnim, button.defeatFx
+	local width = button.rowWidth
+	local sweep = math.min(state.t / SWEEP_TIME, 1)
+
+	-- The band's centre runs from just off the left edge to just off the right.
+	local centre = -GLOW_WIDTH / 2 + sweep * (width + GLOW_WIDTH)
+	for i, slice in ipairs(fx.slices) do
+		local x = centre - GLOW_WIDTH / 2 + (i - 1) * GLOW_SLICE
+		slice:ClearAllPoints()
+		slice:SetPoint("TOPLEFT", button, "TOPLEFT", x, 0)
+		slice:SetShown(x >= 0 and x + GLOW_SLICE <= width)
+	end
+	fx.glow:SetShown(sweep < 1)
+
+	-- Behind the band, the alive copy is gone and the defeated row shows through.
+	if fx.clips then
+		local remaining = width - math.min(math.max(centre, 0), width)
+		fx.clip:SetWidth(math.max(remaining, 1))
+		fx.clip:SetShown(remaining >= 1)
+	else
+		fx.clip:SetWidth(width)
+		fx.clip:SetAlpha(1 - sweep)
+		fx.clip:SetShown(sweep < 1)
+	end
+
+	-- The tick: hidden through the sweep, then up past full size and back.
+	local size = button.checkSize
+	if state.t < SWEEP_TIME then
+		button.check:SetAlpha(0)
+	else
+		local pop = math.min((state.t - SWEEP_TIME) / POP_TIME, 1)
+		local scale = pop < 0.6 and (0.5 + 0.8 * pop / 0.6) or (1.3 - 0.3 * (pop - 0.6) / 0.4)
+		button.check:SetAlpha(math.min(pop / 0.4, 1))
+		button.check:SetSize(size * scale, size * scale)
+	end
+end
+
+-- Ends the animation where it stands; the row underneath is already final.
+local function StopDefeatAnim(button)
+	if not button.defeatAnim then return end
+	button.defeatAnim = nil
+	button:SetScript("OnUpdate", nil)
+	button.defeatFx.clip:Hide()
+	button.defeatFx.glow:Hide()
+	button.check:SetAlpha(1)
+	button.check:SetSize(button.checkSize, button.checkSize)
+end
+
+local function OnDefeatUpdate(button, elapsed)
+	local state = button.defeatAnim
+	if not state then
+		button:SetScript("OnUpdate", nil)
+		return
+	end
+	state.t = state.t + (elapsed or 0)
+	if state.t >= SWEEP_TIME + POP_TIME then
+		StopDefeatAnim(button)
+		return
+	end
+	DrawDefeatFrame(button)
+end
+
+-- The copy follows the row: a redraw mid-animation may change the name (??? to
+-- the real one) or the portrait.
+local function SyncDefeatAnim(button)
+	local fx = button.defeatFx
+	fx.name:SetText(button.row.name)
+	if fx.portrait then fx.portrait:SetTexture(button.row.portrait) end
+	DrawDefeatFrame(button)
+end
+
+local function StartDefeatAnim(button, skin)
+	local fx = button.defeatFx or BuildDefeatFx(button)
+	button.defeatAnim = { t = 0, encounter = button.row.encounter }
+	local alive = skin.aliveName
+	fx.name:SetTextColor(alive[1], alive[2], alive[3])
+	if fx.dash then fx.dash:SetTextColor(alive[1], alive[2], alive[3]) end
+	button:SetScript("OnUpdate", OnDefeatUpdate)
+	SyncDefeatAnim(button)
+end
+
+local function StopLayerAnims(layer)
+	for _, button in ipairs(layer.rows) do
+		StopDefeatAnim(button)
+	end
+end
+
+-- The last kill, once: nil when it has been seen already or is too old to show.
+local function TakeNewKill()
+	local kill = DungeonTrackerService.GetLastKill()
+	if not kill or kill.id == seenKillId then return nil end
+	seenKillId = kill.id
+	if GetTime() - kill.at > KILL_FRESH_SECONDS then return nil end
+	return kill
+end
+
+--------------------------------------------------------------------------------
 -- Layers and rows
 --------------------------------------------------------------------------------
 
 local function CreateRowButton(layer, index)
 	local skin = layer.skin
 	local button = CreateFrame("Button", nil, layer)
-	button:SetSize(TRACKER_WIDTH - skin.left - skin.right, skin.row)
+	button.rowWidth = TRACKER_WIDTH - skin.left - skin.right
+	button.rowHeight = skin.row
+	button:SetSize(button.rowWidth, skin.row)
 	button:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -(skin.top + skin.header + (index - 1) * skin.row))
 	button:RegisterForClicks("LeftButtonUp")
 
@@ -406,6 +584,7 @@ local function ApplyStyle()
 	if not SKINS[style] then style = "journal" end
 	if style ~= activeStyle then
 		if activeStyle and layers[activeStyle] then
+			StopLayerAnims(layers[activeStyle])
 			layers[activeStyle]:Hide()
 			-- The close button belongs to the window style; a switch brings it back.
 			dismissed = false
@@ -451,6 +630,7 @@ local function UpdateTicker()
 end
 
 local function HideTracker()
+	if frame.layer then StopLayerAnims(frame.layer) end
 	liveRun = nil
 	frame:Hide()
 	StopTicker()
@@ -458,6 +638,8 @@ end
 
 Refresh = function()
 	if not frame then return end
+	-- Taken first, so a kill the tracker cannot show now is never replayed later.
+	local kill = TakeNewKill()
 	local layer = ApplyStyle()
 	local skin = layer.skin
 	local instance = DungeonTrackerService.GetCurrentInstance()
@@ -485,11 +667,24 @@ Refresh = function()
 		end
 		-- Keyed by the encounter's real name: row.name is "???" for an undiscovered boss.
 		local split = run and row.defeated and run.splits and run.splits[row.encounter.name]
+		-- A row now showing another boss, or one no longer beaten, ends its animation.
+		local anim = button.defeatAnim
+		if anim and (anim.encounter ~= row.encounter or not row.defeated) then
+			StopDefeatAnim(button)
+		end
 		button.row = row
 		skin.DrawRow(button, row, split and DungeonTrackerService.FormatTime(split) or nil)
 		button:Show()
+		if kill and row.defeated and kill.instanceName == instance.name
+			and kill.bossName == row.encounter.name then
+			StartDefeatAnim(button, skin)
+		elseif button.defeatAnim then
+			-- DrawRow just put the tick back; the animation has it until the pop.
+			SyncDefeatAnim(button)
+		end
 	end
 	for index = #rows + 1, #layer.rows do
+		StopDefeatAnim(layer.rows[index])
 		layer.rows[index].row = nil
 		layer.rows[index]:Hide()
 	end

@@ -1250,6 +1250,37 @@ PROBE = """
         ProgressService.ClearAll()
         WishlistService.ClearAll()
 
+        --[[
+            The kill signal the tracker's defeat animation reads. It must fire for a
+            boss that has just died, once per death however many detection events
+            report it, and never for marks that are not a death happening now: the
+            bulk helper and the login hydrate.
+        ]]
+        _G.AGC_ResetAllEncounters()
+        local function killId()
+            local kill = DungeonTrackerService.GetLastKill()
+            return kill and kill.id or 0
+        end
+        local id0 = killId()
+        _G.AGC_SimulateKill("The Deadmines", "Gilnid")
+        local kill = DungeonTrackerService.GetLastKill()
+        out.trackerKillSignalFires = (kill and kill.id == id0 + 1
+            and kill.instanceName == "The Deadmines" and kill.bossName == "Gilnid"
+            and kill.at == GetTime()) and 1 or 0
+        _G.AGC_SimulateKill("The Deadmines", "Gilnid")
+        out.trackerKillSignalOncePerDeath = (killId() == id0 + 1) and 1 or 0
+        _G.AGC_MarkDefeated("The Deadmines", "Cookie")
+        out.trackerKillSignalSingleMark = (killId() == id0 + 2) and 1 or 0
+        _G.AGC_ResetInstance("The Deadmines")
+        _G.AGC_MarkInstanceDefeated("The Deadmines")
+        local _, bulkDefeated = DungeonTrackerService.GetRows(deadmines)
+        out.trackerKillSignalNotBulk = (bulkDefeated == 7 and killId() == id0 + 2) and 1 or 0
+        for _, encounter in ipairs(deadmines) do encounter.defeated = 0 end
+        ProgressService.Hydrate()
+        local _, hydrated = DungeonTrackerService.GetRows(deadmines)
+        out.trackerKillSignalNotHydrate = (hydrated == 7 and killId() == id0 + 2) and 1 or 0
+        _G.AGC_ResetAllEncounters()
+
         SavedVariables = savedWas
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = nowWas
@@ -1933,6 +1964,11 @@ TRACKER_EXPECTED = {
     "trackerWishlistObtained": 1,
     "trackerWishlistHidesUndiscovered": 0,
     "trackerWishlistIgnoresJournalInstance": 1,
+    "trackerKillSignalFires": 1,
+    "trackerKillSignalOncePerDeath": 1,
+    "trackerKillSignalSingleMark": 1,
+    "trackerKillSignalNotBulk": 1,
+    "trackerKillSignalNotHydrate": 1,
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,

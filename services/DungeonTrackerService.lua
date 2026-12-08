@@ -164,6 +164,29 @@ function DungeonTrackerService.NotifyChanged()
 end
 
 --[[
+	The kill that just happened, for the tracker's defeat animation. A notify says
+	only that something changed; this says a boss died just now, as opposed to
+	being marked by the login hydrate, a bulk helper or a second detection event
+	for the same death. Set by the kill path before it notifies, in memory only, so
+	a /reload starts with none.
+
+	{ id, instanceName, bossName, at } where id goes up by one per kill, so a reader
+	can tell a new kill from one it has already handled, and at is GetTime().
+]]
+local lastKill = nil
+local killCount = 0
+
+function DungeonTrackerService.NoteKill(instanceName, bossName)
+	if not instanceName or not bossName then return end
+	killCount = killCount + 1
+	lastKill = { id = killCount, instanceName = instanceName, bossName = bossName, at = GetTime() }
+end
+
+function DungeonTrackerService.GetLastKill()
+	return lastKill
+end
+
+--[[
 	The run clock: when the first pull in the tracked instance happened, the time
 	from then to each boss's death, and when the last boss died.
 

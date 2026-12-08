@@ -167,16 +167,27 @@ local function TriggerDefeatNotification(encounterName)
     return true
 end
 
-local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
+--[[
+    quiet is for bulk marking (AGC_MarkInstanceDefeated): the record is the same,
+    but no kill is announced to the tracker, so seven bosses do not all animate at
+    once. A boss that was already marked is not announced either, which is what
+    stops ENCOUNTER_END, BOSS_KILL and the combat log announcing one kill three
+    times.
+]]
+local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName, quiet)
     local instanceDungeons = InstanceService.GetDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
             for i = 1, #dungeon do
                 local enc = dungeon[i]
                 if type(enc) == "table" and enc.name == encounterName then
+                    local fresh = enc.defeated ~= 1
                     enc.defeated = 1
                     ProgressService.MarkDefeated(dungeon.name, enc)
                     DungeonTrackerService.RecordKill(dungeon.name, enc.name)
+                    if fresh and not quiet then
+                        DungeonTrackerService.NoteKill(dungeon.name, enc.name)
+                    end
                     DebugPrint("Marked defeated in dungeon data:", encounterName)
                     DungeonTrackerService.NotifyChanged()
                     return true
@@ -191,9 +202,13 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
             for i = 1, #raid do
                 local enc = raid[i]
                 if type(enc) == "table" and enc.name == encounterName then
+                    local fresh = enc.defeated ~= 1
                     enc.defeated = 1
                     ProgressService.MarkDefeated(raid.name, enc)
                     DungeonTrackerService.RecordKill(raid.name, enc.name)
+                    if fresh and not quiet then
+                        DungeonTrackerService.NoteKill(raid.name, enc.name)
+                    end
                     DebugPrint("Marked defeated in raid data:", encounterName)
                     DungeonTrackerService.NotifyChanged()
                     return true
@@ -549,7 +564,7 @@ _G.AGC_MarkInstanceDefeated = function(instanceName)
     end
     local marked = 0
     for _, encounter in ipairs(instance) do
-        if encounter.name and MarkEncounterDefeatedInInstanceData(instance.name, encounter.name) then
+        if encounter.name and MarkEncounterDefeatedInInstanceData(instance.name, encounter.name, true) then
             marked = marked + 1
         end
     end
