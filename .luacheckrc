@@ -86,6 +86,7 @@ globals = {
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
+    "AGC_SimulateKill",
     "AGC_SetLeftOff",
     "AGC_PreviewTracker", "AGC_StartTrackerRun",
     "AGC_ResetAllDungeons",

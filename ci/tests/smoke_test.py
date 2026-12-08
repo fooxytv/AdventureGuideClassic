@@ -1140,6 +1140,50 @@ PROBE = """
         out.trackerStyleSetting = table.concat(styles, ",")
         SettingsService.SetDungeonTrackerStyle("journal")
 
+        --[[
+            AGC_SimulateKill runs a real kill's whole sequence. The toast manager is
+            ui/ and not loaded here, so a recording stand-in takes its place; the
+            stub's GetTime never moves, so a second kill of the same boss is inside
+            the debounce window, and must still be recorded while not toasted.
+        ]]
+        local toasts = { }
+        _G.AdventureGuideClassicEventToastManager = {
+            ShowEncounterDefeatedToast = function(_, name) toasts[#toasts + 1] = name end,
+        }
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = 4000
+        DungeonTrackerService.StartRun(deadmines)
+        local sneed
+        for _, encounter in ipairs(deadmines) do
+            if encounter.name == "Sneed's Shredder" then sneed = encounter end
+        end
+        _G.AGC_TEST_NOW = 4030
+        _G.AdventureGuideClassic_UI_Encounters_Refresh = nil
+        before = runChanges
+        local simOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Sneed's Shredder")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerSimulateKillRecords = (simOk and sneed and sneed.defeated == 1
+            and ProgressService.IsDefeated("The Deadmines", sneed)
+            and run and run.splits["Sneed's Shredder"] == 30
+            and runChanges > before
+            and _G.AdventureGuideClassic_UI_Encounters_Refresh == true) and 1 or 0
+        out.trackerSimulateKillToasts = table.concat(toasts, ",")
+
+        _G.AGC_ResetInstance("The Deadmines")
+        local againOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Sneed's Shredder")
+        out.trackerSimulateKillDebounced = (againOk and #toasts == 1
+            and sneed.defeated == 1) and 1 or 0
+
+        local usageOk = pcall(_G.AGC_SimulateKill, "The Deadmines")
+        local unknownOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Nobody")
+        local _, defeatedAfter = DungeonTrackerService.GetRows(deadmines)
+        out.trackerSimulateKillBadArgs = (usageOk and unknownOk and #toasts == 1
+            and defeatedAfter == 1) and 1 or 0
+        _G.AdventureGuideClassicEventToastManager = nil
+        ProgressService.ClearAll()
+        _G.AGC_ResetAllEncounters()
+
         SavedVariables = savedWas
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = nowWas
@@ -1812,6 +1856,10 @@ TRACKER_EXPECTED = {
     "trackerTimerDefaultsOn": 1,
     "trackerTimerSettingCoerces": 1,
     "trackerStyleSetting": "journal,quest,window,journal,journal,journal,journal",
+    "trackerSimulateKillRecords": 1,
+    "trackerSimulateKillToasts": "Sneed's Shredder",
+    "trackerSimulateKillDebounced": 1,
+    "trackerSimulateKillBadArgs": 1,
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,

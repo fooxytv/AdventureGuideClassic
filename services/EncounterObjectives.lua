@@ -205,6 +205,23 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
     return false
 end
 
+--[[
+    What every detection path does once it has matched a boss: record the kill (the
+    flag, saved progress, the run split and the tracker redraw), flag the journal for
+    a refresh, then the toast and sound.
+
+    Only the toast is debounced, inside TriggerDefeatNotification. The record is
+    not: marking twice is harmless and RecordKill keeps the first split.
+
+    Returns whether the boss was found in the data and whether the toast fired.
+]]
+local function HandleKill(dungeonName, encounterName)
+    local marked = MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
+    _G.AdventureGuideClassic_UI_Encounters_Refresh = true
+    local notified = TriggerDefeatNotification(encounterName)
+    return marked, notified
+end
+
 local function OnEncounterEnd(encounterID, encounterName, difficultyID, groupSize, success)
     if not success or success == 0 then
         return
@@ -223,9 +240,7 @@ local function OnEncounterEnd(encounterID, encounterName, difficultyID, groupSiz
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     end
 end
 
@@ -244,9 +259,7 @@ local function OnBossKill(encounterID, encounterName)
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     end
 end
 
@@ -276,9 +289,7 @@ local function OnUnitDied(destGUID, destName)
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     else
         DebugPrint("No encounter match found for:", destName)
     end
@@ -497,6 +508,36 @@ _G.AGC_MarkDefeated = function(instanceName, bossName)
         print(("|cff00ff00[AGC]|r Marked %s in %s as defeated"):format(bossName, instanceName))
     else
         print(("|cffff5555[AGC]|r No boss named %s in %s"):format(bossName, instanceName))
+    end
+end
+
+--[[
+    A kill without the fight: the whole sequence a real one runs, toast and sound
+    included, where AGC_MarkDefeated records quietly. The boss is matched the way
+    the detection paths match it, through BuildNpcLookup, so a name they would
+    not find is not found here either.
+
+    The toast is debounced as a real kill's is: the same boss again within
+    DEBOUNCE_TIME is recorded but not announced, which is what keeps the three
+    detection paths from toasting one kill three times. Simulating that is part of
+    the point, so it is left in and said.
+]]
+_G.AGC_SimulateKill = function(instanceName, bossName)
+    if not instanceName or not bossName then
+        print("|cffff9900[AGC]|r Usage: AGC_SimulateKill(\"Instance\", \"Boss\")")
+        return
+    end
+    local encounter = BuildNpcLookup(instanceName)[bossName]
+    if not encounter then
+        print(("|cffff5555[AGC]|r No boss named %s in %s"):format(tostring(bossName), instanceName))
+        return
+    end
+    local _, notified = HandleKill(instanceName, encounter.name)
+    if notified then
+        print(("|cff00ff00[AGC]|r Simulated a kill of %s in %s"):format(encounter.name, instanceName))
+    else
+        print(("|cff00ff00[AGC]|r Simulated a kill of %s in %s; toast debounced (same boss within %ds)")
+            :format(encounter.name, instanceName, DEBOUNCE_TIME))
     end
 end
 

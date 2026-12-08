@@ -433,6 +433,7 @@ it to be read.
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
 | `AGC_ToggleDebug()` | encounter-detection debug printing |
 | `AGC_MarkDefeated("Deadmines", "Mr. Smite")` | mark one boss beaten without beating it |
+| `AGC_SimulateKill("The Deadmines", "Mr. Smite")` | everything a real kill does: the mark, the split, the journal refresh, then the toast and sound (debounced like a real kill: the same boss again within 5s is recorded but not toasted) |
 | `AGC_MarkInstanceDefeated("Deadmines")` | mark every boss in an instance |
 | `AGC_ResetInstance("Deadmines")` | clear defeated marks for one instance |
 | `AGC_ResetAllEncounters()` | clear them everywhere, raids included |
