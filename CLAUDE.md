@@ -439,6 +439,7 @@ it to be read.
 | `AGC_ResetAllDungeons()` | clear every dungeon, leaving instances you are saved to alone |
 | `AGC_SetLeftOff("Hillsbrad Foothills", 32, 3)` | fake the levelling reminder: zone, level, and how many days ago |
 | `AGC_ProgressDump()` | every defeat stored for this character, as `Instance\|Boss` |
+| `AGC_PreviewTracker("The Deadmines")` | show the dungeon tracker for that instance outside it; no argument goes back to the real one |
 | `AGC_Wishlist()` | print the wishlist |
 | `AGC_CheckEquipped()` | re-run the equipped-item wishlist sweep |
 | `AGC_ModelDump()` | what the model preset asks for next to what the model reports back |

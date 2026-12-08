@@ -242,7 +242,7 @@ function component.Init(components_)
 
 	local toastContainer = CreateFrame("Frame", "AGCSettingsToastContainer", content)
 	toastContainer:SetPoint("TOPLEFT", toastDesc, "BOTTOMLEFT", 0, -8)
-	toastContainer:SetSize(400, 156)
+	toastContainer:SetSize(400, 234)
 
 	settingsPanel.levelUpRow = CreateOptionsCheckbox(
 		toastContainer,
@@ -291,6 +291,30 @@ function component.Init(components_)
 		3,
 		function() return SettingsService.GetToastEnabled("WishlistItem") end,
 		function(val) SettingsService.SetToastEnabled("WishlistItem", val) end
+	)
+
+	-- Redrawn at once, so ticking the box in a dungeon shows or hides it there and then.
+	settingsPanel.dungeonTrackerRow = CreateOptionsCheckbox(
+		toastContainer,
+		"DungeonTracker",
+		"Dungeon Tracker",
+		"Inside a dungeon or raid, list its bosses and tick off each one you defeat. Drag the header to move it.",
+		4,
+		function() return SettingsService.GetDungeonTrackerEnabled() end,
+		function(val)
+			SettingsService.SetDungeonTrackerEnabled(val)
+			DungeonTrackerService.NotifyChanged()
+		end
+	)
+
+	settingsPanel.dungeonTrackerAutoMarkRow = CreateOptionsCheckbox(
+		toastContainer,
+		"DungeonTrackerAutoMark",
+		"Skull Bosses",
+		"Put a skull on a boss you target or mouse over, unless it already has a marker",
+		5,
+		function() return SettingsService.GetDungeonTrackerAutoMarkEnabled() end,
+		function(val) SettingsService.SetDungeonTrackerAutoMarkEnabled(val) end
 	)
 
 	local discoveryHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -384,6 +408,8 @@ function component.Init(components_)
 		settingsPanel.levelUpSpellsRow.checkbox:SetChecked(SettingsService.GetLevelUpSpellsEnabled())
 		settingsPanel.bossDefeatedRow.checkbox:SetChecked(SettingsService.GetToastEnabled("BossDefeated"))
 		settingsPanel.wishlistRow.checkbox:SetChecked(SettingsService.GetToastEnabled("WishlistItem"))
+		settingsPanel.dungeonTrackerRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerEnabled())
+		settingsPanel.dungeonTrackerAutoMarkRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerAutoMarkEnabled())
 		settingsPanel.minimapButtonRow.checkbox:SetChecked(MinimapButton.IsShown())
 		settingsPanel.minimapButtonRow.SetAvailable(MinimapButton.IsAvailable(),
 			"Unavailable: this copy of the addon shipped without LibDBIcon.")
