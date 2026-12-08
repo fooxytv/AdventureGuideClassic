@@ -399,11 +399,75 @@ local function AnyBossDefeated(instance)
 	return false
 end
 
+--[[
+	Walking back into a dungeon you fully cleared is a new run. The game resets a
+	dungeon's bosses once everyone has left and it is re-entered (or the leader
+	resets it), and we often do not see the reset message, so the old ticks would
+	stand over live bosses.
+
+	Entering from outside "arms" a fresh run; the first pull in that dungeon then
+	checks the saved run. Ended, with every boss ticked: clear the ticks through the
+	same reset path a reset message takes, and start again. Anything else -- a
+	partial clear, a live run, no run -- is a run to come back to and is left alone.
+	Either way the first pull disarms.
+
+	Dungeons only: a raid's ticks follow the real lockout. Where the player is comes
+	from the client, never the preview. A /reload inside is not entering; a login
+	inside is. Where PLAYER_ENTERING_WORLD does not say which, an unknown previous
+	location counts as not entering, so the doubtful case never clears ticks.
+]]
+local lastLocation = nil -- instance name, false for outside, nil while unknown
+local armedFor = nil
+
+-- The tracked instance the player is really in (not the preview), and whether it
+-- is a dungeon: the client says "party" and it came from the dungeon list.
+local function RealInstance()
+	local instanceName, instanceType = GetInstanceInfo()
+	if instanceType ~= "party" and instanceType ~= "raid" then return nil, false end
+	local instance, isRaid = InstanceService.FindFilteredInstance(instanceName)
+	if not instance then return nil, false end
+	return instance, instanceType == "party" and not isRaid
+end
+
+local function OnLocationChanged(event, isInitialLogin, isReloadingUi)
+	local instance, isDungeon = RealInstance()
+	local here = instance and instance.name or false
+	local entering
+	if event == "PLAYER_ENTERING_WORLD" and isReloadingUi == true then
+		entering = false
+	elseif event == "PLAYER_ENTERING_WORLD" and isInitialLogin == true then
+		entering = true
+	else
+		entering = lastLocation ~= nil and lastLocation ~= here
+	end
+	if armedFor ~= here then armedFor = nil end
+	if here and entering and isDungeon then armedFor = here end
+	lastLocation = here
+end
+
+local function StartFreshIfCleared(instance)
+	local wasArmed = armedFor
+	armedFor = nil
+	if wasArmed ~= instance.name then return end
+	local _, isDungeon = RealInstance()
+	if not isDungeon then return end
+	local run = DungeonTrackerService.GetRun(instance)
+	if run and run.endedAt and IsInstanceCleared(instance.name) then
+		-- Clears ticks, saved progress and the run, and notifies; no kill is announced.
+		EncounterObjective.ResetEncountersForInstance(instance.name)
+	end
+end
+
 local combatFrame = CreateFrame("Frame")
-combatFrame:SetScript("OnEvent", function()
+combatFrame:SetScript("OnEvent", function(_, event, ...)
+	if event ~= "PLAYER_REGEN_DISABLED" then
+		OnLocationChanged(event, ...)
+		return
+	end
 	if previewName then return end
 	local instance = DungeonTrackerService.GetCurrentInstance()
 	if not instance then return end
+	StartFreshIfCleared(instance)
 	local run = DungeonTrackerService.GetRun(instance)
 	if run and (run.endedAt or next(run.splits)) and not AnyBossDefeated(instance) then
 		DungeonTrackerService.ClearRun(instance.name)
@@ -411,7 +475,10 @@ combatFrame:SetScript("OnEvent", function()
 	-- Notifies when it creates the run, which covers the replacement too.
 	DungeonTrackerService.StartRun(instance)
 end)
-Compat.RegisterEvents(combatFrame, "PLAYER_REGEN_DISABLED")
+Compat.RegisterEvents(combatFrame,
+	"PLAYER_REGEN_DISABLED",
+	"PLAYER_ENTERING_WORLD",
+	"ZONE_CHANGED_NEW_AREA")
 
 --[[
 	/run AGC_StartTrackerRun() starts the clock for the current instance, or the

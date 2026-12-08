@@ -28,6 +28,7 @@ globals = {
     "SavedVariablesName", "addonName", "LayerProbe",
     "AdventureGuideNavigationService", "AdventureObjectives",
     "CreatureModelService", "DungeonMapService", "DungeonTrackerService",
+    "EncounterObjective",
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
     "InstanceService", "LeatrixMapsService", "LootFilterService",

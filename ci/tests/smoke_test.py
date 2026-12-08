@@ -1289,6 +1289,194 @@ PROBE = """
     end
 
     --[[
+        Walking back into a dungeon you have fully cleared is a new run: the first
+        pull clears the ticks and restarts the clock. Only on entering from
+        outside -- a /reload inside is the same run -- and never for a raid, whose
+        ticks follow the real lockout, nor a partial clear, nor a preview.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local OUTSIDE = { name = "Elwynn Forest", type = "none" }
+        local DM = { name = "The Deadmines", type = "party" }
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        local function go(where, initialLogin, reloading)
+            _G.AGC_TEST_INSTANCE = where
+            _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
+        end
+        local function pull(now)
+            _G.AGC_TEST_NOW = now
+            _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        end
+        local function ticks(instance)
+            local n = 0
+            for _, encounter in ipairs(instance) do
+                if type(encounter) == "table" and encounter.defeated == 1 then n = n + 1 end
+            end
+            return n
+        end
+        local function clearAll(instance, now)
+            _G.AGC_TEST_NOW = now
+            for _, encounter in ipairs(instance) do
+                if type(encounter) == "table" and encounter.name then
+                    _G.AGC_MarkDefeated(instance.name, encounter.name)
+                end
+            end
+        end
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+        go(OUTSIDE, true)
+
+        -- Enter, clear it all, leave, come back, pull: a fresh run.
+        go(DM)
+        pull(10000)
+        clearAll(deadmines, 10100)
+        local run = DungeonTrackerService.GetRun(deadmines)
+        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == 7
+        go(OUTSIDE)
+        go(DM)
+        local kill = DungeonTrackerService.GetLastKill()
+        local killId = kill and kill.id
+        pull(20000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        kill = DungeonTrackerService.GetLastKill()
+        out.trackerFreshOnReentry = (setUp and ticks(deadmines) == 0
+            and not ProgressService.IsDefeated("The Deadmines", deadmines[1])
+            and run and run.startedAt == 20000 and run.endedAt == nil
+            and next(run.splits) == nil) and 1 or 0
+        out.trackerFreshAnnouncesNoKill = ((kill and kill.id) == killId) and 1 or 0
+
+        -- The pulls after that are the same new run.
+        _G.AGC_TEST_NOW = 20060
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        pull(20070)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshRunContinues = (run and run.startedAt == 20000
+            and run.splits["Rhahk'Zor"] == 60 and ticks(deadmines) == 1) and 1 or 0
+
+        --[[
+            A /reload inside a cleared dungeon is not entering it, whatever was
+            remembered before: a real reload forgets the previous location, so the
+            remembered "outside" here stands in for the worst case.
+        ]]
+        clearAll(deadmines, 20100)
+        go(OUTSIDE)
+        go(DM, false, true)
+        pull(21000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnReload = (ticks(deadmines) == 7 and run
+            and run.startedAt == 20000 and run.endedAt == 20100) and 1 or 0
+
+        -- Logging in inside one is.
+        go(DM, true, false)
+        pull(22000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshOnLogin = (ticks(deadmines) == 0 and run
+            and run.startedAt == 22000) and 1 or 0
+
+        -- A partial clear is a run to come back to, not a new one.
+        _G.AGC_TEST_NOW = 22050
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        go(DM)
+        pull(23000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnPartial = (ticks(deadmines) == 1 and run
+            and run.startedAt == 22000 and run.splits["Rhahk'Zor"] == 50) and 1 or 0
+
+        -- Previewing is never where the player is.
+        clearAll(deadmines, 23100)
+        go(OUTSIDE)
+        go(DM)
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        pull(24000)
+        DungeonTrackerService.SetPreviewInstance(nil)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotInPreview = (ticks(deadmines) == 7 and run
+            and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
+        go(OUTSIDE)
+
+        -- An ended run with a boss no longer ticked is not a full clear.
+        deadmines[7].defeated = 0
+        go(DM)
+        pull(25000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == 6 and run
+            and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
+        go(OUTSIDE)
+
+        -- Every boss ticked but the run still live, or no run at all: left alone.
+        deadmines[7].defeated = 1
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = 26000
+        DungeonTrackerService.StartRun(deadmines)
+        go(DM)
+        pull(26100)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotForLiveRun = (ticks(deadmines) == 7 and run
+            and run.startedAt == 26000 and run.endedAt == nil) and 1 or 0
+        go(OUTSIDE)
+        DungeonTrackerService.ClearRun(nil)
+        go(DM)
+        pull(27000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotWithoutRun = (ticks(deadmines) == 7 and run
+            and run.startedAt == 27000) and 1 or 0
+        go(OUTSIDE)
+
+        -- A raid's ticks are the real lockout: re-entering a cleared one changes nothing.
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            local found = InstanceService.FindFilteredInstance(candidate.name)
+            if found == candidate and candidate[1] then
+                raid = candidate
+                break
+            end
+        end
+        if raid then
+            local RAID = { name = raid.name, type = "raid" }
+            go(RAID)
+            pull(30000)
+            clearAll(raid, 30100)
+            go(OUTSIDE)
+            go(RAID)
+            pull(31000)
+            run = DungeonTrackerService.GetRun(raid)
+            local raidTotal = 0
+            for _, encounter in ipairs(raid) do
+                if type(encounter) == "table" and encounter.name then raidTotal = raidTotal + 1 end
+            end
+            out.trackerFreshNotForRaid = (raidTotal > 0 and ticks(raid) == raidTotal and run
+                and run.startedAt == 30000 and run.endedAt == 30100) and 1 or 0
+            go(OUTSIDE)
+        else
+            -- Forever lists no raids.
+            out.trackerFreshNotForRaid = -1
+        end
+
+        -- Nor anything the client calls a raid, whichever list it came from.
+        local DM_AS_RAID = { name = "The Deadmines", type = "raid" }
+        go(DM_AS_RAID)
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetInstance("The Deadmines")
+        pull(40000)
+        clearAll(deadmines, 40100)
+        go(OUTSIDE)
+        go(DM_AS_RAID)
+        pull(41000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotForRaidType = (ticks(deadmines) == 7 and run
+            and run.startedAt == 40000 and run.endedAt == 40100) and 1 or 0
+        go(OUTSIDE)
+
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetAllEncounters()
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
         The suggestion ranking.
 
         Two real instances are doctored and put back, rather than named, because
@@ -1952,6 +2140,18 @@ TRACKER_EXPECTED = {
     "trackerFormatFraction": "0:59",
     "trackerTimerDefaultsOn": 1,
     "trackerTimerSettingCoerces": 1,
+    "trackerFreshOnReentry": 1,
+    "trackerFreshAnnouncesNoKill": 1,
+    "trackerFreshRunContinues": 1,
+    "trackerFreshNotOnReload": 1,
+    "trackerFreshOnLogin": 1,
+    "trackerFreshNotOnPartial": 1,
+    "trackerFreshNotInPreview": 1,
+    "trackerFreshNotForRaid": 1,
+    "trackerFreshNotForRaidType": 1,
+    "trackerFreshNeedsEveryTick": 1,
+    "trackerFreshNotForLiveRun": 1,
+    "trackerFreshNotWithoutRun": 1,
     "trackerStyleSetting": "journal,quest,window,journal,journal,journal,journal",
     "trackerSimulateKillRecords": 1,
     "trackerSimulateKillToasts": "Sneed's Shredder",
@@ -2507,6 +2707,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": 5,
+        # Forever's filtered lists carry no raid to re-enter.
+        "trackerFreshNotForRaid": -1,
         "trackerWishlistFiltered": "872",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
@@ -2638,6 +2840,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": 5,
+        # Forever's filtered lists carry no raid to re-enter.
+        "trackerFreshNotForRaid": -1,
         "trackerWishlistFiltered": "872",
     },
 }

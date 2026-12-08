@@ -1,6 +1,7 @@
 select(2, ...).SetupGlobalFacade()
 
-local EncounterObjective = {}
+-- On the facade, so the tracker service can reach the reset path below.
+EncounterObjective = {}
 AdventureGuideClassic_DebugEvents = AdventureGuideClassic_DebugEvents or false
 
 local function DebugPrint(...)
@@ -369,6 +370,13 @@ local function ResetEncountersForInstance(instanceName)
 
     return found or cleared
 end
+
+--[[
+    The same reset an instance-reset message triggers, for the tracker's fresh run
+    on re-entering a cleared dungeon: ticks, saved progress and the run all go, and
+    the tracker redraws. Nothing here announces a kill.
+]]
+EncounterObjective.ResetEncountersForInstance = ResetEncountersForInstance
 
 local function ResetAllEncounters()
     local instanceDungeons = InstanceService.GetDungeons()
