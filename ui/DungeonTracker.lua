@@ -8,21 +8,21 @@ select(2, ...).SetupGlobalFacade()
 
 --[[
 	The on-screen dungeon tracker: the bosses of the instance the player is in, a
-	tick on each one beaten, and a count in the header.
+	tick on each one beaten, a count and the run clock in the header, and the time
+	each boss died.
 
 	Not a UI component. Components are built lazily when the journal first opens,
 	and this has to exist from login whether the journal is ever opened or not, so
 	the frame is made on PLAYER_LOGIN here and only reaches into the journal when a
 	row is clicked. What to draw comes from DungeonTrackerService; this file only
 	draws it.
-]]
 
-local FRAME_WIDTH = 210
-local HEADER_HEIGHT = 20
-local ROW_HEIGHT = 28
-local PORTRAIT_SIZE = 24
-local ICON_SIZE = 16
-local PADDING = 6
+	One frame owns the position and the dragging. Each style ("skin") draws into
+	its own child layer, built the first time that style is chosen and kept: WoW
+	cannot destroy a region, so a switch hides the old layer whole -- and with it
+	every texture, string and row it made -- and shows the new one. The frame, and
+	so the position, never changes.
+]]
 
 -- Right side of the screen, below the minimap, where the quest tracker sits.
 local DEFAULT_POSITION = { anchor = "TOPRIGHT", relativeAnchor = "TOPRIGHT", x = -90, y = -260 }
@@ -35,10 +35,19 @@ local CHECK_TEXTURE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 	sides. Applies the same to the default silhouette and to FileDataID portraits.
 ]]
 local PORTRAIT_LEFT, PORTRAIT_RIGHT, PORTRAIT_TOP, PORTRAIT_BOTTOM = 0.28, 0.72, 0.0, 0.88
+local PORTRAIT_SIZE = 24
+local ICON_SIZE = 16
 
 local frame
-local rowButtons = { }
 local currentInstance
+local activeStyle
+local layers = { }
+-- Set by the window style's close button; cleared on the next zone change.
+local dismissed = false
+-- The run the clock is counting, while there is a live one on screen.
+local liveRun
+local ticker
+local Refresh
 
 local function ApplyPosition()
 	local pos = SettingsService.GetDungeonTrackerPosition() or DEFAULT_POSITION
@@ -62,16 +71,48 @@ local function OnRowEnter(button)
 	GameTooltip:Show()
 end
 
-local function CreateRowButton(index)
-	local button = CreateFrame("Button", nil, frame)
-	button:SetSize(FRAME_WIDTH - PADDING * 2, ROW_HEIGHT)
-	button:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -(PADDING + HEADER_HEIGHT + (index - 1) * ROW_HEIGHT))
-	button:RegisterForClicks("LeftButtonUp")
+--------------------------------------------------------------------------------
+-- Skins
+--
+-- Each one gives its metrics (width, the four insets, header and row height) and
+--   Build(layer, skin)                 the layer's own chrome and header strings
+--   BuildRow(button)                   the regions of one row
+--   DrawHeader(layer, instance, defeated, total, timeText)
+--   DrawRow(button, row, splitText)
+-- timeText and splitText are nil when there is nothing to show.
+--------------------------------------------------------------------------------
 
-	local highlight = button:CreateTexture(nil, "HIGHLIGHT")
-	highlight:SetAllPoints()
-	highlight:SetColorTexture(1, 1, 1, 0.08)
+-- Count on the right, the clock to its left, the name taking what is left.
+local function BuildHeaderLine(layer, skin)
+	layer.count = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	layer.count:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -skin.right, -skin.top)
+	layer.count:SetJustifyH("RIGHT")
 
+	layer.clock = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	layer.clock:SetPoint("RIGHT", layer.count, "LEFT", -8, 0)
+	layer.clock:SetJustifyH("RIGHT")
+
+	layer.title = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	layer.title:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -skin.top)
+	layer.title:SetPoint("RIGHT", layer.clock, "LEFT", -6, 0)
+	layer.title:SetJustifyH("LEFT")
+	layer.title:SetWordWrap(false)
+end
+
+local function DrawHeader(layer, instance, defeated, total, timeText)
+	layer.title:SetText(instance.name or "")
+	layer.count:SetText(defeated .. "/" .. total)
+	layer.clock:SetText(timeText or "")
+	layer.clock:SetShown(timeText ~= nil)
+end
+
+local function DrawSplit(button, splitText)
+	button.split:SetText(splitText or "")
+	button.split:SetShown(splitText ~= nil)
+end
+
+-- Portrait, name, split time and tick: the journal's row, used by the window too.
+local function BuildPortraitRow(button)
 	button.portrait = button:CreateTexture(nil, "ARTWORK")
 	button.portrait:SetSize(PORTRAIT_SIZE, PORTRAIT_SIZE)
 	button.portrait:SetPoint("LEFT", button, "LEFT", 0, 0)
@@ -82,20 +123,19 @@ local function CreateRowButton(index)
 	button.check:SetPoint("RIGHT", button, "RIGHT", 0, 0)
 	button.check:SetTexture(CHECK_TEXTURE)
 
+	button.split = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	button.split:SetPoint("RIGHT", button.check, "LEFT", -4, 0)
+	button.split:SetJustifyH("RIGHT")
+	button.split:SetTextColor(0.6, 0.6, 0.6)
+
 	button.name = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	button.name:SetPoint("LEFT", button.portrait, "RIGHT", 6, 0)
-	button.name:SetPoint("RIGHT", button.check, "LEFT", -4, 0)
+	button.name:SetPoint("RIGHT", button.split, "LEFT", -4, 0)
 	button.name:SetJustifyH("LEFT")
 	button.name:SetWordWrap(false)
-
-	button:SetScript("OnClick", OnRowClick)
-	button:SetScript("OnEnter", OnRowEnter)
-	button:SetScript("OnLeave", GameTooltip_Hide)
-	return button
 end
 
-local function DrawRow(button, row)
-	button.row = row
+local function DrawPortraitRow(button, row, splitText)
 	button.portrait:SetTexture(row.portrait)
 	button.name:SetText(row.name)
 	if row.defeated then
@@ -109,61 +149,255 @@ local function DrawRow(button, row)
 		button.name:SetTextColor(1, 1, 1)
 		button.check:Hide()
 	end
-	button:Show()
+	DrawSplit(button, splitText)
 end
 
-local function Refresh()
+local SKINS = { }
+
+-- Today's look: a dark translucent panel with portraits.
+SKINS.journal = {
+	width = 210, left = 6, right = 6, top = 6, bottom = 6, header = 20, row = 28,
+	Build = function(layer, skin)
+		local background = layer:CreateTexture(nil, "BACKGROUND")
+		background:SetAllPoints()
+		background:SetColorTexture(0, 0, 0, 0.35)
+		BuildHeaderLine(layer, skin)
+	end,
+	BuildRow = BuildPortraitRow,
+	DrawHeader = DrawHeader,
+	DrawRow = DrawPortraitRow,
+}
+
+-- Like Blizzard's quest tracker: no box, a gold header, plain objective lines.
+SKINS.quest = {
+	width = 210, left = 0, right = 0, top = 0, bottom = 0, header = 18, row = 16,
+	Build = BuildHeaderLine,
+	BuildRow = function(button)
+		button.check = button:CreateTexture(nil, "OVERLAY")
+		button.check:SetSize(12, 12)
+		button.check:SetPoint("LEFT", button, "LEFT", 0, 0)
+		button.check:SetTexture(CHECK_TEXTURE)
+
+		button.dash = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		button.dash:SetPoint("LEFT", button, "LEFT", 3, 0)
+		button.dash:SetText("-")
+
+		button.split = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		button.split:SetPoint("RIGHT", button, "RIGHT", 0, 0)
+		button.split:SetJustifyH("RIGHT")
+		button.split:SetTextColor(0.6, 0.6, 0.6)
+
+		button.name = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		button.name:SetPoint("LEFT", button, "LEFT", 14, 0)
+		button.name:SetPoint("RIGHT", button.split, "LEFT", -4, 0)
+		button.name:SetJustifyH("LEFT")
+		button.name:SetWordWrap(false)
+	end,
+	DrawHeader = DrawHeader,
+	DrawRow = function(button, row, splitText)
+		button.name:SetText(row.name)
+		if row.defeated then
+			button.name:SetTextColor(0.5, 0.5, 0.5)
+			button.check:Show()
+			button.dash:Hide()
+		else
+			button.name:SetTextColor(0.8, 0.8, 0.8)
+			button.check:Hide()
+			button.dash:Show()
+		end
+		DrawSplit(button, splitText)
+	end,
+}
+
+--[[
+	A standard Blizzard dialog: the UI-DialogBox border and background, the header
+	banner carrying the instance name, and a close button. BackdropTemplate, as
+	ui/Loot.lua and ui/ClientTuner.lua already use on every client; the textures
+	are the classic dialog art every client ships.
+]]
+SKINS.window = {
+	width = 230, left = 16, right = 16, top = 30, bottom = 14, header = 18, row = 28,
+	template = "BackdropTemplate",
+	Build = function(layer, skin)
+		if layer.SetBackdrop then
+			layer:SetBackdrop({
+				bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+				edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+				tile = true, tileSize = 32, edgeSize = 32,
+				insets = { left = 11, right = 12, top = 12, bottom = 11 },
+			})
+		end
+
+		layer.banner = layer:CreateTexture(nil, "ARTWORK")
+		layer.banner:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
+		layer.banner:SetSize(200, 52)
+		layer.banner:SetPoint("TOP", layer, "TOP", 0, 12)
+
+		layer.title = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		layer.title:SetPoint("TOP", layer.banner, "TOP", 0, -13)
+		layer.title:SetWidth(120)
+		layer.title:SetWordWrap(false)
+
+		layer.clock = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		layer.clock:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -skin.top)
+		layer.clock:SetJustifyH("LEFT")
+
+		layer.count = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+		layer.count:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -skin.right, -skin.top)
+		layer.count:SetJustifyH("RIGHT")
+
+		-- Hides the tracker until the next zone change, not the setting.
+		layer.close = CreateFrame("Button", nil, layer, "UIPanelCloseButton")
+		layer.close:SetSize(24, 24)
+		layer.close:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -5, -5)
+		layer.close:SetScript("OnClick", function()
+			dismissed = true
+			Refresh()
+		end)
+	end,
+	BuildRow = BuildPortraitRow,
+	DrawHeader = DrawHeader,
+	DrawRow = DrawPortraitRow,
+}
+
+--------------------------------------------------------------------------------
+-- Layers and rows
+--------------------------------------------------------------------------------
+
+local function CreateRowButton(layer, index)
+	local skin = layer.skin
+	local button = CreateFrame("Button", nil, layer)
+	button:SetSize(skin.width - skin.left - skin.right, skin.row)
+	button:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -(skin.top + skin.header + (index - 1) * skin.row))
+	button:RegisterForClicks("LeftButtonUp")
+
+	local highlight = button:CreateTexture(nil, "HIGHLIGHT")
+	highlight:SetAllPoints()
+	highlight:SetColorTexture(1, 1, 1, 0.08)
+
+	skin.BuildRow(button)
+
+	button:SetScript("OnClick", OnRowClick)
+	button:SetScript("OnEnter", OnRowEnter)
+	button:SetScript("OnLeave", GameTooltip_Hide)
+	return button
+end
+
+local function GetLayer(style)
+	local layer = layers[style]
+	if layer then return layer end
+	local skin = SKINS[style]
+	layer = CreateFrame("Frame", nil, frame, skin.template)
+	layer:SetAllPoints(frame)
+	layer.skin = skin
+	layer.style = style
+	layer.rows = { }
+	skin.Build(layer, skin)
+	layers[style] = layer
+	return layer
+end
+
+-- Called on every refresh, shown or not, so a switch made while hidden is
+-- already in place when the tracker next appears.
+local function ApplyStyle()
+	local style = SettingsService.GetDungeonTrackerStyle()
+	if not SKINS[style] then style = "journal" end
+	if style ~= activeStyle then
+		if activeStyle and layers[activeStyle] then
+			layers[activeStyle]:Hide()
+			-- The close button belongs to the window style; a switch brings it back.
+			dismissed = false
+		end
+		activeStyle = style
+		local layer = GetLayer(style)
+		layer:Show()
+		frame:SetWidth(layer.skin.width)
+		frame.layer = layer
+	end
+	return layers[activeStyle]
+end
+
+--------------------------------------------------------------------------------
+-- The clock
+--------------------------------------------------------------------------------
+
+local function StopTicker()
+	if ticker then
+		ticker:Cancel()
+		ticker = nil
+	end
+end
+
+-- One ticker, only while a live run is on screen. Each tick is a full refresh,
+-- which is a handful of rows.
+local function UpdateTicker()
+	if liveRun and frame:IsVisible() then
+		if not ticker then
+			ticker = C_Timer.NewTicker(1, function() Refresh() end)
+		end
+	else
+		StopTicker()
+	end
+end
+
+local function HideTracker()
+	liveRun = nil
+	frame:Hide()
+	StopTicker()
+end
+
+Refresh = function()
 	if not frame then return end
+	local layer = ApplyStyle()
+	local skin = layer.skin
 	local instance = DungeonTrackerService.GetCurrentInstance()
 	currentInstance = instance
-	if not instance or not SettingsService.GetDungeonTrackerEnabled() then
-		frame:Hide()
+	if not instance or dismissed or not SettingsService.GetDungeonTrackerEnabled() then
+		HideTracker()
 		return
 	end
 	local rows, defeatedCount, total = DungeonTrackerService.GetRows(instance)
 	if total == 0 then
-		frame:Hide()
+		HideTracker()
 		return
 	end
 
-	frame.title:SetText(instance.name or "")
-	frame.count:SetText(defeatedCount .. "/" .. total)
+	-- The run is recorded whether or not the clock is shown; this only gates drawing.
+	local run = SettingsService.GetDungeonTrackerTimerEnabled() and DungeonTrackerService.GetRun(instance) or nil
+	local timeText = run and DungeonTrackerService.FormatTime(DungeonTrackerService.GetElapsed(run)) or nil
+	skin.DrawHeader(layer, instance, defeatedCount, total, timeText)
+
 	for index, row in ipairs(rows) do
-		local button = rowButtons[index]
+		local button = layer.rows[index]
 		if not button then
-			button = CreateRowButton(index)
-			rowButtons[index] = button
+			button = CreateRowButton(layer, index)
+			layer.rows[index] = button
 		end
-		DrawRow(button, row)
+		-- Keyed by the encounter's real name: row.name is "???" for an undiscovered boss.
+		local split = run and row.defeated and run.splits and run.splits[row.encounter.name]
+		button.row = row
+		skin.DrawRow(button, row, split and DungeonTrackerService.FormatTime(split) or nil)
+		button:Show()
 	end
-	for index = #rows + 1, #rowButtons do
-		rowButtons[index].row = nil
-		rowButtons[index]:Hide()
+	for index = #rows + 1, #layer.rows do
+		layer.rows[index].row = nil
+		layer.rows[index]:Hide()
 	end
-	frame:SetHeight(PADDING * 2 + HEADER_HEIGHT + total * ROW_HEIGHT)
+	frame:SetHeight(skin.top + skin.header + total * skin.row + skin.bottom)
 	frame:Show()
+
+	liveRun = run and not run.endedAt and run or nil
+	UpdateTicker()
 end
 
 local function CreateTrackerFrame()
 	frame = CreateFrame("Frame", nil, UIParent)
-	frame:SetSize(FRAME_WIDTH, PADDING * 2 + HEADER_HEIGHT)
+	frame:SetSize(SKINS.journal.width, 1)
 	frame:SetFrameStrata("LOW")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
-
-	local background = frame:CreateTexture(nil, "BACKGROUND")
-	background:SetAllPoints()
-	background:SetColorTexture(0, 0, 0, 0.35)
-
-	frame.count = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	frame.count:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -PADDING, -PADDING)
-	frame.count:SetJustifyH("RIGHT")
-
-	frame.title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	frame.title:SetPoint("TOPLEFT", frame, "TOPLEFT", PADDING, -PADDING)
-	frame.title:SetPoint("RIGHT", frame.count, "LEFT", -6, 0)
-	frame.title:SetJustifyH("LEFT")
-	frame.title:SetWordWrap(false)
+	layers = { }
+	activeStyle = nil
 
 	-- The rows are buttons and take their own clicks, so the header is the handle.
 	frame:EnableMouse(true)
@@ -180,6 +414,9 @@ local function CreateTrackerFrame()
 			y = y or 0,
 		})
 	end)
+	-- Also covers the whole UI being hidden and shown again (Alt-Z).
+	frame:SetScript("OnShow", UpdateTicker)
+	frame:SetScript("OnHide", StopTicker)
 
 	ApplyPosition()
 end
@@ -194,6 +431,8 @@ Compat.RegisterEvents(eventFrame,
 eventFrame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		CreateTrackerFrame()
+	else
+		dismissed = false
 	end
 	Refresh()
 end)
@@ -206,5 +445,6 @@ _G.AGC_PreviewTracker = function(instanceName)
 	if not DungeonTrackerService.SetPreviewInstance(instanceName) then
 		print("|cffff5555[AGC]|r no dungeon or raid named " .. tostring(instanceName))
 	end
+	dismissed = false
 	Refresh()
 end

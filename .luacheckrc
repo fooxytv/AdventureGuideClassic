@@ -87,7 +87,7 @@ globals = {
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SetLeftOff",
-    "AGC_PreviewTracker",
+    "AGC_PreviewTracker", "AGC_StartTrackerRun",
     "AGC_ResetAllDungeons",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",

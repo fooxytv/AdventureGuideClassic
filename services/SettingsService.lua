@@ -29,7 +29,10 @@ local defaults = {
 	DungeonTrackerPosition = nil,
 	-- The run clock and per-boss split times on the tracker.
 	DungeonTrackerTimer = true,
+	-- How the tracker is drawn: "journal", "quest" or "window".
+	DungeonTrackerStyle = "journal",
 }
+local TRACKER_STYLES = { journal = true, quest = true, window = true }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
 local TOAST_TYPES = { "LevelUp", "BossDefeated", "WishlistItem" }
@@ -117,6 +120,19 @@ end
 function SettingsService.SetDungeonTrackerTimerEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.DungeonTrackerTimer = enabled and true or false
+end
+
+-- Anything saved that is not a known style, including nil, reads as the default.
+function SettingsService.GetDungeonTrackerStyle()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTrackerStyle
+	if TRACKER_STYLES[value] then return value end
+	return defaults.DungeonTrackerStyle
+end
+
+function SettingsService.SetDungeonTrackerStyle(style)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerStyle = TRACKER_STYLES[style] and style or nil
 end
 
 --[[

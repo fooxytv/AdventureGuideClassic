@@ -1129,6 +1129,17 @@ PROBE = """
         out.trackerTimerSettingCoerces = (timerOff == false and timerOn == true) and 1 or 0
         SettingsService.SetDungeonTrackerTimerEnabled(true)
 
+        -- Style: a known value round-trips, anything else reads as journal.
+        local styles = { SettingsService.GetDungeonTrackerStyle() }
+        for _, value in ipairs({ "quest", "window", "fancy", 7, "journal" }) do
+            SettingsService.SetDungeonTrackerStyle(value)
+            styles[#styles + 1] = SettingsService.GetDungeonTrackerStyle()
+        end
+        SavedVariables.Settings.DungeonTrackerStyle = { }
+        styles[#styles + 1] = SettingsService.GetDungeonTrackerStyle()
+        out.trackerStyleSetting = table.concat(styles, ",")
+        SettingsService.SetDungeonTrackerStyle("journal")
+
         SavedVariables = savedWas
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = nowWas
@@ -1800,6 +1811,7 @@ TRACKER_EXPECTED = {
     "trackerFormatFraction": "0:59",
     "trackerTimerDefaultsOn": 1,
     "trackerTimerSettingCoerces": 1,
+    "trackerStyleSetting": "journal,quest,window,journal,journal,journal,journal",
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
