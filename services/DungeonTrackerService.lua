@@ -121,6 +121,8 @@ end
 ]]
 local runs = { }
 local runsLoadedFrom = nil
+-- A run changed while there was nowhere to save it (before SavedVariables is bound).
+local runsUnsaved = false
 
 local function Now()
 	if GetServerTime then return GetServerTime() end
@@ -140,9 +142,11 @@ local function InstanceNameOf(instance)
 end
 
 local function StoreRuns()
-	if not (SavedVariables and runsLoadedFrom == SavedVariables) then return end
 	local charKey = GetCharacterKey()
-	if not charKey then return end
+	if not (SavedVariables and runsLoadedFrom == SavedVariables and charKey) then
+		runsUnsaved = true
+		return
+	end
 	SavedVariables.TrackerRuns = SavedVariables.TrackerRuns or { }
 	SavedVariables.TrackerRuns[charKey] = runs
 end
@@ -152,6 +156,9 @@ end
 	which table was read rather than a plain flag: a new SavedVariables table is a
 	new session's saved state, and that is how the smoke test stands in for a
 	/reload. A malformed saved run is dropped rather than trusted.
+
+	A run begun before anything could be saved is newer than whatever is saved,
+	so it is kept wholesale rather than read over (and keeps the one-run rule).
 ]]
 local function LoadRuns()
 	if SavedVariables and runsLoadedFrom == SavedVariables then return true end
@@ -159,7 +166,11 @@ local function LoadRuns()
 	local charKey = GetCharacterKey()
 	if not charKey then return false end
 	local saved = SavedVariables.TrackerRuns and SavedVariables.TrackerRuns[charKey]
-	runs = { }
+	if runsUnsaved then
+		saved = nil
+	else
+		runs = { }
+	end
 	if type(saved) == "table" then
 		for instanceName, run in pairs(saved) do
 			if type(run) == "table" and type(run.startedAt) == "number" then
@@ -171,6 +182,7 @@ local function LoadRuns()
 		end
 	end
 	runsLoadedFrom = SavedVariables
+	runsUnsaved = false
 	StoreRuns()
 	return true
 end
@@ -291,14 +303,33 @@ end
 	The first pull inside the tracked instance starts the clock. A preview is not
 	where the player is, so combat does nothing while one is active; use
 	AGC_StartTrackerRun for that.
+
+	A saved run that has a kill in it, or has finished, while no boss here is
+	ticked cannot belong to this instance: it was reset without the reset message
+	reaching us (the leader reset it while the player was outside). That run is
+	replaced. A live run with no kills yet is a run in progress -- trash pulls --
+	and keeps its start.
 ]]
+local function AnyBossDefeated(instance)
+	for _, encounter in ipairs(instance) do
+		if type(encounter) == "table" and encounter.name and encounter.defeated == 1 then
+			return true
+		end
+	end
+	return false
+end
+
 local combatFrame = CreateFrame("Frame")
 combatFrame:SetScript("OnEvent", function()
 	if previewName then return end
 	local instance = DungeonTrackerService.GetCurrentInstance()
-	if instance then
-		DungeonTrackerService.StartRun(instance)
+	if not instance then return end
+	local run = DungeonTrackerService.GetRun(instance)
+	if run and (run.endedAt or next(run.splits)) and not AnyBossDefeated(instance) then
+		DungeonTrackerService.ClearRun(instance.name)
 	end
+	-- Notifies when it creates the run, which covers the replacement too.
+	DungeonTrackerService.StartRun(instance)
 end)
 Compat.RegisterEvents(combatFrame, "PLAYER_REGEN_DISABLED")
 

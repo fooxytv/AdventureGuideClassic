@@ -1014,6 +1014,33 @@ PROBE = """
         run = DungeonTrackerService.GetRun(deadmines)
         out.trackerRunEndedStays = (run and run.startedAt == 1000 and run.endedAt == 1600) and 1 or 0
 
+        --[[
+            The instance was reset without the reset hook seeing it (the leader reset
+            it while the player was outside): every tick is gone but the old run is
+            still saved. A fresh pull is a new run, not the old one carrying on.
+        ]]
+        for _, encounter in ipairs(deadmines) do
+            if type(encounter) == "table" then encounter.defeated = 0 end
+        end
+        _G.AGC_TEST_NOW = 1800
+        before = runChanges
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStaleRestarts = (run and run.startedAt == 1800 and run.endedAt == nil
+            and next(run.splits) == nil and runChanges > before) and 1 or 0
+
+        -- A live run with a split, ticks cleared the same way: also stale.
+        _G.AGC_TEST_NOW = 1850
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        for _, encounter in ipairs(deadmines) do
+            if type(encounter) == "table" then encounter.defeated = 0 end
+        end
+        _G.AGC_TEST_NOW = 1900
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStaleLiveRestarts = (run and run.startedAt == 1900
+            and next(run.splits) == nil) and 1 or 0
+
         -- Resetting the instance clears the run, in memory and saved, and redraws.
         before = runChanges
         _G.AGC_ResetInstance("The Deadmines")
@@ -1058,6 +1085,22 @@ PROBE = """
         DungeonTrackerService.StartRun(deadmines)
         DungeonTrackerService.ClearRun(nil)
         out.trackerRunClearAll = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        --[[
+            A run begun before SavedVariables is bound must survive the binding,
+            not be replaced by whatever was saved last session.
+        ]]
+        local bound = deepcopy(SavedVariables)
+        bound.TrackerRuns = { [charKey] = { ["Stale Place"] = { startedAt = 1, splits = {} } } }
+        SavedVariables = nil
+        _G.AGC_TEST_NOW = 2500
+        DungeonTrackerService.StartRun(deadmines)
+        SavedVariables = bound
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKeptAcrossBind = (run and run.startedAt == 2500
+            and DungeonTrackerService.GetRun("Stale Place") == nil
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == run) and 1 or 0
+        DungeonTrackerService.ClearRun(nil)
 
         -- The /run helper starts the clock for the previewed instance, no pull.
         _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
@@ -1738,6 +1781,9 @@ TRACKER_EXPECTED = {
     "trackerRunSplitKept": 1,
     "trackerRunElapsedFrozen": 600,
     "trackerRunEndedStays": 1,
+    "trackerRunStaleRestarts": 1,
+    "trackerRunStaleLiveRestarts": 1,
+    "trackerRunKeptAcrossBind": 1,
     "trackerRunResetClears": 1,
     "trackerRunResetNotifies": 1,
     "trackerRunResetClearsUnkilled": 1,
