@@ -35,6 +35,7 @@ globals = {
     "LevellingService",
     "SeasonalService", "SuggestionService",
     "TierTokenService", "TokenizedTextService", "WishlistService",
+    "WhatsNewService",
 
     -- Frames and widget mixins the addon creates. EncounterJournal is in here
     -- rather than read_globals because the addon builds its entire frame tree

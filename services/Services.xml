@@ -17,6 +17,7 @@
     <Script file="services/SeasonalService.lua" />
     <Script file="services/WishlistLootHook.lua" />
     <Script file="services/SettingsService.lua" />
+    <Script file="services/WhatsNewService.lua" />
     <Script file="services/SearchService.lua" />
     <Script file="services/SpellsByLevelService.lua" />
     <Script file="services/QuestService.lua" />

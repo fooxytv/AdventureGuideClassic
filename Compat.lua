@@ -216,6 +216,28 @@ function Compat.RequestSpellData(spellID)
 end
 
 --[[
+	This addon's own ## Version from the loaded .toc, as written there: a release
+	reads "1.11.0", a development build "1.11.0-alpha.8ee50ae".
+
+	C_AddOns.GetAddOnMetadata where the client has it, the older global otherwise.
+	Read under pcall and returned only when it is a string, so a client that has
+	neither, or one that refuses the call, gives nil rather than an error.
+]]
+function Compat.GetAddOnVersion()
+	local reader
+	if C_AddOns and C_AddOns.GetAddOnMetadata then
+		reader = C_AddOns.GetAddOnMetadata
+	elseif _G.GetAddOnMetadata then
+		reader = _G.GetAddOnMetadata
+	end
+	if not reader then return nil end
+
+	local ok, value = pcall(reader, addonName, "Version")
+	if ok and type(value) == "string" then return value end
+	return nil
+end
+
+--[[
 	The quest log, read the same way on every client.
 
 	The log is the one place that records where a character has been questing, which

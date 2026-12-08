@@ -1353,9 +1353,185 @@ PROBE = """
     SlashCmdList["Leatrix_Maps"], _G.WorldMapFrame = nil, nil
     out.leatrix = table.concat(leatrix, ", ")
 
+    --[[
+        What's new. Versions compare by number, not as strings, and an alpha
+        counts as the release it names. Nothing here may raise: a version the
+        addon cannot read should simply never open the window.
+    ]]
+    local function v3(s)
+        local p = WhatsNewService.ParseVersion(s)
+        if not p then return "nil" end
+        return p[1] .. "." .. p[2] .. "." .. p[3]
+    end
+    out.whatsNewParse = table.concat({
+        v3("1.10.0"), v3("1.11.0-alpha.abc1234"), v3("v1.9.2"),
+        v3(""), v3(nil), v3("1.2"), v3("@project-version@"), v3("1.2.3.4"),
+        v3({}), v3(7),
+    }, ",")
+    out.whatsNewBase = tostring(WhatsNewService.BaseVersion("1.11.0-beta.2"))
+        .. "," .. tostring(WhatsNewService.BaseVersion("garbage"))
+    out.whatsNewCompare = table.concat({
+        WhatsNewService.Compare("1.10.0", "1.9.2"),
+        WhatsNewService.Compare("1.9.2", "1.10.0"),
+        WhatsNewService.Compare("1.11.0-alpha.abc", "1.11.0"),
+        WhatsNewService.Compare("2.0.0", "1.99.99"),
+        WhatsNewService.Compare("1.0.10", "1.0.9"),
+        WhatsNewService.Compare("garbage", "1.0.0"),
+        WhatsNewService.Compare("1.0.0", nil),
+        WhatsNewService.Compare(nil, nil),
+        WhatsNewService.Compare({}, 5),
+    }, ",")
+
+    -- The shipped notes: every entry readable, newest first, and 1.11.0 present.
+    local realProblems = {}
+    local realVersions = {}
+    local previous
+    for _, entry in ipairs(WhatsNewService.GetEntries()) do
+        realVersions[#realVersions + 1] = entry.version
+        if WhatsNewService.BaseVersion(entry.version) ~= entry.version then
+            realProblems[#realProblems + 1] = "bad version " .. tostring(entry.version)
+        end
+        if previous and WhatsNewService.Compare(previous, entry.version) ~= 1 then
+            realProblems[#realProblems + 1] = "out of order at " .. entry.version
+        end
+        previous = entry.version
+        if type(entry.features) ~= "table" or type(entry.changes) ~= "table" then
+            realProblems[#realProblems + 1] = entry.version .. " lacks features/changes"
+        else
+            for _, f in ipairs(entry.features) do
+                if type(f.title) ~= "string" or type(f.text) ~= "string" then
+                    realProblems[#realProblems + 1] = entry.version .. " feature lacks title/text"
+                end
+            end
+            for _, c in ipairs(entry.changes) do
+                if type(c) ~= "string" then
+                    realProblems[#realProblems + 1] = entry.version .. " change is not text"
+                end
+            end
+        end
+    end
+    out.whatsNewRealProblems = table.concat(realProblems, "; ")
+    out.whatsNewHasCurrentNotes = WhatsNewService.GetEntry("1.11.0") and 1 or 0
+    out.whatsNewHasOlderNotes = WhatsNewService.GetEntry("1.10.0") and 1 or 0
+
+    -- Synthetic entries far above any real release, so the shipped notes do not
+    -- move these answers. Registered out of order on purpose; one is malformed.
+    WhatsNewService.Register({
+        { version = "90.9.2", changes = { "nine" } },
+        { version = "90.11.0", features = { { title = "T", text = "x" } } },
+        { version = "not a version", changes = { "ignored" } },
+        "not a table",
+        { version = "90.10.0", changes = { "ten" } },
+    })
+    local top = {}
+    for i, entry in ipairs(WhatsNewService.GetEntries()) do
+        if i > 3 then break end
+        top[#top + 1] = entry.version
+    end
+    out.whatsNewOrder = table.concat(top, ",")
+    local e10 = WhatsNewService.GetEntry("90.10.0-beta.1")
+    out.whatsNewGetEntry = (e10 and e10.changes[1] or "nil")
+        .. "," .. tostring(WhatsNewService.GetEntry("nonsense"))
+        .. "," .. tostring(WhatsNewService.GetEntry(nil))
+    local e11 = WhatsNewService.GetEntry("90.11.0")
+    out.whatsNewDefaultsLists = (e11 and type(e11.changes) == "table"
+        and #e11.changes == 0) and 1 or 0
+
+    -- The current version comes from the .toc, by either metadata API.
+    local savedAddonVersion = _G.AGC_TEST_ADDON_VERSION
+    local current = {}
+    _G.AGC_TEST_ADDON_VERSION = "1.11.0-alpha.8ee50ae"
+    current[#current + 1] = tostring(WhatsNewService.GetCurrentVersion())
+    local modernMeta = C_AddOns.GetAddOnMetadata
+    C_AddOns.GetAddOnMetadata = nil
+    _G.GetAddOnMetadata = function(_, field)
+        if field == "Version" then return "1.9.2" end
+    end
+    current[#current + 1] = tostring(WhatsNewService.GetCurrentVersion())
+    _G.GetAddOnMetadata = function() error("boom") end
+    current[#current + 1] = tostring(WhatsNewService.GetCurrentVersion())
+    _G.GetAddOnMetadata = nil
+    current[#current + 1] = tostring(WhatsNewService.GetCurrentVersion())
+    C_AddOns.GetAddOnMetadata = modernMeta
+    _G.AGC_TEST_ADDON_VERSION = "@project-version@"
+    current[#current + 1] = tostring(WhatsNewService.GetCurrentVersion())
+    out.whatsNewCurrent = table.concat(current, ",")
+
+    -- When it opens on login.
+    local savedSeen = SavedVariables.WhatsNewSeen
+    SavedVariables.Settings = SavedVariables.Settings or {}
+    local savedSetting = SavedVariables.Settings.WhatsNewOnUpdate
+    SavedVariables.Settings.WhatsNewOnUpdate = nil
+    SavedVariables.WhatsNewSeen = nil
+    local function shows(version)
+        _G.AGC_TEST_ADDON_VERSION = version
+        local ok, entry = pcall(WhatsNewService.ShouldShowOnLogin)
+        if not ok then return "error" end
+        return entry and entry.version or "nil"
+    end
+    out.whatsNewSettingDefault = SettingsService.GetWhatsNewOnUpdate() == true and 1 or 0
+    out.whatsNewFirstInstall = shows("90.11.0-alpha.abc")
+    out.whatsNewNoNotes = shows("90.12.0")
+    out.whatsNewNoNotesLeavesSeen = SavedVariables.WhatsNewSeen == nil and 1 or 0
+    out.whatsNewMalformed = shows("@project-version@") .. "," .. shows(nil)
+    WhatsNewService.MarkSeen("90.11.0-alpha.abc")
+    out.whatsNewSeenStored = tostring(SavedVariables.WhatsNewSeen)
+    out.whatsNewSeenAlpha = shows("90.11.0-alpha.def")
+    out.whatsNewSeenRelease = shows("90.11.0")
+    SavedVariables.WhatsNewSeen = "90.10.0"
+    out.whatsNewUpgrade = shows("90.11.0")
+    SavedVariables.WhatsNewSeen = "91.0.0"
+    out.whatsNewDowngrade = shows("90.11.0")
+    SavedVariables.WhatsNewSeen = "garbage"
+    out.whatsNewGarbageSeen = shows("90.11.0")
+    WhatsNewService.MarkSeen("not a version")
+    out.whatsNewMarkSeenIgnoresGarbage = SavedVariables.WhatsNewSeen == "garbage" and 1 or 0
+    SavedVariables.WhatsNewSeen = nil
+    SettingsService.SetWhatsNewOnUpdate(false)
+    out.whatsNewSettingOff = shows("90.11.0")
+    out.whatsNewSettingOffStored = tostring(SavedVariables.Settings.WhatsNewOnUpdate)
+    SettingsService.SetWhatsNewOnUpdate("yes")
+    out.whatsNewSettingCoerced = tostring(SavedVariables.Settings.WhatsNewOnUpdate)
+        .. "," .. tostring(SettingsService.GetWhatsNewOnUpdate())
+    SavedVariables.Settings.WhatsNewOnUpdate = "x"
+    out.whatsNewSettingReadCoerced = type(SettingsService.GetWhatsNewOnUpdate())
+    SavedVariables.Settings.WhatsNewOnUpdate = savedSetting
+    SavedVariables.WhatsNewSeen = savedSeen
+    _G.AGC_TEST_ADDON_VERSION = savedAddonVersion
+
     return out
 
 """
+
+# What's new is the same on every client, so it is written once and spread into each.
+WHATSNEW_EXPECTED = {
+    "whatsNewParse": "1.10.0,1.11.0,1.9.2,nil,nil,nil,nil,nil,nil,nil",
+    "whatsNewBase": "1.11.0,nil",
+    "whatsNewCompare": "1,-1,0,1,1,-1,1,0,0",
+    "whatsNewRealProblems": "",
+    "whatsNewHasCurrentNotes": 1,
+    "whatsNewHasOlderNotes": 1,
+    "whatsNewOrder": "90.11.0,90.10.0,90.9.2",
+    "whatsNewGetEntry": "ten,nil,nil",
+    "whatsNewDefaultsLists": 1,
+    "whatsNewCurrent": "1.11.0,1.9.2,nil,nil,nil",
+    "whatsNewSettingDefault": 1,
+    "whatsNewFirstInstall": "90.11.0",
+    "whatsNewNoNotes": "nil",
+    "whatsNewNoNotesLeavesSeen": 1,
+    "whatsNewMalformed": "nil,nil",
+    "whatsNewSeenStored": "90.11.0",
+    "whatsNewSeenAlpha": "nil",
+    "whatsNewSeenRelease": "nil",
+    "whatsNewUpgrade": "90.11.0",
+    "whatsNewDowngrade": "nil",
+    "whatsNewGarbageSeen": "90.11.0",
+    "whatsNewMarkSeenIgnoresGarbage": 1,
+    "whatsNewSettingOff": "nil",
+    "whatsNewSettingOffStored": "false",
+    "whatsNewSettingCoerced": "true,true",
+    "whatsNewSettingReadCoerced": "boolean",
+}
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
@@ -1485,6 +1661,7 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **WHATSNEW_EXPECTED,
     },
     "sod": {
         "pretendFailures": "",
@@ -1611,6 +1788,7 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **WHATSNEW_EXPECTED,
     },
     "tbc": {
         "pretendFailures": "",
@@ -1737,6 +1915,7 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **WHATSNEW_EXPECTED,
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -1878,6 +2057,7 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **WHATSNEW_EXPECTED,
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -2005,6 +2185,7 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **WHATSNEW_EXPECTED,
     },
 }
 

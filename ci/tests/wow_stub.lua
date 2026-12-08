@@ -281,7 +281,9 @@ _G.C_AddOns = {
 	-- reliable Forever signal once the project id started moving between builds.
 	GetAddOnMetadata = function(_, field)
 		if field == "X-TocFlavor" then return client and client.tocFlavor end
-		if field == "Version" then return "0.0.0-test" end
+		-- AGC_TEST_ADDON_VERSION stands in for the .toc's ## Version, so the
+		-- what's-new checks can play an update without reloading the addon.
+		if field == "Version" then return _G.AGC_TEST_ADDON_VERSION or "0.0.0-test" end
 		return nil
 	end,
 	GetAddOnInfo = function(name)

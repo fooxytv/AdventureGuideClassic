@@ -23,6 +23,8 @@ local defaults = {
 	-- Learnable-spell row on the level-up toast. Off by default while the data is
 	-- still being validated; opt-in from the settings panel.
 	LevelUpSpells = false,
+	-- Open the what's-new window once after an update that has notes.
+	WhatsNewOnUpdate = true,
 }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
@@ -87,6 +89,19 @@ end
 function SettingsService.SetLevelUpSpellsEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.LevelUpSpells = enabled
+end
+
+-- Coerced to a boolean both ways, so a checkbox can hand over whatever it has.
+function SettingsService.GetWhatsNewOnUpdate()
+	EnsureSettings()
+	local value = SavedVariables.Settings.WhatsNewOnUpdate
+	if value == nil then return defaults.WhatsNewOnUpdate end
+	return value and true or false
+end
+
+function SettingsService.SetWhatsNewOnUpdate(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.WhatsNewOnUpdate = enabled and true or false
 end
 
 function SettingsService.IsLevelUpToastEnabled()

@@ -157,6 +157,9 @@
     <Script file="data/Spells/era/Warlock.lua" />
     <Script file="data/Spells/era/Warrior.lua" />
 
+    <!-- Release notes for the what's-new window -->
+    <Script file="data/WhatsNew.lua" />
+
     <SimpleHTML name="AdventureGuideClassic_SampleEncounterDescription"
                 file="Interface\AddOns\AdventureGuideClassic\data\encounterDescriptions\sample.html"
                 virtual="true">
