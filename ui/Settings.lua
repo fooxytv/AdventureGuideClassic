@@ -305,7 +305,8 @@ function component.Init(components_)
 
 	local trackerContainer = CreateFrame("Frame", "AGCSettingsDungeonTrackerContainer", content)
 	trackerContainer:SetPoint("TOPLEFT", trackerDesc, "BOTTOMLEFT", 0, -8)
-	trackerContainer:SetSize(400, 78)
+	-- One checkbox row, sized as the Discovery section's single row is.
+	trackerContainer:SetSize(400, 52)
 
 	-- Redrawn at once, so ticking the box in a dungeon shows or hides it there and then.
 	settingsPanel.dungeonTrackerRow = CreateOptionsCheckbox(
@@ -319,16 +320,6 @@ function component.Init(components_)
 			SettingsService.SetDungeonTrackerEnabled(val)
 			DungeonTrackerService.NotifyChanged()
 		end
-	)
-
-	settingsPanel.dungeonTrackerAutoMarkRow = CreateOptionsCheckbox(
-		trackerContainer,
-		"DungeonTrackerAutoMark",
-		"Skull Bosses",
-		"Skull each boss once when you target or mouse over it; never takes a skull already in use",
-		1,
-		function() return SettingsService.GetDungeonTrackerAutoMarkEnabled() end,
-		function(val) SettingsService.SetDungeonTrackerAutoMarkEnabled(val) end
 	)
 
 	local discoveryHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -423,7 +414,6 @@ function component.Init(components_)
 		settingsPanel.bossDefeatedRow.checkbox:SetChecked(SettingsService.GetToastEnabled("BossDefeated"))
 		settingsPanel.wishlistRow.checkbox:SetChecked(SettingsService.GetToastEnabled("WishlistItem"))
 		settingsPanel.dungeonTrackerRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerEnabled())
-		settingsPanel.dungeonTrackerAutoMarkRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerAutoMarkEnabled())
 		settingsPanel.minimapButtonRow.checkbox:SetChecked(MinimapButton.IsShown())
 		settingsPanel.minimapButtonRow.SetAvailable(MinimapButton.IsAvailable(),
 			"Unavailable: this copy of the addon shipped without LibDBIcon.")

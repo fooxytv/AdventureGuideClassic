@@ -331,8 +331,6 @@ local function ResetEncountersForInstance(instanceName)
         it back on the next login.
     ]]
     local cleared = ProgressService.ClearInstance(instanceName)
-    -- A reset is a new run, so its bosses may be skulled again.
-    DungeonTrackerService.ForgetAutoMarks(instanceName)
     if found or cleared then
         _G.AdventureGuideClassic_UI_Encounters_Refresh = true
         DungeonTrackerService.NotifyChanged()
@@ -364,7 +362,6 @@ local function ResetAllEncounters()
     end
 
     ProgressService.ClearAll()
-    DungeonTrackerService.ForgetAutoMarks()
     _G.AdventureGuideClassic_UI_Encounters_Refresh = true
     DungeonTrackerService.NotifyChanged()
     DebugPrint("All instance encounters have been reset")

@@ -157,10 +157,6 @@ read_globals = {
     "UnitGUID", "UnitLevel", "UnitName",
     -- Group size, so the layer probe can borrow a group member's target.
     "IsInRaid", "GetNumGroupMembers",
-    -- The dungeon tracker's auto-mark: whether a unit is there and alive, the
-    -- marker it carries, and whether this player may mark in a raid.
-    "UnitExists", "UnitIsDead", "GetRaidTargetIndex", "SetRaidTarget",
-    "UnitIsGroupLeader", "UnitIsGroupAssistant",
     -- Where the tracker's listener list reports a listener's error, so it
     -- surfaces without breaking the kill handler that fired it.
     "geterrorhandler",

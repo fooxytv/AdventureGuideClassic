@@ -759,8 +759,7 @@ PROBE = """
 
     --[[
         The dungeon tracker's service: which instance the player is in, its bosses in
-        journal order, which unit gets a skull, and the change notification the frame
-        redraws on.
+        journal order, and the change notification the frame redraws on.
 
         The Deadmines is used on every client: it is tagged "all", so every filtered
         list carries it, and its seven bosses are the same everywhere. Defeats go
@@ -800,114 +799,6 @@ PROBE = """
             out.trackerRowsInOrder = inOrder and 1 or 0
             out.trackerFirstDefeated = (rows[1] and rows[1].defeated == true) and 1 or 0
             out.trackerSecondAlive = (rows[2] and rows[2].defeated == false) and 1 or 0
-
-            local found = DungeonTrackerService.FindEncounterByGuid(current, "Creature-0-0-0-0-644-0")
-            out.trackerGuidFindsBoss = found and found.name or "none"
-            out.trackerGuidIgnoresPlayer =
-                DungeonTrackerService.FindEncounterByGuid(current, "Player-1-00000644") == nil and 1 or 0
-
-            -- Sneed's Shredder (642) is alive; Rhahk'Zor (644) was just marked dead.
-            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-642-0" } }
-            out.trackerMarksPlainCase = DungeonTrackerService.ShouldMark("target") and 1 or 0
-
-            _G.AGC_TEST_UNITS.target.marker = 3
-            out.trackerKeepsOthersMarker = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            _G.AGC_TEST_UNITS.target.marker = nil
-
-            _G.AGC_TEST_UNITS.target.dead = true
-            out.trackerSkipsDeadUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            _G.AGC_TEST_UNITS.target.dead = nil
-
-            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-644-0" } }
-            out.trackerSkipsDefeated = DungeonTrackerService.ShouldMark("target") and 0 or 1
-
-            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-642-0" } }
-            SettingsService.SetDungeonTrackerAutoMarkEnabled(false)
-            out.trackerAutoMarkOff = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            SettingsService.SetDungeonTrackerAutoMarkEnabled(true)
-
-            _G.AGC_TEST_IN_RAID = true
-            _G.AGC_TEST_GROUP_ROLE = nil
-            out.trackerRaidNeedsAssist = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            _G.AGC_TEST_GROUP_ROLE = "assist"
-            out.trackerRaidAssistMarks = DungeonTrackerService.ShouldMark("target") and 1 or 0
-            _G.AGC_TEST_GROUP_ROLE = "leader"
-            out.trackerRaidLeaderMarks = DungeonTrackerService.ShouldMark("target") and 1 or 0
-            _G.AGC_TEST_IN_RAID = false
-            _G.AGC_TEST_GROUP_ROLE = nil
-
-            _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
-            out.trackerNoMarkOutside = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
-
-            _G.AGC_TEST_UNITS = {}
-            out.trackerNoMarkWithoutUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
-
-            --[[
-                SetRaidTarget moves a skull that is already on another unit, so one
-                seen on anything the player can see -- focus, mouseover, a party or
-                raid member's target -- is left where it is. A different marker
-                there is no reason to hold back.
-            ]]
-            local shredder = "Creature-0-0-0-0-642-0"
-            local function markedWith(token, marker, size, raid)
-                _G.AGC_TEST_UNITS = { target = { guid = shredder },
-                    [token] = { guid = "Creature-0-0-0-0-999-0", marker = marker } }
-                _G.AGC_TEST_GROUP_SIZE = size or 0
-                _G.AGC_TEST_IN_RAID = raid and true or false
-                _G.AGC_TEST_GROUP_ROLE = raid and "leader" or nil
-                local verdict = DungeonTrackerService.ShouldMark("target")
-                _G.AGC_TEST_GROUP_SIZE = 0
-                _G.AGC_TEST_IN_RAID = false
-                _G.AGC_TEST_GROUP_ROLE = nil
-                return verdict
-            end
-            out.trackerSkullInUse = table.concat({
-                markedWith("focus", 8) and "mark" or "hold",
-                markedWith("mouseover", 8) and "mark" or "hold",
-                markedWith("party2target", 8, 3) and "mark" or "hold",
-                markedWith("raid7target", 8, 10, true) and "mark" or "hold",
-                markedWith("focus", 3) and "mark" or "hold",
-            }, ",")
-            -- The boss's own token seen through a party member is the boss, not another unit.
-            _G.AGC_TEST_UNITS = { target = { guid = shredder }, party1target = { guid = shredder } }
-            _G.AGC_TEST_GROUP_SIZE = 2
-            out.trackerSkullSameBoss = DungeonTrackerService.ShouldMark("target") and 1 or 0
-            _G.AGC_TEST_GROUP_SIZE = 0
-
-            -- Previewing is looking at another instance: never mark from it.
-            _G.AGC_TEST_UNITS = { target = { guid = shredder } }
-            DungeonTrackerService.SetPreviewInstance("The Deadmines")
-            out.trackerNoMarkInPreview = DungeonTrackerService.ShouldMark("target") and 0 or 1
-            DungeonTrackerService.SetPreviewInstance(nil)
-
-            --[[
-                Each boss is skulled once a run: a skull a player takes off stays off.
-                A different instance, or a reset of this one, starts a new run.
-            ]]
-            local first = DungeonTrackerService.MarkUnit("target")
-            local skulled = _G.AGC_TEST_UNITS.target.marker == 8
-            _G.AGC_TEST_UNITS.target.marker = nil
-            local second = DungeonTrackerService.MarkUnit("target")
-            out.trackerMarksOnce = (first and skulled and not second
-                and _G.AGC_TEST_UNITS.target.marker == nil) and 1 or 0
-
-            local elsewhere
-            for _, dungeon in ipairs(InstanceService.GetDungeons()) do
-                if dungeon.name ~= "The Deadmines" then elsewhere = dungeon.name break end
-            end
-            _G.AGC_TEST_INSTANCE = { name = elsewhere, type = "party" }
-            DungeonTrackerService.ShouldMark("target")
-            _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
-            out.trackerMarkForgetsOnNewInstance = DungeonTrackerService.ShouldMark("target") and 1 or 0
-
-            DungeonTrackerService.MarkUnit("target")
-            _G.AGC_TEST_UNITS.target.marker = nil
-            _G.AGC_ResetInstance("The Deadmines")
-            out.trackerMarkForgetsOnReset = DungeonTrackerService.ShouldMark("target") and 1 or 0
-            -- The reset cleared Rhahk'Zor; put him back for what follows.
-            _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
-            _G.AGC_TEST_UNITS = {}
 
             --[[
                 A listener runs inside the kill handlers, so one that errors must
@@ -964,31 +855,6 @@ PROBE = """
             out.trackerNotifiesOnHydrate = trackerChanges > before and 1 or 0
         end
 
-        --[[
-            The GUID lookup against a hand-made instance, for the shapes no real
-            dungeon is guaranteed to carry: a vehicle boss, two bosses sharing an
-            NPC id (journal order wins), a boss with no npcs, and GUID kinds that
-            are never a boss.
-        ]]
-        local synthetic = {
-            name = "Synthetic",
-            { name = "First", npcs = { 100, 200 } },
-            { name = "NoNpcs" },
-            { name = "Second", npcs = { 200 } },
-            { name = "Vehicle", npcs = { 300 } },
-        }
-        local function guidName(guid)
-            local hit = DungeonTrackerService.FindEncounterByGuid(synthetic, guid)
-            return hit and hit.name or "nil"
-        end
-        out.trackerGuidSynthetic = table.concat({
-            guidName("Vehicle-0-0-0-0-300-0"),
-            guidName("Creature-0-0-0-0-200-0"),
-            guidName("Creature-0-0-0-0-999-0"),
-            guidName("Pet-0-0-0-0-100-0"),
-            guidName("GameObject-0-0-0-0-100-0"),
-        }, ",")
-
         -- Preview overrides the client's answer, and nil hands it back.
         _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
         DungeonTrackerService.SetPreviewInstance("The Deadmines")
@@ -1007,8 +873,7 @@ PROBE = """
             out.trackerForeverTotal = -1
         end
 
-        out.trackerDefaultsOn = (SettingsService.GetDungeonTrackerEnabled()
-            and SettingsService.GetDungeonTrackerAutoMarkEnabled()) and 1 or 0
+        out.trackerDefaultsOn = SettingsService.GetDungeonTrackerEnabled() and 1 or 0
         SettingsService.SetDungeonTrackerPosition({ point = "RIGHT", relPoint = "RIGHT", x = -40, y = 10 })
         local pos = SettingsService.GetDungeonTrackerPosition()
         out.trackerPositionRoundTrips = (pos and pos.point == "RIGHT" and pos.relPoint == "RIGHT"
@@ -1017,7 +882,6 @@ PROBE = """
         out.trackerPositionClears = SettingsService.GetDungeonTrackerPosition() == nil and 1 or 0
 
         _G.AGC_TEST_INSTANCE = instanceWas
-        _G.AGC_TEST_UNITS = {}
         ProgressService.ClearAll()
     end
 
@@ -1633,29 +1497,10 @@ TRACKER_EXPECTED = {
     "trackerRowsInOrder": 1,
     "trackerFirstDefeated": 1,
     "trackerSecondAlive": 1,
-    "trackerGuidFindsBoss": "Rhahk'Zor",
-    "trackerGuidIgnoresPlayer": 1,
-    "trackerMarksPlainCase": 1,
-    "trackerKeepsOthersMarker": 1,
-    "trackerSkipsDeadUnit": 1,
-    "trackerSkipsDefeated": 1,
-    "trackerAutoMarkOff": 1,
-    "trackerRaidNeedsAssist": 1,
-    "trackerRaidAssistMarks": 1,
-    "trackerRaidLeaderMarks": 1,
     "trackerListenerErrorContained": 1,
     "trackerListenerErrorReported": 1,
     "trackerNotifiesOnDiscovery": 1,
     "trackerHidesUndiscovered": 1,
-    "trackerGuidSynthetic": "Vehicle,First,nil,nil,nil",
-    "trackerNoMarkOutside": 1,
-    "trackerNoMarkWithoutUnit": 1,
-    "trackerSkullInUse": "hold,hold,hold,hold,mark",
-    "trackerSkullSameBoss": 1,
-    "trackerNoMarkInPreview": 1,
-    "trackerMarksOnce": 1,
-    "trackerMarkForgetsOnNewInstance": 1,
-    "trackerMarkForgetsOnReset": 1,
     "trackerNotifiesOnReset": 1,
     "trackerResetClears": 1,
     "trackerNotifiesOnResetAll": 1,

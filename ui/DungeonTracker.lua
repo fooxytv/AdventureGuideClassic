@@ -8,7 +8,7 @@ select(2, ...).SetupGlobalFacade()
 
 --[[
 	The on-screen dungeon tracker: the bosses of the instance the player is in, a
-	tick on each one beaten, and the raid marker a boss carries when it is known.
+	tick on each one beaten, and a count in the header.
 
 	Not a UI component. Components are built lazily when the journal first opens,
 	and this has to exist from login whether the journal is ever opened or not, so
@@ -27,7 +27,6 @@ local PADDING = 6
 -- Right side of the screen, below the minimap, where the quest tracker sits.
 local DEFAULT_POSITION = { point = "TOPRIGHT", relPoint = "TOPRIGHT", x = -90, y = -260 }
 
-local MARKER_TEXTURE = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 local CHECK_TEXTURE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 
 --[[
@@ -40,19 +39,6 @@ local PORTRAIT_LEFT, PORTRAIT_RIGHT, PORTRAIT_TOP, PORTRAIT_BOTTOM = 0.28, 0.72,
 local frame
 local rowButtons = { }
 local currentInstance
--- encounter table -> raid target index (1-8), learned from target and mouseover.
-local markers = { }
-
---[[
-	The raid target sheet is a 4x4 grid; indices 1-8 fill the top two rows left to
-	right. Computed here rather than through FrameXML's SetRaidTargetIconTexture so
-	there is no client to check it on.
-]]
-local function SetMarkerTexture(texture, index)
-	local column = (index - 1) % 4
-	local row = math.floor((index - 1) / 4)
-	texture:SetTexCoord(column / 4, (column + 1) / 4, row / 4, (row + 1) / 4)
-end
 
 local function ApplyPosition()
 	local pos = SettingsService.GetDungeonTrackerPosition() or DEFAULT_POSITION
@@ -96,15 +82,9 @@ local function CreateRowButton(index)
 	button.check:SetPoint("RIGHT", button, "RIGHT", 0, 0)
 	button.check:SetTexture(CHECK_TEXTURE)
 
-	-- A fixed slot left of the tick, so a marker appearing does not shift the name.
-	button.marker = button:CreateTexture(nil, "OVERLAY")
-	button.marker:SetSize(ICON_SIZE - 2, ICON_SIZE - 2)
-	button.marker:SetPoint("RIGHT", button, "RIGHT", -(ICON_SIZE + 2), 0)
-	button.marker:SetTexture(MARKER_TEXTURE)
-
 	button.name = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 	button.name:SetPoint("LEFT", button.portrait, "RIGHT", 6, 0)
-	button.name:SetPoint("RIGHT", button.marker, "LEFT", -4, 0)
+	button.name:SetPoint("RIGHT", button.check, "LEFT", -4, 0)
 	button.name:SetJustifyH("LEFT")
 	button.name:SetWordWrap(false)
 
@@ -129,25 +109,13 @@ local function DrawRow(button, row)
 		button.name:SetTextColor(1, 1, 1)
 		button.check:Hide()
 	end
-	-- A beaten boss's marker is history, and only clutters the tick beside it.
-	local marker = not row.defeated and markers[row.encounter]
-	if marker then
-		SetMarkerTexture(button.marker, marker)
-		button.marker:Show()
-	else
-		button.marker:Hide()
-	end
 	button:Show()
 end
 
 local function Refresh()
 	if not frame then return end
 	local instance = DungeonTrackerService.GetCurrentInstance()
-	-- Markers belong to the run they were seen in.
-	if instance ~= currentInstance then
-		wipe(markers)
-		currentInstance = instance
-	end
+	currentInstance = instance
 	if not instance or not SettingsService.GetDungeonTrackerEnabled() then
 		frame:Hide()
 		return
@@ -174,29 +142,6 @@ local function Refresh()
 	end
 	frame:SetHeight(PADDING * 2 + HEADER_HEIGHT + total * ROW_HEIGHT)
 	frame:Show()
-end
-
---[[
-	Remember the marker a boss carries when the player can see it on a unit. The
-	game only answers for a unit token, so this is as much as can be known.
-]]
-local function LearnMarker(unit)
-	if not currentInstance or not UnitExists(unit) then return end
-	local encounter = DungeonTrackerService.FindEncounterByGuid(currentInstance, UnitGUID(unit))
-	if not encounter then return end
-	local marker = GetRaidTargetIndex(unit)
-	if marker == 0 then marker = nil end
-	if markers[encounter] ~= marker then
-		-- A marker is on one unit at a time, so seeing it here means it left any
-		-- other boss it was remembered on.
-		if marker then
-			for other, otherMarker in pairs(markers) do
-				if otherMarker == marker then markers[other] = nil end
-			end
-		end
-		markers[encounter] = marker
-		Refresh()
-	end
 end
 
 local function CreateTrackerFrame()
@@ -245,29 +190,12 @@ local eventFrame = CreateFrame("Frame")
 Compat.RegisterEvents(eventFrame,
 	"PLAYER_LOGIN",
 	"PLAYER_ENTERING_WORLD",
-	"ZONE_CHANGED_NEW_AREA",
-	"PLAYER_TARGET_CHANGED",
-	"UPDATE_MOUSEOVER_UNIT",
-	"RAID_TARGET_UPDATE")
+	"ZONE_CHANGED_NEW_AREA")
 eventFrame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		CreateTrackerFrame()
-		Refresh()
-		return
 	end
-	if not frame then return end
-	if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
-		Refresh()
-	elseif event == "PLAYER_TARGET_CHANGED" then
-		DungeonTrackerService.MarkUnit("target")
-		LearnMarker("target")
-	elseif event == "UPDATE_MOUSEOVER_UNIT" then
-		DungeonTrackerService.MarkUnit("mouseover")
-		LearnMarker("mouseover")
-	elseif event == "RAID_TARGET_UPDATE" then
-		LearnMarker("target")
-		LearnMarker("mouseover")
-	end
+	Refresh()
 end)
 
 --[[

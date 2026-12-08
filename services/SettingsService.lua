@@ -23,10 +23,9 @@ local defaults = {
 	-- Learnable-spell row on the level-up toast. Off by default while the data is
 	-- still being validated; opt-in from the settings panel.
 	LevelUpSpells = false,
-	-- The on-screen boss list inside a dungeon or raid, and the skull it puts on
-	-- an unmarked boss. Position is nil until the frame is first dragged.
+	-- The on-screen boss list inside a dungeon or raid. Position is nil until the
+	-- frame is first dragged.
 	DungeonTracker = true,
-	DungeonTrackerAutoMark = true,
 	DungeonTrackerPosition = nil,
 }
 local SCALE_MIN = 0.5
@@ -104,18 +103,6 @@ end
 function SettingsService.SetDungeonTrackerEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.DungeonTracker = enabled and true or false
-end
-
-function SettingsService.GetDungeonTrackerAutoMarkEnabled()
-	EnsureSettings()
-	local value = SavedVariables.Settings.DungeonTrackerAutoMark
-	if value == nil then return defaults.DungeonTrackerAutoMark end
-	return value and true or false
-end
-
-function SettingsService.SetDungeonTrackerAutoMarkEnabled(enabled)
-	EnsureSettings()
-	SavedVariables.Settings.DungeonTrackerAutoMark = enabled and true or false
 end
 
 --[[
