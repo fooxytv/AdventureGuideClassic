@@ -177,10 +177,13 @@ function UI.ShowEncounter(instanceName, bossName)
     local instance = InstanceService.GetInstanceByName(instanceName)
     if not instance then return end
     EnsureInitialized()
-    if not EncounterJournal:IsShown() then
+    -- Showing the journal plays its own open sound in OnShow, so the page-turn
+    -- sound is only for a journal that was already open.
+    if EncounterJournal:IsShown() then
+        PlaySound(SOUNDKIT.IG_SPELLBOOK_OPEN)
+    else
         EncounterJournal:Show()
     end
-    PlaySound(SOUNDKIT.IG_SPELLBOOK_OPEN)
     AdventureGuideNavigationService.Reset()
     --[[
         Clicking through leaves the journal showing a dungeon or a raid, so the lit
