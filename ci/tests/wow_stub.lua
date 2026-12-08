@@ -388,7 +388,19 @@ _G.C_CombatLog = {
 -- Loose globals
 --------------------------------------------------------------------------------
 
-_G.GetInstanceInfo = function() return "Test Instance", "party", 1, "Normal", 5 end
+--[[
+	The instance the player is standing in, settable so the dungeon tracker can be
+	put inside one: AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }.
+	nil leaves the default every earlier test was written against.
+]]
+_G.AGC_TEST_INSTANCE = nil
+_G.GetInstanceInfo = function()
+	local instance = _G.AGC_TEST_INSTANCE
+	if instance then
+		return instance.name, instance.type or "party", 1, "Normal", 5
+	end
+	return "Test Instance", "party", 1, "Normal", 5
+end
 _G.GetRealmName = function() return "TestRealm" end
 _G.UnitName = function() return "Tester" end
 --[[
@@ -417,7 +429,48 @@ _G.IsInInstance = function()
 	if _G.AGC_TEST_IN_INSTANCE then return true, "party" end
 	return false, "none"
 end
-_G.UnitGUID = function() return "Player-1-00000001" end
+--[[
+	Units other than the player, keyed by token: AGC_TEST_UNITS.target =
+	{ guid = "Creature-0-0-0-0-644-0", dead = false, marker = nil }. A token with
+	no entry does not exist, as an empty target does not in game. marker is the
+	raid target index SetRaidTarget writes and GetRaidTargetIndex reads.
+]]
+_G.AGC_TEST_UNITS = {}
+_G.UnitGUID = function(unit)
+	local entry = unit and _G.AGC_TEST_UNITS[unit]
+	if entry then return entry.guid end
+	return "Player-1-00000001"
+end
+_G.UnitExists = function(unit)
+	return unit == "player" or (unit ~= nil and _G.AGC_TEST_UNITS[unit] ~= nil)
+end
+_G.UnitIsDead = function(unit)
+	local entry = unit and _G.AGC_TEST_UNITS[unit]
+	return entry ~= nil and entry.dead == true
+end
+_G.GetRaidTargetIndex = function(unit)
+	local entry = unit and _G.AGC_TEST_UNITS[unit]
+	return entry and entry.marker or nil
+end
+_G.SetRaidTarget = function(unit, index)
+	local entry = unit and _G.AGC_TEST_UNITS[unit]
+	if entry then
+		entry.marker = (index ~= 0) and index or nil
+	end
+end
+--[[
+	The player's group: AGC_TEST_IN_RAID, and AGC_TEST_GROUP_ROLE as "leader",
+	"assist" or nil. Solo by default.
+]]
+_G.AGC_TEST_IN_RAID = false
+_G.AGC_TEST_GROUP_ROLE = nil
+_G.IsInRaid = function() return _G.AGC_TEST_IN_RAID == true end
+_G.UnitIsGroupLeader = function(unit)
+	return unit == "player" and _G.AGC_TEST_GROUP_ROLE == "leader"
+end
+_G.UnitIsGroupAssistant = function(unit)
+	return unit == "player" and _G.AGC_TEST_GROUP_ROLE == "assist"
+end
 _G.GetInventoryItemID = function() return nil end
 _G.GetItemInfo = function() return nil end
 _G.GetItemInfoInstant = function() return nil end

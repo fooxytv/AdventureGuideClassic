@@ -758,6 +758,137 @@ PROBE = """
     end
 
     --[[
+        The dungeon tracker's service: which instance the player is in, its bosses in
+        journal order, which unit gets a skull, and the change notification the frame
+        redraws on.
+
+        The Deadmines is used on every client: it is tagged "all", so every filtered
+        list carries it, and its seven bosses are the same everywhere. Defeats go
+        through AGC_MarkDefeated and AGC_ResetInstance, which reach the same
+        EncounterObjectives functions a real kill and a real reset do -- those are the
+        hook points the notification has to fire from.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local trackerChanges = 0
+        DungeonTrackerService.RegisterListener(function()
+            trackerChanges = trackerChanges + 1
+        end)
+        ProgressService.ClearAll()
+
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        out.trackerOutsideIsNil = DungeonTrackerService.GetCurrentInstance() == nil and 1 or 0
+
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        local current = DungeonTrackerService.GetCurrentInstance()
+        out.trackerFindsDeadmines = (current and current.name == "The Deadmines") and 1 or 0
+
+        if current then
+            local before = trackerChanges
+            _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+            out.trackerNotifiesOnKill = trackerChanges > before and 1 or 0
+
+            local rows, defeatedCount, total = DungeonTrackerService.GetRows(current)
+            out.trackerTotal = total
+            out.trackerDefeated = defeatedCount
+            local inOrder = #rows == total and total > 0
+            for i, row in ipairs(rows) do
+                if row.encounter ~= current[i] or row.name ~= current[i].name then
+                    inOrder = false
+                end
+            end
+            out.trackerRowsInOrder = inOrder and 1 or 0
+            out.trackerFirstDefeated = (rows[1] and rows[1].defeated == true) and 1 or 0
+            out.trackerSecondAlive = (rows[2] and rows[2].defeated == false) and 1 or 0
+
+            local found = DungeonTrackerService.FindEncounterByGuid(current, "Creature-0-0-0-0-644-0")
+            out.trackerGuidFindsBoss = found and found.name or "none"
+            out.trackerGuidIgnoresPlayer =
+                DungeonTrackerService.FindEncounterByGuid(current, "Player-1-00000644") == nil and 1 or 0
+
+            -- Sneed's Shredder (642) is alive; Rhahk'Zor (644) was just marked dead.
+            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-642-0" } }
+            out.trackerMarksPlainCase = DungeonTrackerService.ShouldMark("target") and 1 or 0
+
+            _G.AGC_TEST_UNITS.target.marker = 3
+            out.trackerKeepsOthersMarker = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            _G.AGC_TEST_UNITS.target.marker = nil
+
+            _G.AGC_TEST_UNITS.target.dead = true
+            out.trackerSkipsDeadUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            _G.AGC_TEST_UNITS.target.dead = nil
+
+            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-644-0" } }
+            out.trackerSkipsDefeated = DungeonTrackerService.ShouldMark("target") and 0 or 1
+
+            _G.AGC_TEST_UNITS = { target = { guid = "Creature-0-0-0-0-642-0" } }
+            SettingsService.SetDungeonTrackerAutoMarkEnabled(false)
+            out.trackerAutoMarkOff = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            SettingsService.SetDungeonTrackerAutoMarkEnabled(true)
+
+            _G.AGC_TEST_IN_RAID = true
+            _G.AGC_TEST_GROUP_ROLE = nil
+            out.trackerRaidNeedsAssist = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            _G.AGC_TEST_GROUP_ROLE = "assist"
+            out.trackerRaidAssistMarks = DungeonTrackerService.ShouldMark("target") and 1 or 0
+            _G.AGC_TEST_IN_RAID = false
+            _G.AGC_TEST_GROUP_ROLE = nil
+
+            _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+            out.trackerNoMarkOutside = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+
+            _G.AGC_TEST_UNITS = {}
+            out.trackerNoMarkWithoutUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
+
+            before = trackerChanges
+            _G.AGC_ResetInstance("The Deadmines")
+            out.trackerNotifiesOnReset = trackerChanges > before and 1 or 0
+            local _, afterReset = DungeonTrackerService.GetRows(current)
+            out.trackerResetClears = afterReset == 0 and 1 or 0
+
+            before = trackerChanges
+            _G.AGC_ResetAllEncounters()
+            out.trackerNotifiesOnResetAll = trackerChanges > before and 1 or 0
+
+            before = trackerChanges
+            ProgressService.Hydrate()
+            out.trackerNotifiesOnHydrate = trackerChanges > before and 1 or 0
+        end
+
+        -- Preview overrides the client's answer, and nil hands it back.
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        local previewed = DungeonTrackerService.GetCurrentInstance()
+        out.trackerPreview = (previewed and previewed.name == "The Deadmines") and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+        out.trackerPreviewCleared = DungeonTrackerService.GetCurrentInstance() == nil and 1 or 0
+
+        -- A Forever-only dungeon: five bosses there, unknown everywhere else.
+        _G.AGC_TEST_INSTANCE = { name = "Alcaz Prison", type = "party" }
+        local alcaz = DungeonTrackerService.GetCurrentInstance()
+        if alcaz then
+            local _, _, alcazTotal = DungeonTrackerService.GetRows(alcaz)
+            out.trackerForeverTotal = alcazTotal
+        else
+            out.trackerForeverTotal = -1
+        end
+
+        out.trackerDefaultsOn = (SettingsService.GetDungeonTrackerEnabled()
+            and SettingsService.GetDungeonTrackerAutoMarkEnabled()) and 1 or 0
+        SettingsService.SetDungeonTrackerPosition({ point = "RIGHT", relPoint = "RIGHT", x = -40, y = 10 })
+        local pos = SettingsService.GetDungeonTrackerPosition()
+        out.trackerPositionRoundTrips = (pos and pos.point == "RIGHT" and pos.relPoint == "RIGHT"
+            and pos.x == -40 and pos.y == 10) and 1 or 0
+        SettingsService.SetDungeonTrackerPosition(nil)
+        out.trackerPositionClears = SettingsService.GetDungeonTrackerPosition() == nil and 1 or 0
+
+        _G.AGC_TEST_INSTANCE = instanceWas
+        _G.AGC_TEST_UNITS = {}
+        ProgressService.ClearAll()
+    end
+
+    --[[
         The suggestion ranking.
 
         Two real instances are doctored and put back, rather than named, because
@@ -1357,6 +1488,40 @@ PROBE = """
 
 """
 
+# The dungeon tracker reads The Deadmines on every client, so its verdicts are the
+# same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
+# set per client below.
+TRACKER_EXPECTED = {
+    "trackerOutsideIsNil": 1,
+    "trackerFindsDeadmines": 1,
+    "trackerNotifiesOnKill": 1,
+    "trackerTotal": 7,
+    "trackerDefeated": 1,
+    "trackerRowsInOrder": 1,
+    "trackerFirstDefeated": 1,
+    "trackerSecondAlive": 1,
+    "trackerGuidFindsBoss": "Rhahk'Zor",
+    "trackerGuidIgnoresPlayer": 1,
+    "trackerMarksPlainCase": 1,
+    "trackerKeepsOthersMarker": 1,
+    "trackerSkipsDeadUnit": 1,
+    "trackerSkipsDefeated": 1,
+    "trackerAutoMarkOff": 1,
+    "trackerRaidNeedsAssist": 1,
+    "trackerRaidAssistMarks": 1,
+    "trackerNoMarkOutside": 1,
+    "trackerNoMarkWithoutUnit": 1,
+    "trackerNotifiesOnReset": 1,
+    "trackerResetClears": 1,
+    "trackerNotifiesOnResetAll": 1,
+    "trackerNotifiesOnHydrate": 1,
+    "trackerPreview": 1,
+    "trackerPreviewCleared": 1,
+    "trackerDefaultsOn": 1,
+    "trackerPositionRoundTrips": 1,
+    "trackerPositionClears": 1,
+}
+
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
@@ -1485,6 +1650,8 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
     },
     "sod": {
         "pretendFailures": "",
@@ -1611,6 +1778,8 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
     },
     "tbc": {
         "pretendFailures": "",
@@ -1737,6 +1906,8 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -1878,6 +2049,8 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": 5,
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -2005,6 +2178,8 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": 5,
     },
 }
 

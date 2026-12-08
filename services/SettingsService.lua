@@ -23,6 +23,11 @@ local defaults = {
 	-- Learnable-spell row on the level-up toast. Off by default while the data is
 	-- still being validated; opt-in from the settings panel.
 	LevelUpSpells = false,
+	-- The on-screen boss list inside a dungeon or raid, and the skull it puts on
+	-- an unmarked boss. Position is nil until the frame is first dragged.
+	DungeonTracker = true,
+	DungeonTrackerAutoMark = true,
+	DungeonTrackerPosition = nil,
 }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
@@ -87,6 +92,50 @@ end
 function SettingsService.SetLevelUpSpellsEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.LevelUpSpells = enabled
+end
+
+function SettingsService.GetDungeonTrackerEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTracker
+	if value == nil then return defaults.DungeonTracker end
+	return value and true or false
+end
+
+function SettingsService.SetDungeonTrackerEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTracker = enabled and true or false
+end
+
+function SettingsService.GetDungeonTrackerAutoMarkEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTrackerAutoMark
+	if value == nil then return defaults.DungeonTrackerAutoMark end
+	return value and true or false
+end
+
+function SettingsService.SetDungeonTrackerAutoMarkEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerAutoMark = enabled and true or false
+end
+
+--[[
+	A plain { point, relPoint, x, y } table, copied both ways so the caller can
+	never hand in, or get back, something saved state shares. nil means "not moved
+	yet"; the tracker picks its own default spot.
+]]
+local function CopyTrackerPosition(pos)
+	if type(pos) ~= "table" then return nil end
+	return { point = pos.point, relPoint = pos.relPoint, x = pos.x, y = pos.y }
+end
+
+function SettingsService.GetDungeonTrackerPosition()
+	EnsureSettings()
+	return CopyTrackerPosition(SavedVariables.Settings.DungeonTrackerPosition)
+end
+
+function SettingsService.SetDungeonTrackerPosition(pos)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerPosition = CopyTrackerPosition(pos)
 end
 
 function SettingsService.IsLevelUpToastEnabled()

@@ -27,7 +27,8 @@ globals = {
     "UI", "Widgets", "Atlas", "DynamicTable", "SavedVariables",
     "SavedVariablesName", "addonName", "LayerProbe",
     "AdventureGuideNavigationService", "AdventureObjectives",
-    "CreatureModelService", "DungeonMapService", "HyperlinkService",
+    "CreatureModelService", "DungeonMapService", "DungeonTrackerService",
+    "HyperlinkService",
     "ProgressService", "DiscoveryService",
     "InstanceService", "LeatrixMapsService", "LootFilterService",
     "ModelPresetService", "NPCService",
@@ -155,6 +156,10 @@ read_globals = {
     "UnitGUID", "UnitLevel", "UnitName",
     -- Group size, so the layer probe can borrow a group member's target.
     "IsInRaid", "GetNumGroupMembers",
+    -- The dungeon tracker's auto-mark: whether a unit is there and alive, the
+    -- marker it carries, and whether this player may mark in a raid.
+    "UnitExists", "UnitIsDead", "GetRaidTargetIndex", "SetRaidTarget",
+    "UnitIsGroupLeader", "UnitIsGroupAssistant",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
     -- GetItemIcon is guarded at every call site and QUESTION_MARK_ICON has a
     -- literal fallback beside it, so neither has to exist on every client.
