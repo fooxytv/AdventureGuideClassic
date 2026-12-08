@@ -93,12 +93,28 @@ local function OnRowClick(button)
 end
 
 --[[
-	The wishlist items this boss drops, under its name. Quality-coloured when the
-	client has the item cached, else the stored link (already coloured), else the
-	name in white. Obtained ones are grey and say so. Nothing for an undiscovered
+	The wishlist items this boss drops, under its name, each coloured by ItemColor.
+	Obtained ones are grey and say so. Nothing for an undiscovered
 	boss: the service returns nothing for one either, and this keeps it that way
 	even if that changes.
 ]]
+--[[
+	Every item reads the same way, a plain name in its quality colour: the client's
+	quality when the item is cached, else the colour code the stored link starts
+	with, else white.
+]]
+local function ItemColor(item)
+	local color = item.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[item.quality]
+	if color then return color.r, color.g, color.b end
+	if type(item.link) == "string" then
+		local r, g, b = item.link:match("^|c%x%x(%x%x)(%x%x)(%x%x)")
+		if r then
+			return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
+		end
+	end
+	return 1, 1, 1
+end
+
 local function AddWishlistLines(row)
 	if not (row.discovered and currentInstance) then return end
 	local items = DungeonTrackerService.GetWishlistItems(currentInstance, row.encounter)
@@ -106,15 +122,10 @@ local function AddWishlistLines(row)
 	GameTooltip:AddLine(" ")
 	GameTooltip:AddLine("On your wishlist", 1, 0.82, 0)
 	for _, item in ipairs(items) do
-		local color = item.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[item.quality]
 		if item.obtained then
 			GameTooltip:AddLine(item.name .. " (obtained)", 0.5, 0.5, 0.5)
-		elseif color then
-			GameTooltip:AddLine(item.name, color.r, color.g, color.b)
-		elseif type(item.link) == "string" and item.link:find("|H", 1, true) then
-			GameTooltip:AddLine(item.link)
 		else
-			GameTooltip:AddLine(item.name, 1, 1, 1)
+			GameTooltip:AddLine(item.name, ItemColor(item))
 		end
 	end
 	GameTooltip:AddLine(" ")
