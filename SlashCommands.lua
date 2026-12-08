@@ -45,6 +45,9 @@ SlashCmdList["ADVENTUREGUIDECLASSIC"] = function(message)
 		else
 			print("|cffff5555[AGC]|r IconProbe is not available on this client.")
 		end
+	elseif (message == "whatsnew") then
+		-- The current version's notes; see ui/WhatsNew.lua. Does not mark them seen.
+		WhatsNewWindow.Show()
 	elseif (message == "layer") then
 		-- Which layer/shard the character is on; see LayerProbe.lua.
 		if LayerProbe and LayerProbe.Report then

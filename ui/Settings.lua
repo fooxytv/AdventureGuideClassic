@@ -242,7 +242,7 @@ function component.Init(components_)
 
 	local toastContainer = CreateFrame("Frame", "AGCSettingsToastContainer", content)
 	toastContainer:SetPoint("TOPLEFT", toastDesc, "BOTTOMLEFT", 0, -8)
-	toastContainer:SetSize(400, 156)
+	toastContainer:SetSize(400, 222)
 
 	settingsPanel.levelUpRow = CreateOptionsCheckbox(
 		toastContainer,
@@ -292,6 +292,29 @@ function component.Init(components_)
 		function() return SettingsService.GetToastEnabled("WishlistItem") end,
 		function(val) SettingsService.SetToastEnabled("WishlistItem", val) end
 	)
+
+	settingsPanel.whatsNewRow = CreateOptionsCheckbox(
+		toastContainer,
+		"WhatsNew",
+		"Show What's New After Updates",
+		"Open the what's-new window once after the addon updates. Also /agc whatsnew.",
+		4,
+		function() return SettingsService.GetWhatsNewOnUpdate() end,
+		function(val) SettingsService.SetWhatsNewOnUpdate(val) end
+	)
+
+	-- Its own row: beside the checkbox it would sit over the description.
+	local whatsNewButtonRow = CreateFrame("Frame", "AGCSettingsWhatsNewButtonRow", toastContainer)
+	whatsNewButtonRow:SetSize(SETTINGS_CHECKBOX_WIDTH, 30)
+	whatsNewButtonRow:SetPoint("TOPLEFT", toastContainer, "TOPLEFT", SETTINGS_LEFT_PADDING, -5 * SETTINGS_ROW_HEIGHT)
+	local whatsNewButton = CreateFrame("Button", "AGCSettingsWhatsNewButton", whatsNewButtonRow, "UIPanelButtonTemplate")
+	whatsNewButton:SetSize(140, 22)
+	whatsNewButton:SetPoint("TOPLEFT", whatsNewButtonRow, "TOPLEFT", 0, -2)
+	whatsNewButton:SetText("Show What's New")
+	whatsNewButton:SetScript("OnClick", function()
+		WhatsNewWindow.Show()
+	end)
+	settingsPanel.whatsNewButton = whatsNewButton
 
 	local discoveryHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
 	discoveryHeader:SetPoint("TOPLEFT", toastContainer, "BOTTOMLEFT", 0, -8)
@@ -384,6 +407,7 @@ function component.Init(components_)
 		settingsPanel.levelUpSpellsRow.checkbox:SetChecked(SettingsService.GetLevelUpSpellsEnabled())
 		settingsPanel.bossDefeatedRow.checkbox:SetChecked(SettingsService.GetToastEnabled("BossDefeated"))
 		settingsPanel.wishlistRow.checkbox:SetChecked(SettingsService.GetToastEnabled("WishlistItem"))
+		settingsPanel.whatsNewRow.checkbox:SetChecked(SettingsService.GetWhatsNewOnUpdate())
 		settingsPanel.minimapButtonRow.checkbox:SetChecked(MinimapButton.IsShown())
 		settingsPanel.minimapButtonRow.SetAvailable(MinimapButton.IsAvailable(),
 			"Unavailable: this copy of the addon shipped without LibDBIcon.")
