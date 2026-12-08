@@ -1184,6 +1184,72 @@ PROBE = """
         ProgressService.ClearAll()
         _G.AGC_ResetAllEncounters()
 
+        --[[
+            The tracker tooltip's wishlist items: the boss's filtered loot joined
+            with the wishlist on item ID. Rhahk'Zor drops 872 (tagged classic) and
+            5187 (tagged tbc), so which one shows is the client's loot filter at
+            work. The sourceBoss given here is deliberately wrong: the join is on
+            the ID. The stub's GetItemInfo knows nothing, so names come from the
+            stored entry, then the stored link, then the ID.
+        ]]
+        local bossNamed = { }
+        for _, encounter in ipairs(deadmines) do bossNamed[encounter.name] = encounter end
+        local function wishIds(items)
+            local ids = { }
+            for _, item in ipairs(items) do ids[#ids + 1] = tostring(item.itemID) end
+            return table.concat(ids, ",")
+        end
+        WishlistService.ClearAll()
+        WishlistService.AddItem(872, "link872", "Item 872", "Unknown", "The Deadmines")
+        WishlistService.AddItem(5187, "link5187", "Item 5187", "Unknown", "The Deadmines")
+        WishlistService.AddItem(5194, "link5194", "Item 5194", "Cookie", "The Deadmines")
+        WishlistService.AddItem(5199, nil, nil, "Gilnid", "The Deadmines")
+        WishlistService.AddItem(1156, "|cff0070dd|Hitem:1156::::|h[Lavishly Jeweled Ring]|h|r",
+            "Unknown", "Gilnid", "The Deadmines")
+        WishlistService.AddItem(5201, "link5201", "Item 5201", "Captain Greenskin", "Elsewhere")
+
+        out.trackerWishlistFiltered = wishIds(
+            DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Rhahk'Zor"]))
+        local sneedItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Sneed's Shredder"])
+        local first = sneedItems[1]
+        out.trackerWishlistOneBoss = (#sneedItems == 1 and first and first.itemID == 5194
+            and first.name == "Item 5194" and first.link == "link5194"
+            and first.quality == nil and first.obtained == false) and 1 or 0
+        local gilnidItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Gilnid"])
+        out.trackerWishlistNames = (gilnidItems[1] and gilnidItems[1].name or "nil")
+            .. "|" .. (gilnidItems[2] and gilnidItems[2].name or "nil")
+        out.trackerWishlistByName = #DungeonTrackerService.GetWishlistItems("The Deadmines",
+            bossNamed["Captain Greenskin"])
+        out.trackerWishlistNoneForBoss = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Edwin VanCleef"])
+        WishlistService.GetWishlist()[5194].obtainedDate = 1
+        sneedItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Sneed's Shredder"])
+        out.trackerWishlistObtained = (#sneedItems == 1 and sneedItems[1].obtained == true) and 1 or 0
+
+        --[[
+            Discovery on: nothing for a boss not yet met. Once met, the items show
+            even with the journal open on another instance, whose discovery state
+            GetEncounterLoot would otherwise have asked about.
+        ]]
+        local navWas = AdventureGuideNavigationService.GetInstance()
+        DiscoveryService.SetEnabled(true)
+        ProgressService.ClearAll()
+        out.trackerWishlistHidesUndiscovered = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Sneed's Shredder"])
+        ProgressService.MarkDefeated("The Deadmines", bossNamed["Sneed's Shredder"])
+        for _, candidate in ipairs(InstanceService.GetDungeons()) do
+            if candidate.name ~= "The Deadmines" then
+                AdventureGuideNavigationService.SetInstance(candidate)
+                break
+            end
+        end
+        out.trackerWishlistIgnoresJournalInstance = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Sneed's Shredder"])
+        AdventureGuideNavigationService.SetInstance(navWas)
+        DiscoveryService.SetEnabled(false)
+        ProgressService.ClearAll()
+        WishlistService.ClearAll()
+
         SavedVariables = savedWas
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = nowWas
@@ -1860,6 +1926,13 @@ TRACKER_EXPECTED = {
     "trackerSimulateKillToasts": "Sneed's Shredder",
     "trackerSimulateKillDebounced": 1,
     "trackerSimulateKillBadArgs": 1,
+    "trackerWishlistOneBoss": 1,
+    "trackerWishlistNames": "Item 5199|Lavishly Jeweled Ring",
+    "trackerWishlistByName": 1,
+    "trackerWishlistNoneForBoss": 0,
+    "trackerWishlistObtained": 1,
+    "trackerWishlistHidesUndiscovered": 0,
+    "trackerWishlistIgnoresJournalInstance": 1,
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
@@ -1993,6 +2066,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "872",
     },
     "sod": {
         "resolveBlackfathom": "raid",
@@ -2122,6 +2196,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "872",
     },
     "tbc": {
         "resolveBlackfathom": "dungeon",
@@ -2251,6 +2326,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "5187",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -2395,6 +2471,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": 5,
+        "trackerWishlistFiltered": "872",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -2525,6 +2602,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         "trackerForeverTotal": 5,
+        "trackerWishlistFiltered": "872",
     },
 }
 

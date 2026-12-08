@@ -76,10 +76,21 @@ end
 	selected encounter; pass one explicitly to read another boss's table, which is how
 	the pinned-loot filter gathers a whole instance's picks without navigating to each
 	boss in turn.
+
+	The discovery gate asks about the journal's selected instance unless
+	forInstanceName names the one the encounter belongs to. A caller reading a boss
+	outside the journal -- the tracker -- passes it, or a boss already met would read
+	as empty whenever the journal happens to be open on another instance.
 ]]
-function AdventureGuideNavigationService.GetEncounterLoot(forEncounter)
+function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInstanceName)
 	local target = forEncounter or encounter
-	if not AdventureGuideNavigationService.IsEncounterDiscovered(target) then
+	local discovered
+	if forInstanceName then
+		discovered = DiscoveryService.IsDiscovered(forInstanceName, target)
+	else
+		discovered = AdventureGuideNavigationService.IsEncounterDiscovered(target)
+	end
+	if not discovered then
 		return { loot = { }, sharedLoot = { }, rareLoot = { },
 			veryRareLoot = { }, extremelyRareLoot = { } }
 	end

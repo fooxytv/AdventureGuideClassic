@@ -80,6 +80,63 @@ function DungeonTrackerService.GetRows(instance)
 	return rows, defeatedCount, #rows
 end
 
+--[[
+	The wishlist items that drop from this boss, for the row's tooltip: the boss's
+	loot, filtered for this client and difficulty by GetEncounterLoot, joined with
+	the wishlist on item ID. Joined on the ID rather than the entry's sourceBoss,
+	which was stored as "Unknown" by older versions and is only ever a name.
+
+	Each is { itemID, name, link, quality, obtained }. name is never nil: the
+	client's name if the item is cached, else the stored name, else the one in
+	the stored link, else "Item <id>". link and quality are nil when unknown.
+
+	A boss the player has not discovered returns nothing, so the tooltip cannot
+	reveal its loot.
+]]
+local LOOT_KEYS = { "loot", "sharedLoot", "rareLoot", "veryRareLoot", "extremelyRareLoot" }
+
+local function ItemDisplay(itemID, entry)
+	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	local name, link, quality
+	if getInfo then
+		name, link, quality = getInfo(itemID)
+	end
+	link = link or entry.itemLink
+	if not name and entry.itemName and entry.itemName ~= "Unknown" then
+		name = entry.itemName
+	end
+	if not name and type(link) == "string" then
+		name = link:match("%[(.-)%]")
+	end
+	return name or ("Item " .. itemID), link, quality
+end
+
+function DungeonTrackerService.GetWishlistItems(instance, encounter)
+	local items = { }
+	local instanceName = type(instance) == "table" and instance.name or instance
+	if type(encounter) ~= "table" or not instanceName then return items end
+	if not DiscoveryService.IsDiscovered(instanceName, encounter) then return items end
+	local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, instanceName)
+	local seen = { }
+	for _, key in ipairs(LOOT_KEYS) do
+		for _, itemID in ipairs(loot[key] or { }) do
+			local entry = not seen[itemID] and WishlistService.IsOnWishlist(itemID)
+			if entry then
+				seen[itemID] = true
+				local name, link, quality = ItemDisplay(itemID, entry)
+				table.insert(items, {
+					itemID = itemID,
+					name = name,
+					link = link,
+					quality = quality,
+					obtained = entry.obtainedDate ~= nil,
+				})
+			end
+		end
+	end
+	return items
+end
+
 function DungeonTrackerService.RegisterListener(fn)
 	if type(fn) == "function" then
 		table.insert(listeners, fn)

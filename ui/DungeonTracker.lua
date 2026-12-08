@@ -92,10 +92,39 @@ local function OnRowClick(button)
 	UI.ShowEncounter(currentInstance.name, row.discovered and row.encounter.name or nil)
 end
 
+--[[
+	The wishlist items this boss drops, under its name. Quality-coloured when the
+	client has the item cached, else the stored link (already coloured), else the
+	name in white. Obtained ones are grey and say so. Nothing for an undiscovered
+	boss: the service returns nothing for one either, and this keeps it that way
+	even if that changes.
+]]
+local function AddWishlistLines(row)
+	if not (row.discovered and currentInstance) then return end
+	local items = DungeonTrackerService.GetWishlistItems(currentInstance, row.encounter)
+	if #items == 0 then return end
+	GameTooltip:AddLine(" ")
+	GameTooltip:AddLine("On your wishlist", 1, 0.82, 0)
+	for _, item in ipairs(items) do
+		local color = item.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[item.quality]
+		if item.obtained then
+			GameTooltip:AddLine(item.name .. " (obtained)", 0.5, 0.5, 0.5)
+		elseif color then
+			GameTooltip:AddLine(item.name, color.r, color.g, color.b)
+		elseif type(item.link) == "string" and item.link:find("|H", 1, true) then
+			GameTooltip:AddLine(item.link)
+		else
+			GameTooltip:AddLine(item.name, 1, 1, 1)
+		end
+	end
+	GameTooltip:AddLine(" ")
+end
+
 local function OnRowEnter(button)
 	if not button.row then return end
 	GameTooltip:SetOwner(button, "ANCHOR_LEFT")
 	GameTooltip:SetText(button.row.name)
+	AddWishlistLines(button.row)
 	GameTooltip:AddLine("Click to open in the journal", 0.6, 0.6, 0.6)
 	GameTooltip:Show()
 end
