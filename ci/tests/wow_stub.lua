@@ -397,7 +397,7 @@ _G.AGC_TEST_INSTANCE = nil
 _G.GetInstanceInfo = function()
 	local instance = _G.AGC_TEST_INSTANCE
 	if instance then
-		return instance.name, instance.type or "party", 1, "Normal", 5
+		return instance.name, instance.type or "party", instance.difficultyID or 1, "Normal", 5
 	end
 	return "Test Instance", "party", 1, "Normal", 5
 end
@@ -430,6 +430,9 @@ _G.IsInInstance = function()
 	return false, "none"
 end
 _G.UnitGUID = function() return "Player-1-00000001" end
+-- Whether the player is dead or a ghost, for a corpse run: AGC_TEST_DEAD = true.
+_G.AGC_TEST_DEAD = false
+_G.UnitIsDeadOrGhost = function() return _G.AGC_TEST_DEAD == true end
 --[[
 	The client's error handler, counting what reaches it, so a test can tell an
 	error that was reported from one that was swallowed.

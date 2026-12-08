@@ -82,7 +82,11 @@ end
 	outside the journal -- the tracker -- passes it, or a boss already met would read
 	as empty whenever the journal happens to be open on another instance.
 ]]
-function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInstanceName)
+--[[
+	forDifficulty ("normal"/"heroic") overrides the journal's selected difficulty,
+	for a caller that knows which one the player is actually in.
+]]
+function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInstanceName, forDifficulty)
 	local target = forEncounter or encounter
 	local discovered
 	if forInstanceName then
@@ -100,7 +104,9 @@ function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInsta
 	local isSoD = Compat.IsSoD()
 	local isEra = isClassicClient and not isSoD
 	local isForever = Compat.isForever
-	local difficulty = InstanceService.GetDifficulty and InstanceService.GetDifficulty() or "normal"
+	local difficulty = forDifficulty
+		or (InstanceService.GetDifficulty and InstanceService.GetDifficulty())
+		or "normal"
 	local function ShouldIncludeLootItem(item)
 		if not item.id then
 			return false

@@ -1477,6 +1477,221 @@ PROBE = """
     end
 
     --[[
+        Review round: rare spawns do not hold a run open, a run left overnight is
+        dropped on the way back in, a corpse run is not a fresh entry, the tracker
+        ignores the journal's expansion browse filter, and the wishlist tooltip
+        uses the difficulty the player is actually in.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local filterWas = SavedVariables.ExpansionFilter
+        local difficultyWas = SavedVariables.Difficulty
+        local OUTSIDE = { name = "Elwynn Forest", type = "none" }
+        local DM = { name = "The Deadmines", type = "party" }
+        local DM_AS_RAID = { name = "The Deadmines", type = "raid" }
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        local runChanges = 0
+        DungeonTrackerService.RegisterListener(function() runChanges = runChanges + 1 end)
+        local function go(where, initialLogin, reloading)
+            _G.AGC_TEST_INSTANCE = where
+            _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
+        end
+        local function pull(now)
+            _G.AGC_TEST_NOW = now
+            _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        end
+        local function ticks()
+            local n = 0
+            for _, encounter in ipairs(deadmines) do
+                if type(encounter) == "table" and encounter.defeated == 1 then n = n + 1 end
+            end
+            return n
+        end
+        local function fresh()
+            DungeonTrackerService.ClearRun(nil)
+            _G.AGC_ResetInstance("The Deadmines")
+            go(OUTSIDE, true)
+        end
+        DiscoveryService.SetEnabled(false)
+        ProgressService.ClearAll()
+
+        --[[
+            A rare spawn is not required: Cookie made "Rare Elite", the six others
+            down ends the run, and re-entering then counts as a full clear.
+        ]]
+        local cookie = deadmines[7]
+        local cookieClass = cookie.classification
+        cookie.classification = "Rare Elite"
+        fresh()
+        go(DM)
+        pull(50000)
+        _G.AGC_TEST_NOW = 50100
+        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        local run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunEndsWithoutRares = (cookie.defeated ~= 1 and run
+            and run.endedAt == 50100) and 1 or 0
+        go(OUTSIDE)
+        go(DM)
+        pull(51000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshWithoutRares = (ticks() == 0 and run and run.startedAt == 51000) and 1 or 0
+        -- Spelled any case, and a missing classification is required.
+        cookie.classification = nil
+        fresh()
+        go(DM)
+        pull(52000)
+        _G.AGC_TEST_NOW = 52100
+        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        run = DungeonTrackerService.GetRun(deadmines)
+        local unclassifiedRequired = run and run.endedAt == nil
+        cookie.classification = "rare elite"
+        _G.AGC_MarkDefeated("The Deadmines", deadmines[1].name)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRareMatchRules = (unclassifiedRequired and run
+            and run.endedAt == 52100) and 1 or 0
+        cookie.classification = cookieClass
+
+        --[[
+            A run left live overnight: on the way back in the run goes, the ticks
+            stay, and the next pull starts a fresh clock. Under four hours, kept.
+        ]]
+        local HOURS4 = 4 * 3600
+        fresh()
+        go(DM)
+        pull(60000)
+        _G.AGC_TEST_NOW = 60100
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 60000 + HOURS4 - 10
+        go(DM)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleKeepsRecent = (run and run.startedAt == 60000) and 1 or 0
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 60000 + HOURS4 + 1
+        local before = runChanges
+        go(DM)
+        out.trackerStaleDropsRun = (DungeonTrackerService.GetRun(deadmines) == nil
+            and ticks() == 1 and runChanges > before) and 1 or 0
+        pull(80000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleNextPullFresh = (run and run.startedAt == 80000 and ticks() == 1) and 1 or 0
+
+        -- The clock only, so raids too.
+        fresh()
+        go(DM_AS_RAID)
+        pull(90000)
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 90000 + HOURS4 + 1
+        go(DM_AS_RAID)
+        out.trackerStaleDropsRaidRun = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+        go(OUTSIDE)
+
+        -- An old full clear is still the fresh-run reset's to handle on the pull.
+        fresh()
+        go(DM)
+        pull(100000)
+        _G.AGC_TEST_NOW = 100100
+        for _, encounter in ipairs(deadmines) do _G.AGC_MarkDefeated("The Deadmines", encounter.name) end
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 100000 + HOURS4 + 1
+        go(DM)
+        pull(120000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleLeavesFreshReset = (ticks() == 0 and run
+            and run.startedAt == 120000) and 1 or 0
+
+        --[[
+            A corpse run is not a fresh entry: walking back in as a ghost neither
+            clears a full clear's ticks nor drops an old clock.
+        ]]
+        fresh()
+        go(DM)
+        pull(130000)
+        _G.AGC_TEST_NOW = 130100
+        for _, encounter in ipairs(deadmines) do _G.AGC_MarkDefeated("The Deadmines", encounter.name) end
+        go(OUTSIDE)
+        _G.AGC_TEST_DEAD = true
+        _G.AGC_TEST_NOW = 130000 + HOURS4 + 1
+        go(DM)
+        local runAfterGhost = DungeonTrackerService.GetRun(deadmines)
+        _G.AGC_TEST_DEAD = false
+        pull(150000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnCorpseRun = (ticks() == 7 and run and run.startedAt == 130000
+            and runAfterGhost and runAfterGhost.startedAt == 130000) and 1 or 0
+        go(OUTSIDE)
+        -- A long partial run, died, ran back: still the same clock.
+        fresh()
+        go(DM)
+        pull(160000)
+        _G.AGC_TEST_NOW = 160100
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        _G.AGC_TEST_DEAD = true
+        _G.AGC_TEST_NOW = 160000 + HOURS4 + 1
+        go(DM)
+        _G.AGC_TEST_DEAD = false
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleNotOnCorpseRun = (run and run.startedAt == 160000) and 1 or 0
+        go(OUTSIDE)
+
+        -- The journal's expansion browse filter does not hide where the player is.
+        fresh()
+        SavedVariables.ExpansionFilter = "tbc"
+        _G.AGC_TEST_INSTANCE = DM
+        local found = DungeonTrackerService.GetCurrentInstance()
+        out.trackerIgnoresBrowseFilter = (found and found.name == "The Deadmines") and 1 or 0
+        SavedVariables.ExpansionFilter = filterWas
+        out.trackerClientLookupMatchesFiltered = (InstanceService.FindClientInstance("Blackfathom Deeps")
+            == InstanceService.FindFilteredInstance("Blackfathom Deeps")) and 1 or 0
+
+        --[[
+            The tooltip's wishlist: inside, the client's difficulty decides the TBC
+            heroic/normal items; previewing, the journal's. Rhahk'Zor's loot is
+            doctored with one of each and put back.
+        ]]
+        local rhahk = deadmines[1]
+        local lootWas = rhahk.loot
+        local doctored = { }
+        for _, item in ipairs(lootWas or { }) do doctored[#doctored + 1] = item end
+        doctored[#doctored + 1] = { id = 90001, filter = "tbc", difficulty = "heroic" }
+        doctored[#doctored + 1] = { id = 90002, filter = "tbc", difficulty = "normal" }
+        rhahk.loot = doctored
+        WishlistService.ClearAll()
+        WishlistService.AddItem(90001, "link90001", "Item 90001", "Rhahk'Zor", "The Deadmines")
+        WishlistService.AddItem(90002, "link90002", "Item 90002", "Rhahk'Zor", "The Deadmines")
+        local function wishIds()
+            local ids = { }
+            for _, item in ipairs(DungeonTrackerService.GetWishlistItems(deadmines, rhahk)) do
+                ids[#ids + 1] = tostring(item.itemID)
+            end
+            return table.concat(ids, ",")
+        end
+        SavedVariables.Difficulty = "normal"
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 2 }
+        out.trackerWishlistRealHeroic = wishIds()
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 1 }
+        SavedVariables.Difficulty = "heroic"
+        out.trackerWishlistRealNormal = wishIds()
+        -- Previewing while really in a heroic: the journal's normal still wins.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 2 }
+        SavedVariables.Difficulty = "normal"
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        out.trackerWishlistPreviewJournal = wishIds()
+        DungeonTrackerService.SetPreviewInstance(nil)
+        rhahk.loot = lootWas
+        WishlistService.ClearAll()
+
+        SavedVariables.Difficulty = difficultyWas
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetAllEncounters()
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
         The suggestion ranking.
 
         Two real instances are doctored and put back, rather than named, because
@@ -2152,6 +2367,22 @@ TRACKER_EXPECTED = {
     "trackerFreshNeedsEveryTick": 1,
     "trackerFreshNotForLiveRun": 1,
     "trackerFreshNotWithoutRun": 1,
+    "trackerRunEndsWithoutRares": 1,
+    "trackerFreshWithoutRares": 1,
+    "trackerRareMatchRules": 1,
+    "trackerStaleKeepsRecent": 1,
+    "trackerStaleDropsRun": 1,
+    "trackerStaleNextPullFresh": 1,
+    "trackerStaleDropsRaidRun": 1,
+    "trackerStaleLeavesFreshReset": 1,
+    "trackerFreshNotOnCorpseRun": 1,
+    "trackerStaleNotOnCorpseRun": 1,
+    "trackerIgnoresBrowseFilter": 1,
+    "trackerClientLookupMatchesFiltered": 1,
+    # TBC-tagged test items, so only the TBC client shows any (overridden there).
+    "trackerWishlistRealHeroic": "",
+    "trackerWishlistRealNormal": "",
+    "trackerWishlistPreviewJournal": "",
     "trackerStyleSetting": "journal,quest,window,journal,journal,journal,journal",
     "trackerSimulateKillRecords": 1,
     "trackerSimulateKillToasts": "Sneed's Shredder",
@@ -2563,6 +2794,10 @@ EXPECTED = {
         **TRACKER_EXPECTED,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
+        # Inside: the client's difficulty. Previewing: the journal's (normal then).
+        "trackerWishlistRealHeroic": "90001",
+        "trackerWishlistRealNormal": "90002",
+        "trackerWishlistPreviewJournal": "90002",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #

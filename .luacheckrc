@@ -187,6 +187,8 @@ read_globals = {
     "strsplit", "wipe", "nop", "floor", "mod", "time",
     -- The tracker's run clock prefers the server's clock to the local one.
     "GetServerTime",
+    -- A corpse run back into a dungeon is not a fresh entry for the tracker.
+    "UnitIsDeadOrGhost",
 
     -- Encounter-journal section flags, used by data/ to tag boss abilities.
     -- TANK, HEALER, DAMAGE, ALL, IMPORTANT and INTERRUPT are confirmed in the

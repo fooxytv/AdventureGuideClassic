@@ -63,7 +63,12 @@ local function ShouldIncludeOnForever(instance, filterType)
 	return ForeverContentService.HasInstance(instance)
 end
 
-local function ShouldIncludeInstance(instance)
+--[[
+	ignoreUserFilter leaves out the journal's expansion browse filter and keeps only
+	what the client and season allow: what the player can be standing in, as
+	opposed to what the journal is currently browsing.
+]]
+local function ShouldIncludeInstance(instance, ignoreUserFilter)
 	local filterType = instance.seasonFilter or "all"
 
 	--[[
@@ -81,7 +86,7 @@ local function ShouldIncludeInstance(instance)
 
 	local activeSeason = Compat.GetActiveSeason()
 	local isTBC = Compat.isTBC
-	local userFilter = InstanceService.GetExpansionFilter()
+	local userFilter = not ignoreUserFilter and InstanceService.GetExpansionFilter() or nil
 
 	if filterType == "tbc" and not isTBC then
 		return false
@@ -152,6 +157,24 @@ function InstanceService.FindFilteredInstance(name)
 	end
 	for _, raid in ipairs(InstanceService.GetRaids()) do
 		if raid.name == name then return raid, true end
+	end
+	return nil
+end
+
+--[[
+	FindFilteredInstance without the journal's expansion browse filter: the instance
+	this client and season have under that name, and whether it is a raid. For
+	where the player is standing, which a TBC player browsing only TBC content is
+	still free to be in The Deadmines. The SoD twins resolve as they do above, since
+	that is the season's rule, not the browse filter's.
+]]
+function InstanceService.FindClientInstance(name)
+	if not name then return nil end
+	for _, dungeon in ipairs(dungeons) do
+		if dungeon.name == name and ShouldIncludeInstance(dungeon, true) then return dungeon, false end
+	end
+	for _, raid in ipairs(raids) do
+		if raid.name == name and ShouldIncludeInstance(raid, true) then return raid, true end
 	end
 	return nil
 end

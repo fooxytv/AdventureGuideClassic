@@ -21,13 +21,14 @@ local previewName = nil
 local listeners = { }
 
 --[[
-	Matched by exact name against the filtered lists, as
-	AdventureGuideNavigationService.AutoNavigateToCurrentInstance does. The filtered
-	lists are also what kill detection marks, so an instance found any other way
-	would never tick.
+	Matched by exact name against what this client and season have, ignoring the
+	journal's expansion browse filter: browsing TBC content only must not hide the
+	dungeon the player is standing in. The SoD dungeon/raid twins still resolve to
+	the season's one. Kill detection in EncounterObjectives still walks the browse-
+	filtered lists, so under a filter that hides this instance its bosses do not tick.
 ]]
 local function FindInstanceByName(instanceName)
-	return (InstanceService.FindFilteredInstance(instanceName))
+	return (InstanceService.FindClientInstance(instanceName))
 end
 
 --[[
@@ -111,12 +112,29 @@ local function ItemDisplay(itemID, entry)
 	return name or ("Item " .. itemID), link, quality
 end
 
+--[[
+	The loot difficulty ("normal"/"heroic") for the instance the player is really
+	in, from the client's difficultyID: 2 is a heroic dungeon (TBC), anything else
+	reads as normal, which only TBC's difficulty-tagged items care about. nil for a
+	preview or any other instance, so the journal's selected difficulty applies.
+]]
+local HEROIC_DUNGEON_DIFFICULTY = 2
+
+function DungeonTrackerService.GetLootDifficulty(instanceName)
+	if previewName then return nil end
+	local realName, instanceType, difficultyID = GetInstanceInfo()
+	if instanceType ~= "party" and instanceType ~= "raid" then return nil end
+	if realName ~= instanceName then return nil end
+	return difficultyID == HEROIC_DUNGEON_DIFFICULTY and "heroic" or "normal"
+end
+
 function DungeonTrackerService.GetWishlistItems(instance, encounter)
 	local items = { }
 	local instanceName = type(instance) == "table" and instance.name or instance
 	if type(encounter) ~= "table" or not instanceName then return items end
 	if not DiscoveryService.IsDiscovered(instanceName, encounter) then return items end
-	local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, instanceName)
+	local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, instanceName,
+		DungeonTrackerService.GetLootDifficulty(instanceName))
 	local seen = { }
 	for _, key in ipairs(LOOT_KEYS) do
 		for _, itemID in ipairs(loot[key] or { }) do
@@ -267,14 +285,25 @@ local function LoadRuns()
 	return true
 end
 
--- Every boss in the instance is down. An instance this client cannot find is
--- never finished, so its clock is not stopped on a guess.
+--[[
+	A boss a clear has to include. Rare spawns ("Rare Elite": Stratholme's Skul,
+	Hearthsinger Forresten, Timmy the Cruel, Stonespine) are often not up, so they
+	do not hold a run open. Anything else, an unclassified boss included, counts.
+]]
+local function IsRequiredBoss(encounter)
+	local classification = encounter.classification
+	return not (type(classification) == "string" and classification:lower():find("rare", 1, true))
+end
+
+-- Every required boss in the instance is down: the one definition of "cleared",
+-- for the run's end and for the fresh run on re-entry. An instance this client
+-- cannot find is never finished, so its clock is not stopped on a guess.
 local function IsInstanceCleared(instanceName)
 	local instance = FindInstanceByName(instanceName)
 	if not instance then return false end
 	local any = false
 	for _, encounter in ipairs(instance) do
-		if type(encounter) == "table" and encounter.name then
+		if type(encounter) == "table" and encounter.name and IsRequiredBoss(encounter) then
 			if encounter.defeated ~= 1 then return false end
 			any = true
 		end
@@ -406,7 +435,8 @@ end
 	stand over live bosses.
 
 	Entering from outside "arms" a fresh run; the first pull in that dungeon then
-	checks the saved run. Ended, with every boss ticked: clear the ticks through the
+	checks the saved run. Ended, with every required boss ticked (rare spawns
+	aside, see IsRequiredBoss): clear the ticks through the
 	same reset path a reset message takes, and start again. Anything else -- a
 	partial clear, a live run, no run -- is a run to come back to and is left alone.
 	Either way the first pull disarms.
@@ -414,7 +444,8 @@ end
 	Dungeons only: a raid's ticks follow the real lockout. Where the player is comes
 	from the client, never the preview. A /reload inside is not entering; a login
 	inside is. Where PLAYER_ENTERING_WORLD does not say which, an unknown previous
-	location counts as not entering, so the doubtful case never clears ticks.
+	location counts as not entering, so the doubtful case never clears ticks. Nor
+	does walking back in dead or as a ghost: that is a corpse run.
 ]]
 local lastLocation = nil -- instance name, false for outside, nil while unknown
 local armedFor = nil
@@ -424,9 +455,30 @@ local armedFor = nil
 local function RealInstance()
 	local instanceName, instanceType = GetInstanceInfo()
 	if instanceType ~= "party" and instanceType ~= "raid" then return nil, false end
-	local instance, isRaid = InstanceService.FindFilteredInstance(instanceName)
+	local instance, isRaid = InstanceService.FindClientInstance(instanceName)
 	if not instance then return nil, false end
 	return instance, instanceType == "party" and not isRaid
+end
+
+--[[
+	A run whose clock started this long ago is not the one being walked back into:
+	a partial clear left overnight would otherwise read 26:14:03 the next day.
+]]
+local STALE_RUN_SECONDS = 4 * 3600
+
+--[[
+	On entering, a run started more than four hours ago is dropped -- the run
+	only, the ticks stay -- so the next pull starts a fresh clock. Dungeons and
+	raids alike, since it is only the clock. A run the fresh-run reset will take on
+	the first pull (an ended full clear of a dungeon) is left for it, or that reset
+	would find no run and leave the old ticks standing.
+]]
+local function DropStaleRun(instance, isDungeon)
+	local run = DungeonTrackerService.GetRun(instance)
+	if not run or Now() - run.startedAt <= STALE_RUN_SECONDS then return end
+	if isDungeon and run.endedAt and IsInstanceCleared(instance.name) then return end
+	DungeonTrackerService.ClearRun(instance.name)
+	DungeonTrackerService.NotifyChanged()
 end
 
 local function OnLocationChanged(event, isInitialLogin, isReloadingUi)
@@ -440,8 +492,15 @@ local function OnLocationChanged(event, isInitialLogin, isReloadingUi)
 	else
 		entering = lastLocation ~= nil and lastLocation ~= here
 	end
+	-- A corpse run is the same run coming back, not a fresh entry.
+	if entering and UnitIsDeadOrGhost("player") then
+		entering = false
+	end
 	if armedFor ~= here then armedFor = nil end
-	if here and entering and isDungeon then armedFor = here end
+	if here and entering then
+		if isDungeon then armedFor = here end
+		DropStaleRun(instance, isDungeon)
+	end
 	lastLocation = here
 end
 
