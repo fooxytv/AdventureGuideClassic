@@ -32,8 +32,8 @@ WhatsNewService.Register({
 			},
 			{
 				title = "Forever's dungeons",
-				text = "Every Forever dungeon is now in the journal, with its bosses,"
-					.. " quests and its own lore art.",
+				text = "Forever's dungeons now have their bosses, quests and lore art"
+					.. " in the journal.",
 			},
 			{
 				title = "New boss portraits",
@@ -50,7 +50,6 @@ WhatsNewService.Register({
 			"Karazhan Crypts and Demon Fall Canyon have their own lore backgrounds.",
 			"The instance list says so when it is empty instead of showing nothing.",
 			"Fixed boss overview text that was sometimes cut off after one line.",
-			"/agc layer shows which layer and shard you are on.",
 		},
 	},
 	{
