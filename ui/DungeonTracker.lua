@@ -37,6 +37,9 @@ local CHECK_TEXTURE = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local PORTRAIT_LEFT, PORTRAIT_RIGHT, PORTRAIT_TOP, PORTRAIT_BOTTOM = 0.28, 0.72, 0.0, 0.88
 local PORTRAIT_SIZE = 24
 local ICON_SIZE = 16
+-- One width for every style, so switching never moves the frame's edges.
+local TRACKER_WIDTH = 230
+local NO_INSETS = { 0, 0, 0, 0 }
 
 local frame
 local currentInstance
@@ -54,6 +57,32 @@ local function ApplyPosition()
 	local anchor = pos.anchor or DEFAULT_POSITION.anchor
 	frame:ClearAllPoints()
 	frame:SetPoint(anchor, UIParent, pos.relativeAnchor or anchor, pos.x or 0, pos.y or 0)
+end
+
+local function StartDrag()
+	frame:StartMoving()
+end
+
+local function StopDrag()
+	frame:StopMovingOrSizing()
+	local point, _, relPoint, x, y = frame:GetPoint()
+	SettingsService.SetDungeonTrackerPosition({
+		anchor = point or DEFAULT_POSITION.anchor,
+		relativeAnchor = relPoint or point or DEFAULT_POSITION.relativeAnchor,
+		x = x or 0,
+		y = y or 0,
+	})
+end
+
+-- A mouse-enabled strip that drags the whole tracker, for parts of a skin that
+-- sit outside the frame or where the frame itself takes no mouse.
+local function CreateDragHandle(parent)
+	local handle = CreateFrame("Frame", nil, parent)
+	handle:EnableMouse(true)
+	handle:RegisterForDrag("LeftButton")
+	handle:SetScript("OnDragStart", StartDrag)
+	handle:SetScript("OnDragStop", StopDrag)
+	return handle
 end
 
 local function OnRowClick(button)
@@ -74,7 +103,8 @@ end
 --------------------------------------------------------------------------------
 -- Skins
 --
--- Each one gives its metrics (width, the four insets, header and row height) and
+-- All share TRACKER_WIDTH. Each one gives its metrics (the four insets, header and
+-- row height), optionally a template, clampInsets and mouseOnFrame = false, and
 --   Build(layer, skin)                 the layer's own chrome and header strings
 --   BuildRow(button)                   the regions of one row
 --   DrawHeader(layer, instance, defeated, total, timeText)
@@ -156,7 +186,7 @@ local SKINS = { }
 
 -- Today's look: a dark translucent panel with portraits.
 SKINS.journal = {
-	width = 210, left = 6, right = 6, top = 6, bottom = 6, header = 20, row = 28,
+	left = 6, right = 6, top = 6, bottom = 6, header = 20, row = 28,
 	Build = function(layer, skin)
 		local background = layer:CreateTexture(nil, "BACKGROUND")
 		background:SetAllPoints()
@@ -170,8 +200,16 @@ SKINS.journal = {
 
 -- Like Blizzard's quest tracker: no box, a gold header, plain objective lines.
 SKINS.quest = {
-	width = 210, left = 0, right = 0, top = 0, bottom = 0, header = 18, row = 16,
-	Build = BuildHeaderLine,
+	left = 0, right = 0, top = 0, bottom = 0, header = 18, row = 16,
+	mouseOnFrame = false,
+	Build = function(layer, skin)
+		BuildHeaderLine(layer, skin)
+		-- The frame takes no mouse in this style; the header strip is the handle.
+		layer.handle = CreateDragHandle(layer)
+		layer.handle:SetPoint("TOPLEFT", layer, "TOPLEFT", 0, 0)
+		layer.handle:SetPoint("TOPRIGHT", layer, "TOPRIGHT", 0, 0)
+		layer.handle:SetHeight(skin.header)
+	end,
 	BuildRow = function(button)
 		button.check = button:CreateTexture(nil, "OVERLAY")
 		button.check:SetSize(12, 12)
@@ -215,9 +253,39 @@ SKINS.quest = {
 	ui/Loot.lua and ui/ClientTuner.lua already use on every client; the textures
 	are the classic dialog art every client ships.
 ]]
+local BANNER_MIN_WIDTH, BANNER_MAX_WIDTH = 200, TRACKER_WIDTH + 50
+-- The plate in the middle of UI-DialogBox-Header is a little under half its width.
+local BANNER_TEXT_SHARE = 0.45
+
+--[[
+	The banner grows with the name, up to a cap, and a name too long for the cap
+	at GameFontNormal drops to GameFontNormalSmall, so "The Temple of Atal'Hakkar"
+	fits whole rather than being cut.
+]]
+local function DrawWindowHeader(layer, instance, defeated, total, timeText)
+	local title = layer.title
+	title:SetFontObject("GameFontNormal")
+	title:SetText(instance.name or "")
+	local textWidth = title:GetStringWidth() or 0
+	if textWidth > BANNER_MAX_WIDTH * BANNER_TEXT_SHARE then
+		title:SetFontObject("GameFontNormalSmall")
+		textWidth = title:GetStringWidth() or 0
+	end
+	local bannerWidth = math.min(math.max(textWidth / BANNER_TEXT_SHARE, BANNER_MIN_WIDTH), BANNER_MAX_WIDTH)
+	layer.banner:SetWidth(bannerWidth)
+	title:SetWidth(bannerWidth * 0.5)
+	layer.handle:SetWidth(bannerWidth * 0.5 + 20)
+
+	layer.count:SetText(defeated .. "/" .. total)
+	layer.clock:SetText(timeText or "")
+	layer.clock:SetShown(timeText ~= nil)
+end
+
 SKINS.window = {
-	width = 230, left = 16, right = 16, top = 30, bottom = 14, header = 18, row = 28,
+	left = 16, right = 16, top = 30, bottom = 14, header = 18, row = 28,
 	template = "BackdropTemplate",
+	-- The banner rides 12px above the frame and, at its widest, 25px past each side.
+	clampInsets = { -(BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, (BANNER_MAX_WIDTH - TRACKER_WIDTH) / 2, 12, 0 },
 	Build = function(layer, skin)
 		if layer.SetBackdrop then
 			layer:SetBackdrop({
@@ -230,13 +298,17 @@ SKINS.window = {
 
 		layer.banner = layer:CreateTexture(nil, "ARTWORK")
 		layer.banner:SetTexture("Interface\\DialogFrame\\UI-DialogBox-Header")
-		layer.banner:SetSize(200, 52)
+		layer.banner:SetSize(BANNER_MIN_WIDTH, 52)
 		layer.banner:SetPoint("TOP", layer, "TOP", 0, 12)
 
 		layer.title = layer:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		layer.title:SetPoint("TOP", layer.banner, "TOP", 0, -13)
-		layer.title:SetWidth(120)
 		layer.title:SetWordWrap(false)
+
+		-- The banner's plate is a drag handle too; it is the part that looks like one.
+		layer.handle = CreateDragHandle(layer)
+		layer.handle:SetPoint("TOP", layer.banner, "TOP", 0, -4)
+		layer.handle:SetSize(BANNER_MIN_WIDTH * 0.5 + 20, 26)
 
 		layer.clock = layer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		layer.clock:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -skin.top)
@@ -250,13 +322,14 @@ SKINS.window = {
 		layer.close = CreateFrame("Button", nil, layer, "UIPanelCloseButton")
 		layer.close:SetSize(24, 24)
 		layer.close:SetPoint("TOPRIGHT", layer, "TOPRIGHT", -5, -5)
+		layer.close:SetFrameLevel(layer.handle:GetFrameLevel() + 2)
 		layer.close:SetScript("OnClick", function()
 			dismissed = true
 			Refresh()
 		end)
 	end,
 	BuildRow = BuildPortraitRow,
-	DrawHeader = DrawHeader,
+	DrawHeader = DrawWindowHeader,
 	DrawRow = DrawPortraitRow,
 }
 
@@ -267,7 +340,7 @@ SKINS.window = {
 local function CreateRowButton(layer, index)
 	local skin = layer.skin
 	local button = CreateFrame("Button", nil, layer)
-	button:SetSize(skin.width - skin.left - skin.right, skin.row)
+	button:SetSize(TRACKER_WIDTH - skin.left - skin.right, skin.row)
 	button:SetPoint("TOPLEFT", layer, "TOPLEFT", skin.left, -(skin.top + skin.header + (index - 1) * skin.row))
 	button:RegisterForClicks("LeftButtonUp")
 
@@ -311,7 +384,13 @@ local function ApplyStyle()
 		activeStyle = style
 		local layer = GetLayer(style)
 		layer:Show()
-		frame:SetWidth(layer.skin.width)
+		local skin = layer.skin
+		frame:SetWidth(TRACKER_WIDTH)
+		-- Quest style draws no box, so only its header handle and rows take clicks.
+		frame:EnableMouse(skin.mouseOnFrame ~= false)
+		-- Lets the clamp keep parts drawn outside the frame (the window banner) on screen.
+		local insets = skin.clampInsets or NO_INSETS
+		frame:SetClampRectInsets(insets[1], insets[2], insets[3], insets[4])
 		frame.layer = layer
 	end
 	return layers[activeStyle]
@@ -333,7 +412,9 @@ end
 local function UpdateTicker()
 	if liveRun and frame:IsVisible() then
 		if not ticker then
-			ticker = C_Timer.NewTicker(1, function() Refresh() end)
+			-- Twice a second, so the whole-second clock never skips or repeats a
+			-- second when the ticks drift against the second boundary.
+			ticker = C_Timer.NewTicker(0.5, function() Refresh() end)
 		end
 	else
 		StopTicker()
@@ -392,7 +473,7 @@ end
 
 local function CreateTrackerFrame()
 	frame = CreateFrame("Frame", nil, UIParent)
-	frame:SetSize(SKINS.journal.width, 1)
+	frame:SetSize(TRACKER_WIDTH, 1)
 	frame:SetFrameStrata("LOW")
 	frame:SetClampedToScreen(true)
 	frame:Hide()
@@ -400,20 +481,12 @@ local function CreateTrackerFrame()
 	activeStyle = nil
 
 	-- The rows are buttons and take their own clicks, so the header is the handle.
+	-- Whether the frame's own area takes the mouse is the style's call (ApplyStyle).
 	frame:EnableMouse(true)
 	frame:SetMovable(true)
 	frame:RegisterForDrag("LeftButton")
-	frame:SetScript("OnDragStart", function(f) f:StartMoving() end)
-	frame:SetScript("OnDragStop", function(f)
-		f:StopMovingOrSizing()
-		local point, _, relPoint, x, y = f:GetPoint()
-		SettingsService.SetDungeonTrackerPosition({
-			anchor = point or DEFAULT_POSITION.anchor,
-			relativeAnchor = relPoint or point or DEFAULT_POSITION.relativeAnchor,
-			x = x or 0,
-			y = y or 0,
-		})
-	end)
+	frame:SetScript("OnDragStart", StartDrag)
+	frame:SetScript("OnDragStop", StopDrag)
 	-- Also covers the whole UI being hidden and shown again (Alt-Z).
 	frame:SetScript("OnShow", UpdateTicker)
 	frame:SetScript("OnHide", StopTicker)
