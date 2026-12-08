@@ -481,6 +481,9 @@ end
 _G.UnitIsGroupAssistant = function(unit)
 	return unit == "player" and _G.AGC_TEST_GROUP_ROLE == "assist"
 end
+-- Group size including the player, as the client counts it. 0 when solo.
+_G.AGC_TEST_GROUP_SIZE = 0
+_G.GetNumGroupMembers = function() return _G.AGC_TEST_GROUP_SIZE end
 _G.GetInventoryItemID = function() return nil end
 _G.GetItemInfo = function() return nil end
 _G.GetItemInfoInstant = function() return nil end

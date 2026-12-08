@@ -123,20 +123,89 @@ local function CanMarkInGroup()
 end
 
 --[[
+	Encounters auto-marked this run, encounter table -> instance name. Each boss is
+	skulled at most once, so a skull a player takes off stays off. Forgotten when the
+	player turns up in a different instance, or when the instance is reset; leaving
+	and coming back to the same one (a corpse run) keeps it.
+]]
+local autoMarked = { }
+local autoMarkInstance = nil
+
+function DungeonTrackerService.ForgetAutoMarks(instanceName)
+	for encounter, name in pairs(autoMarked) do
+		if instanceName == nil or name == instanceName then
+			autoMarked[encounter] = nil
+		end
+	end
+end
+
+--[[
+	The units this player can see, other than the boss itself: their own target,
+	mouseover and focus, and each group member's target. SetRaidTarget moves a
+	marker that is already on another unit, so a skull seen on any of these is
+	taken. Best effort: a skull on something nobody is looking at is invisible.
+]]
+local function SkullInUseElsewhere(bossGuid)
+	local function skulledOther(token)
+		return UnitExists(token)
+			and GetRaidTargetIndex(token) == DungeonTrackerService.SKULL
+			and UnitGUID(token) ~= bossGuid
+	end
+	if skulledOther("target") or skulledOther("mouseover") or skulledOther("focus") then
+		return true
+	end
+	local members = GetNumGroupMembers() or 0
+	if IsInRaid() then
+		for index = 1, members do
+			if skulledOther("raid" .. index .. "target") then return true end
+		end
+	else
+		-- A party's tokens run party1..party(N-1); the player is the Nth.
+		for index = 1, members - 1 do
+			if skulledOther("party" .. index .. "target") then return true end
+		end
+	end
+	return false
+end
+
+--[[
 	Whether to put a skull on this unit. Never overwrites a marker someone else
-	set, never marks a dead or beaten boss, and never tries in a raid where the
-	game would refuse it.
+	set, never takes a skull that is already on another unit, never marks the same
+	boss twice in a run, never marks a dead or beaten boss, never marks from a
+	preview, and never tries in a raid where the game would refuse it.
 ]]
 function DungeonTrackerService.ShouldMark(unit)
 	if not SettingsService.GetDungeonTrackerAutoMarkEnabled() then return false end
+	-- A preview is the player looking at the tracker somewhere else; the unit in
+	-- front of them is not in that instance.
+	if previewName then return false end
 	local instance = DungeonTrackerService.GetCurrentInstance()
 	if not instance then return false end
+	if instance ~= autoMarkInstance then
+		DungeonTrackerService.ForgetAutoMarks()
+		autoMarkInstance = instance
+	end
 	if not unit or not UnitExists(unit) or UnitIsDead(unit) then return false end
-	local encounter = DungeonTrackerService.FindEncounterByGuid(instance, UnitGUID(unit))
+	local guid = UnitGUID(unit)
+	local encounter = DungeonTrackerService.FindEncounterByGuid(instance, guid)
 	if not encounter or encounter.defeated == 1 then return false end
+	if autoMarked[encounter] then return false end
 	local marker = GetRaidTargetIndex(unit)
 	if marker and marker ~= 0 then return false end
-	return CanMarkInGroup()
+	if not CanMarkInGroup() then return false end
+	return not SkullInUseElsewhere(guid)
+end
+
+--[[
+	Skull this unit if ShouldMark agrees, and remember the boss so it is not marked
+	again this run. Returns whether it marked.
+]]
+function DungeonTrackerService.MarkUnit(unit)
+	if not DungeonTrackerService.ShouldMark(unit) then return false end
+	local encounter = DungeonTrackerService.FindEncounterByGuid(autoMarkInstance, UnitGUID(unit))
+	autoMarked[encounter] = autoMarkInstance.name or true
+	SetRaidTarget(unit, DungeonTrackerService.SKULL)
+	return true
 end
 
 function DungeonTrackerService.RegisterListener(fn)

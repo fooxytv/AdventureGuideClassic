@@ -242,7 +242,7 @@ function component.Init(components_)
 
 	local toastContainer = CreateFrame("Frame", "AGCSettingsToastContainer", content)
 	toastContainer:SetPoint("TOPLEFT", toastDesc, "BOTTOMLEFT", 0, -8)
-	toastContainer:SetSize(400, 234)
+	toastContainer:SetSize(400, 156)
 
 	settingsPanel.levelUpRow = CreateOptionsCheckbox(
 		toastContainer,
@@ -293,13 +293,27 @@ function component.Init(components_)
 		function(val) SettingsService.SetToastEnabled("WishlistItem", val) end
 	)
 
+	local trackerHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	trackerHeader:SetPoint("TOPLEFT", toastContainer, "BOTTOMLEFT", 0, -8)
+	trackerHeader:SetText("Dungeon Tracker")
+	trackerHeader:SetTextColor(1, 0.82, 0)
+
+	local trackerDesc = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	trackerDesc:SetPoint("TOPLEFT", trackerHeader, "BOTTOMLEFT", 0, -4)
+	trackerDesc:SetText("The bosses of the dungeon or raid you are in. Drag its header to move it.")
+	trackerDesc:SetTextColor(0.6, 0.6, 0.6)
+
+	local trackerContainer = CreateFrame("Frame", "AGCSettingsDungeonTrackerContainer", content)
+	trackerContainer:SetPoint("TOPLEFT", trackerDesc, "BOTTOMLEFT", 0, -8)
+	trackerContainer:SetSize(400, 78)
+
 	-- Redrawn at once, so ticking the box in a dungeon shows or hides it there and then.
 	settingsPanel.dungeonTrackerRow = CreateOptionsCheckbox(
-		toastContainer,
+		trackerContainer,
 		"DungeonTracker",
-		"Dungeon Tracker",
-		"Inside a dungeon or raid, list its bosses and tick off each one you defeat. Drag the header to move it.",
-		4,
+		"Show Dungeon Tracker",
+		"Inside a dungeon or raid, list its bosses and tick off each one you defeat",
+		0,
 		function() return SettingsService.GetDungeonTrackerEnabled() end,
 		function(val)
 			SettingsService.SetDungeonTrackerEnabled(val)
@@ -308,17 +322,17 @@ function component.Init(components_)
 	)
 
 	settingsPanel.dungeonTrackerAutoMarkRow = CreateOptionsCheckbox(
-		toastContainer,
+		trackerContainer,
 		"DungeonTrackerAutoMark",
 		"Skull Bosses",
-		"Put a skull on a boss you target or mouse over, unless it already has a marker",
-		5,
+		"Skull each boss once when you target or mouse over it; never takes a skull already in use",
+		1,
 		function() return SettingsService.GetDungeonTrackerAutoMarkEnabled() end,
 		function(val) SettingsService.SetDungeonTrackerAutoMarkEnabled(val) end
 	)
 
 	local discoveryHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	discoveryHeader:SetPoint("TOPLEFT", toastContainer, "BOTTOMLEFT", 0, -8)
+	discoveryHeader:SetPoint("TOPLEFT", trackerContainer, "BOTTOMLEFT", 0, -8)
 	discoveryHeader:SetText("Discovery")
 	discoveryHeader:SetTextColor(1, 0.82, 0)
 

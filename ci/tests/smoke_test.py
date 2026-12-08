@@ -844,6 +844,72 @@ PROBE = """
             out.trackerNoMarkWithoutUnit = DungeonTrackerService.ShouldMark("target") and 0 or 1
 
             --[[
+                SetRaidTarget moves a skull that is already on another unit, so one
+                seen on anything the player can see -- focus, mouseover, a party or
+                raid member's target -- is left where it is. A different marker
+                there is no reason to hold back.
+            ]]
+            local shredder = "Creature-0-0-0-0-642-0"
+            local function markedWith(token, marker, size, raid)
+                _G.AGC_TEST_UNITS = { target = { guid = shredder },
+                    [token] = { guid = "Creature-0-0-0-0-999-0", marker = marker } }
+                _G.AGC_TEST_GROUP_SIZE = size or 0
+                _G.AGC_TEST_IN_RAID = raid and true or false
+                _G.AGC_TEST_GROUP_ROLE = raid and "leader" or nil
+                local verdict = DungeonTrackerService.ShouldMark("target")
+                _G.AGC_TEST_GROUP_SIZE = 0
+                _G.AGC_TEST_IN_RAID = false
+                _G.AGC_TEST_GROUP_ROLE = nil
+                return verdict
+            end
+            out.trackerSkullInUse = table.concat({
+                markedWith("focus", 8) and "mark" or "hold",
+                markedWith("mouseover", 8) and "mark" or "hold",
+                markedWith("party2target", 8, 3) and "mark" or "hold",
+                markedWith("raid7target", 8, 10, true) and "mark" or "hold",
+                markedWith("focus", 3) and "mark" or "hold",
+            }, ",")
+            -- The boss's own token seen through a party member is the boss, not another unit.
+            _G.AGC_TEST_UNITS = { target = { guid = shredder }, party1target = { guid = shredder } }
+            _G.AGC_TEST_GROUP_SIZE = 2
+            out.trackerSkullSameBoss = DungeonTrackerService.ShouldMark("target") and 1 or 0
+            _G.AGC_TEST_GROUP_SIZE = 0
+
+            -- Previewing is looking at another instance: never mark from it.
+            _G.AGC_TEST_UNITS = { target = { guid = shredder } }
+            DungeonTrackerService.SetPreviewInstance("The Deadmines")
+            out.trackerNoMarkInPreview = DungeonTrackerService.ShouldMark("target") and 0 or 1
+            DungeonTrackerService.SetPreviewInstance(nil)
+
+            --[[
+                Each boss is skulled once a run: a skull a player takes off stays off.
+                A different instance, or a reset of this one, starts a new run.
+            ]]
+            local first = DungeonTrackerService.MarkUnit("target")
+            local skulled = _G.AGC_TEST_UNITS.target.marker == 8
+            _G.AGC_TEST_UNITS.target.marker = nil
+            local second = DungeonTrackerService.MarkUnit("target")
+            out.trackerMarksOnce = (first and skulled and not second
+                and _G.AGC_TEST_UNITS.target.marker == nil) and 1 or 0
+
+            local elsewhere
+            for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+                if dungeon.name ~= "The Deadmines" then elsewhere = dungeon.name break end
+            end
+            _G.AGC_TEST_INSTANCE = { name = elsewhere, type = "party" }
+            DungeonTrackerService.ShouldMark("target")
+            _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+            out.trackerMarkForgetsOnNewInstance = DungeonTrackerService.ShouldMark("target") and 1 or 0
+
+            DungeonTrackerService.MarkUnit("target")
+            _G.AGC_TEST_UNITS.target.marker = nil
+            _G.AGC_ResetInstance("The Deadmines")
+            out.trackerMarkForgetsOnReset = DungeonTrackerService.ShouldMark("target") and 1 or 0
+            -- The reset cleared Rhahk'Zor; put him back for what follows.
+            _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+            _G.AGC_TEST_UNITS = {}
+
+            --[[
                 A listener runs inside the kill handlers, so one that errors must
                 not take the rest of the kill with it, nor the listeners after it.
                 The error still has to reach the client's handler, not vanish.
@@ -1584,6 +1650,12 @@ TRACKER_EXPECTED = {
     "trackerGuidSynthetic": "Vehicle,First,nil,nil,nil",
     "trackerNoMarkOutside": 1,
     "trackerNoMarkWithoutUnit": 1,
+    "trackerSkullInUse": "hold,hold,hold,hold,mark",
+    "trackerSkullSameBoss": 1,
+    "trackerNoMarkInPreview": 1,
+    "trackerMarksOnce": 1,
+    "trackerMarkForgetsOnNewInstance": 1,
+    "trackerMarkForgetsOnReset": 1,
     "trackerNotifiesOnReset": 1,
     "trackerResetClears": 1,
     "trackerNotifiesOnResetAll": 1,

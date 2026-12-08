@@ -129,7 +129,8 @@ local function DrawRow(button, row)
 		button.name:SetTextColor(1, 1, 1)
 		button.check:Hide()
 	end
-	local marker = markers[row.encounter]
+	-- A beaten boss's marker is history, and only clutters the tick beside it.
+	local marker = not row.defeated and markers[row.encounter]
 	if marker then
 		SetMarkerTexture(button.marker, marker)
 		button.marker:Show()
@@ -186,14 +187,15 @@ local function LearnMarker(unit)
 	local marker = GetRaidTargetIndex(unit)
 	if marker == 0 then marker = nil end
 	if markers[encounter] ~= marker then
+		-- A marker is on one unit at a time, so seeing it here means it left any
+		-- other boss it was remembered on.
+		if marker then
+			for other, otherMarker in pairs(markers) do
+				if otherMarker == marker then markers[other] = nil end
+			end
+		end
 		markers[encounter] = marker
 		Refresh()
-	end
-end
-
-local function AutoMark(unit)
-	if DungeonTrackerService.ShouldMark(unit) then
-		SetRaidTarget(unit, DungeonTrackerService.SKULL)
 	end
 end
 
@@ -257,10 +259,10 @@ eventFrame:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
 		Refresh()
 	elseif event == "PLAYER_TARGET_CHANGED" then
-		AutoMark("target")
+		DungeonTrackerService.MarkUnit("target")
 		LearnMarker("target")
 	elseif event == "UPDATE_MOUSEOVER_UNIT" then
-		AutoMark("mouseover")
+		DungeonTrackerService.MarkUnit("mouseover")
 		LearnMarker("mouseover")
 	elseif event == "RAID_TARGET_UPDATE" then
 		LearnMarker("target")
