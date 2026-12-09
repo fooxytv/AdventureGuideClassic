@@ -13,15 +13,38 @@ select(2, ...).SetupGlobalFacade()
 	1.11.0 alpha) has an entry here, so a release with nothing to say simply
 	leaves no entry.
 
-	A feature's image is a PNG in images/, recommended 512x256. `I` returns a path
-	for any key, so a typo or a screenshot that was never added shows as a blank
-	picture rather than an error; leave `image` out for a text-only feature.
+	The window is a copy of retail's What's New splash, with three picture slots,
+	filled in order:
+
+	  features[1]  the big round picture on the right, 410x410
+	  features[2]  the top-left picture, 286x177
+	  features[3]  the bottom-left picture, 286x177
+
+	Further features are not shown. Each feature's title and text are drawn over
+	the bottom of its picture, so:
+
+	  Big: a 410x410 PNG with the subject centred. It is cut to a circle about 408
+	  across, so the corners are never seen; a PNG already cut to a circle on a
+	  transparent ground works as well. Keep the lower third darkish for the text.
+
+	  Small: a 286x177 PNG. Keep the bottom 40-60px darkish for the text.
+
+	Two pictures may share one sheet: `texCoords = { left, right, top, bottom }`
+	(fractions of the sheet) picks the part to show, as SetTexCoord does.
+
+	A slot with no feature, or a feature with no `image`, shows the addon's own
+	filler picture (the Hall of Thanes lore art) instead. `I` returns a path for
+	any key, though, so a typo or a PNG that was never added draws as nothing
+	rather than as the filler -- check new keys in game.
+
+	Every change is listed on the window's "See all changes" page.
 ]]
 WhatsNewService.Register({
 	-- DRAFT: the maintainer edits this wording and supplies the screenshots.
 	{
 		version = "1.11.0",
 		features = {
+			-- The big round picture.
 			{
 				title = "Dungeon tracker",
 				text = "Inside a dungeon or raid, a tracker lists its bosses and ticks"
@@ -30,6 +53,7 @@ WhatsNewService.Register({
 					.. " comes in three styles: pick one in Settings.",
 				image = I.WhatsNew_DungeonTracker,
 			},
+			-- Top left, then bottom left. No screenshots yet, so both show the filler.
 			{
 				title = "Forever's dungeons",
 				text = "Forever's dungeons now have their bosses, quests and lore art"

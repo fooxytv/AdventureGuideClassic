@@ -7,8 +7,11 @@ Programming by: FooxyTV
 select(2, ...).SetupGlobalFacade()
 
 --[[
-	The what's-new window: a carousel of headline features above a scrolling list
-	of smaller changes, with a dropdown to read any earlier version's notes.
+	The what's-new window, built as a copy of retail's What's New splash
+	(SplashFrame.xml): a parchment frame with a big round picture on the right and
+	two smaller ones on the left, each with its title and text over the bottom of
+	the picture. "See all changes" swaps the pictures for a scrolling list of the
+	version's changes, with a dropdown to read any earlier version's notes.
 
 	Standalone rather than a UI component. It opens at login, and `UI.Init()` runs
 	only from the first `/agc`, so nothing here may assume the journal exists. The
@@ -17,103 +20,156 @@ select(2, ...).SetupGlobalFacade()
 	The notes themselves are data/WhatsNew.lua; when to show them is
 	WhatsNewService. This file only draws, and marks a version seen when the login
 	trigger -- never a manual open -- has shown it.
+
+	Not skinned by EllesmereUI: the splash is painted art, not a panel, and a flat
+	skin over it would leave nothing of it.
 ]]
 WhatsNewWindow = { }
 
-local WINDOW_WIDTH, WINDOW_HEIGHT = 560, 620
-local INSET_TOP, INSET_BOTTOM = 60, 36
-local PAD = 16
--- The inset sits 4px in from each side of the window, as the journal's does.
-local CONTENT_WIDTH = WINDOW_WIDTH - 8 - PAD * 2
--- Screenshots are authored at 512x256; shrink to the inset if it is narrower, keeping 2:1.
-local IMAGE_WIDTH = math.min(512, CONTENT_WIDTH)
-local IMAGE_HEIGHT = IMAGE_WIDTH / 2
-local NAV_WIDTH = 100
-local TITLE_HEIGHT = 20
--- A feature's text is held to this many lines so every page of a carousel is the same height.
-local TEXT_LINES, TEXT_LINE_HEIGHT = 3, 15
--- Room for UIPanelScrollFrameTemplate's bar, which hangs off the frame's right edge.
-local CHANGES_WIDTH = CONTENT_WIDTH - 24
+--[[
+	The frame art is retail's splash sheet for 11.1.7 (Interface/Splash/Splash1117,
+	shipped as images/WhatsNewSplash.png, 512x1024) and the bottom edge line from
+	the generic sheet (Interface/Splash/Splash, images/WhatsNewSplashEdge.png,
+	512x128). SetAtlas cannot be used: the atlas names are retail-only. Cuts are in
+	pixels, { left, right, top, bottom }, as Blizzard's atlas table records them.
+]]
+local SHEET, SHEET_W, SHEET_H = I.WhatsNewSplash, 512, 1024
+local EDGE, EDGE_W, EDGE_H = I.WhatsNewSplashEdge, 512, 128
+-- splash-1117-topleft: the left parchment with the two small painted insets.
+local CUT_TOPLEFT = { 1, 372, 587, 1021, width = 371, height = 434 }
+-- splash-1117-right: the right parchment, the ringed circle and the red banner.
+local CUT_RIGHT = { 1, 511, 1, 585, width = 510, height = 584 }
+-- splash-1117-botleft: stored on its side, 137x371; drawn turned to 371x137.
+local CUT_BOTLEFT = { 374, 511, 587, 958, width = 371, height = 137 }
+-- splash-botleft: the dark edge under the bottom-left piece.
+local CUT_EDGE = { 1, 369, 1, 16, width = 368, height = 15 }
+
+-- Retail's numbers, from SplashFrame.xml.
+local FRAME_WIDTH, FRAME_HEIGHT = 882, 584
+local SMALL_WIDTH, SMALL_HEIGHT = 286, 177
+local BIG_SIZE = 410
+local TOPLEFT_X, TOPLEFT_Y = 67, -122
+local SMALL_GAP = 27
+local BIG_X, BIG_Y = 45, -90
+local TEXT_COLOR = { 0.13, 0.07, 0 } -- retail's Label: dark brown on parchment
+local FONT = "Fonts\\FRIZQT__.TTF"
+
+--[[
+	The filler for an empty slot: the Hall of Thanes lore art, which ships in
+	images/ and has a centred subject. It is a 512x512 sheet whose picture sits in
+	about 28..362 x 40..297, so each slot shape takes a cut from inside that.
+]]
+local FILLER = I.UIEJLoreBGTheHallOfThanes
+local FILLER_SMALL = { 40 / 512, 350 / 512, 72 / 512, 264 / 512 } -- 310x192, the 286x177 shape
+local FILLER_BIG = { 75 / 512, 315 / 512, 48 / 512, 288 / 512 } -- 240x240, square
+
+-- The changes page: a parchment sheet laid over the three pictures.
+-- Interface/EncounterJournal/AdventureGuide's large pane, as ui/Suggest.lua uses,
+-- turned upside down (top and bottom swapped) so the small seal in its top-left
+-- corner ends up in the bottom-left, below the list, instead of under the title.
+local PAGE = I.AdventureGuide
+local PAGE_COORDS = { 0, 0.654297, 0.980469, 0.322266 }
+local PAGE_LEFT, PAGE_TOP, PAGE_WIDTH, PAGE_HEIGHT = 40, -58, 806, 464
+local PAGE_PAD = 44
+local LIST_WIDTH = PAGE_WIDTH - PAGE_PAD * 2 - 24 -- room for the scroll bar
 local BULLET = "\226\128\162"
 -- Long enough to land after the other login popups rather than under them.
 local LOGIN_DELAY = 3
 
 local frame
 local current -- the entry on show
-local featureIndex = 1
 local changeRows = { }
-local skinned = false
 
-local function GetSkin()
-	return UI and UI.GetComponent and UI.GetComponent("EllesmereUISkin")
-end
-
-local function SetTitle(entry)
-	if frame.title then
-		frame.title:SetText("What's new in " .. entry.version)
-	end
+local function SetCut(texture, cut, width, height)
+	texture:SetTexCoord(cut[1] / width, cut[2] / width, cut[3] / height, cut[4] / height)
+	texture:SetSize(cut.width, cut.height)
 end
 
 --[[
-	The carousel is one height for the whole entry, so paging never moves the
-	changes list beneath it: room for a screenshot if any feature has one, a title
-	row, and TEXT_LINES of text. An entry with no features has no carousel, and the
-	changes start at the top of the inset.
+	The bottom-left piece is stored turned on its side. Retail draws it with
+	UL=(1,0) LL=(0,0) UR=(1,1) LR=(0,1) in the piece's own coordinates: across the
+	screen runs down the piece, and down the screen runs from its right edge to its
+	left. The same corners, in the sheet's coordinates:
 ]]
-local function LayoutCarousel()
-	local features = current.features
-	frame.changesHeader:ClearAllPoints()
-	if #features == 0 then
-		frame.carousel:Hide()
-		frame.changesHeader:SetPoint("TOPLEFT", frame.inset, "TOPLEFT", PAD, -PAD)
-		return
-	end
-	local hasImage = false
-	for _, feature in ipairs(features) do
-		if feature.image then hasImage = true end
-	end
-	local height = PAD + TITLE_HEIGHT + 6 + TEXT_LINES * TEXT_LINE_HEIGHT
-	if hasImage then height = height + IMAGE_HEIGHT + 10 end
-	frame.carousel:SetHeight(height)
-	frame.carousel:Show()
-	frame.changesHeader:SetPoint("TOPLEFT", frame.carousel, "BOTTOMLEFT", PAD, -10)
+local function SetTurnedCut(texture, cut)
+	local l, r = cut[1] / SHEET_W, cut[2] / SHEET_W
+	local t, b = cut[3] / SHEET_H, cut[4] / SHEET_H
+	texture:SetTexCoord(r, t, l, t, r, b, l, b)
+	texture:SetSize(cut.width, cut.height)
 end
 
-local function RenderFeature()
-	local features = current.features
-	local count = #features
-	if count == 0 then return end
-	featureIndex = math.min(math.max(featureIndex, 1), count)
-	local feature = features[featureIndex]
+local function SetDarkText(fontString)
+	fontString:SetTextColor(TEXT_COLOR[1], TEXT_COLOR[2], TEXT_COLOR[3])
+	fontString:SetShadowColor(0, 0, 0, 0)
+end
+
+--[[
+	One picture slot: the image, and the title and text over the bottom of it.
+	Retail's text sits on the picture with no backing, so the art is expected to
+	be dark there (see data/WhatsNew.lua).
+]]
+local function CreateSlot(width, height, big)
+	local slot = CreateFrame("Frame", nil, frame)
+	slot:SetSize(width, height)
+	slot.image = slot:CreateTexture(nil, "ARTWORK")
+	slot.image:SetAllPoints(slot)
+	slot.big = big
+
+	slot.text = slot:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	slot.title = slot:CreateFontString(nil, "OVERLAY", big and "GameFontNormal" or "GameFontNormalLarge")
+	if big then
+		-- Retail uses Game72Font and SystemFont_Shadow_Med2, both retail-only.
+		slot.text:SetFont(FONT, 14, "")
+		slot.text:SetWidth(300)
+		slot.text:SetPoint("BOTTOM", 0, 40)
+		slot.title:SetFont(FONT, 30, "")
+		slot.title:SetShadowOffset(1, -1)
+		slot.title:SetShadowColor(0, 0, 0, 1)
+		slot.title:SetWidth(300)
+		slot.title:SetPoint("BOTTOM", slot.text, "TOP", 0, 10)
+	else
+		slot.text:SetWidth(250)
+		slot.text:SetPoint("BOTTOM", 0, 20)
+		slot.title:SetWidth(250)
+		slot.title:SetPoint("BOTTOM", slot.text, "TOP", 0, 6)
+	end
+	slot.text:SetSpacing(2)
+	slot.text:SetJustifyH("CENTER")
+	slot.title:SetJustifyH("CENTER")
 
 	--[[
-		The image area collapses only when a feature has no `image`. `I` returns a
-		path for any key, so a misspelt or unshipped screenshot is a blank 512x256
-		area rather than a collapsed one -- see data/WhatsNew.lua.
+		The big picture is cut to a circle to fill the painted ring. Masks exist on
+		every client this addon supports (ui/Map.lua masks with the same file), but
+		guard anyway: without one the picture is drawn square, which the ring's
+		parchment hides only in part.
 	]]
-	local titleY = -PAD
-	if feature.image then
-		frame.image:SetTexture(feature.image)
-		frame.image:Show()
-		titleY = -(PAD + IMAGE_HEIGHT + 10)
-	else
-		frame.image:Hide()
+	if big and frame.CreateMaskTexture and slot.image.AddMaskTexture then
+		local mask = slot:CreateMaskTexture()
+		mask:SetAllPoints(slot.image)
+		mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+		slot.image:AddMaskTexture(mask)
+		slot.mask = mask
 	end
-	frame.featureTitle:ClearAllPoints()
-	frame.featureTitle:SetPoint("TOPLEFT", frame.inset, "TOPLEFT", PAD, titleY)
-	frame.featureTitle:SetText(feature.title or "")
-	frame.featureText:SetText(feature.text or "")
+	return slot
+end
 
-	frame.nav:ClearAllPoints()
-	frame.nav:SetPoint("TOPRIGHT", frame.inset, "TOPRIGHT", -PAD, titleY + 5)
-	if count > 1 then
-		frame.nav:Show()
-		frame.counter:SetText(featureIndex .. "/" .. count)
-		frame.prev:SetEnabled(featureIndex > 1)
-		frame.next:SetEnabled(featureIndex < count)
+-- Fills a slot from a feature, or with the filler and no text when there is none.
+local function FillSlot(slot, feature)
+	local coords
+	if feature and feature.image then
+		slot.image:SetTexture(feature.image)
+		coords = feature.texCoords
 	else
-		frame.nav:Hide()
+		slot.image:SetTexture(FILLER)
+		coords = slot.big and FILLER_BIG or FILLER_SMALL
 	end
+	if coords then
+		slot.image:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+	else
+		slot.image:SetTexCoord(0, 1, 0, 1)
+	end
+	slot.title:SetText(feature and feature.title or "")
+	slot.text:SetText(feature and feature.text or "")
 end
 
 local function GetChangeRow(index)
@@ -123,19 +179,20 @@ local function GetChangeRow(index)
 	row = { }
 	row.bullet = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
 	row.bullet:SetText(BULLET)
+	SetDarkText(row.bullet)
 	row.text = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	row.text:SetWidth(CHANGES_WIDTH - 14)
+	row.text:SetWidth(LIST_WIDTH - 14)
 	row.text:SetJustifyH("LEFT")
 	row.text:SetJustifyV("TOP")
+	SetDarkText(row.text)
 	changeRows[index] = row
 	return row
 end
 
 local function RenderChanges()
 	local changes = current.changes
-	local shown = #changes > 0
-	frame.changesHeader:SetShown(shown)
-	frame.changesScroll:SetShown(shown)
+	frame.changesTitle:SetText("Changes in " .. current.version)
+	frame.noChanges:SetShown(#changes == 0)
 	local y = 0
 	for i, change in ipairs(changes) do
 		local row = GetChangeRow(i)
@@ -147,7 +204,7 @@ local function RenderChanges()
 		row.bullet:Show()
 		row.text:Show()
 		-- The width is set explicitly, so the height is known as soon as the text is.
-		y = y + (row.text:GetStringHeight() or 14) + 6
+		y = y + (row.text:GetStringHeight() or 14) + 8
 	end
 	for i = #changes + 1, #changeRows do
 		changeRows[i].bullet:Hide()
@@ -159,22 +216,26 @@ local function RenderChanges()
 	end
 end
 
-local function Render(entry)
-	current = entry
-	featureIndex = 1
-	SetTitle(entry)
-	LayoutCarousel()
-	RenderFeature()
-	RenderChanges()
-	UIDropDownMenu_SetText(frame.versions, entry.version)
+-- Shows the pictures, or the changes page laid over them.
+local function ShowPage(changes)
+	frame.onChanges = changes
+	for _, slot in ipairs(frame.slots) do
+		slot:SetShown(not changes)
+	end
+	frame.label:SetShown(not changes)
+	frame.changesPage:SetShown(changes)
+	frame.backButton:SetShown(changes)
+	frame.changesButton:SetShown(not changes)
 end
 
-local function Step(by)
-	local wanted = math.min(math.max(featureIndex + by, 1), #current.features)
-	if wanted == featureIndex then return end
-	featureIndex = wanted
-	PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
-	RenderFeature()
+local function Render(entry)
+	current = entry
+	frame.label:SetText("Adventure Guide " .. entry.version)
+	for i, slot in ipairs(frame.slots) do
+		FillSlot(slot, entry.features[i])
+	end
+	RenderChanges()
+	UIDropDownMenu_SetText(frame.versions, entry.version)
 end
 
 local function OnVersionSelected(self)
@@ -194,21 +255,76 @@ local function InitializeVersionDropdown()
 	end
 end
 
-local function CreatePageButton(parent, direction)
-	local button = CreateFrame("Button", nil, parent)
-	button:SetSize(26, 26)
-	local base = "Interface\\Buttons\\UI-SpellbookIcon-" .. direction .. "Page-"
-	button:SetNormalTexture(base .. "Up")
-	button:SetPushedTexture(base .. "Down")
-	button:SetDisabledTexture(base .. "Disabled")
-	return button
+local function CreateArt()
+	local left = frame:CreateTexture(nil, "BACKGROUND")
+	left:SetTexture(SHEET)
+	SetCut(left, CUT_TOPLEFT, SHEET_W, SHEET_H)
+	left:SetPoint("TOPLEFT")
+
+	local right = frame:CreateTexture(nil, "BACKGROUND")
+	right:SetTexture(SHEET)
+	SetCut(right, CUT_RIGHT, SHEET_W, SHEET_H)
+	right:SetPoint("TOPLEFT", left, "TOPRIGHT", 0, -1)
+
+	local bottom = frame:CreateTexture(nil, "BACKGROUND")
+	bottom:SetTexture(SHEET)
+	SetTurnedCut(bottom, CUT_BOTLEFT)
+	bottom:SetPoint("TOPLEFT", left, "BOTTOMLEFT")
+
+	local edge = frame:CreateTexture(nil, "BACKGROUND")
+	edge:SetTexture(EDGE)
+	SetCut(edge, CUT_EDGE, EDGE_W, EDGE_H)
+	edge:SetPoint("TOPLEFT", bottom, "BOTTOMLEFT", 3, 0)
+
+	frame.art = { left = left, right = right, bottom = bottom, edge = edge }
+end
+
+local function CreateChangesPage(name)
+	local page = CreateFrame("Frame", nil, frame)
+	page:SetPoint("TOPLEFT", PAGE_LEFT, PAGE_TOP)
+	page:SetSize(PAGE_WIDTH, PAGE_HEIGHT)
+	frame.changesPage = page
+
+	local bg = page:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(page)
+	bg:SetTexture(PAGE)
+	bg:SetTexCoord(PAGE_COORDS[1], PAGE_COORDS[2], PAGE_COORDS[3], PAGE_COORDS[4])
+
+	frame.changesTitle = page:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+	frame.changesTitle:SetPoint("TOPLEFT", PAGE_PAD, -36)
+	SetDarkText(frame.changesTitle)
+
+	-- Named, as the loot filters are.
+	frame.versions = CreateFrame("Frame", "AGCWhatsNewVersions", page, "UIDropDownMenuTemplate")
+	-- UIDropDownMenuTemplate carries ~16px of invisible padding either side.
+	frame.versions:SetPoint("TOPRIGHT", page, "TOPRIGHT", -(PAGE_PAD - 16), -28)
+	UIDropDownMenu_SetWidth(frame.versions, 90)
+	UIDropDownMenu_Initialize(frame.versions, InitializeVersionDropdown)
+	local versionsLabel = page:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	versionsLabel:SetPoint("RIGHT", frame.versions, "LEFT", 10, 2)
+	versionsLabel:SetText("Older versions")
+	SetDarkText(versionsLabel)
+
+	local scroll = CreateFrame("ScrollFrame", name .. "Changes", page, "UIPanelScrollFrameTemplate")
+	scroll:SetPoint("TOPLEFT", page, "TOPLEFT", PAGE_PAD, -72)
+	-- The bar hangs off the right edge, so leave it room inside the sheet.
+	scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -(PAGE_PAD + 24), 60)
+	frame.changesContent = CreateFrame("Frame", nil, scroll)
+	frame.changesContent:SetSize(LIST_WIDTH, 1)
+	scroll:SetScrollChild(frame.changesContent)
+	frame.changesScroll = scroll
+
+	frame.noChanges = page:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+	frame.noChanges:SetPoint("TOPLEFT", scroll, "TOPLEFT")
+	frame.noChanges:SetText("No changes listed for this version.")
+	SetDarkText(frame.noChanges)
 end
 
 local function Build()
 	local name = addonName .. "_WhatsNew"
-	frame = CreateFrame("Frame", name, UIParent, "PortraitFrameTemplate")
-	frame:SetSize(WINDOW_WIDTH, WINDOW_HEIGHT)
-	frame:SetPoint("CENTER")
+	frame = CreateFrame("Frame", name, UIParent)
+	frame:SetSize(FRAME_WIDTH, FRAME_HEIGHT)
+	frame:SetPoint("CENTER", 0, 60)
 	frame:SetFrameStrata("DIALOG")
 	frame:SetToplevel(true)
 	frame:EnableMouse(true)
@@ -217,125 +333,89 @@ local function Build()
 	-- Hidden before the sound scripts go on, or building it would play the close sound.
 	frame:Hide()
 
-	-- PortraitFrameTemplate's parts are named globals on some clients and keys on others.
-	frame.title = _G[name .. "TitleText"] or frame.TitleText
-		or (frame.TitleContainer and frame.TitleContainer.TitleText)
-	frame.portrait = _G[name .. "Portrait"] or frame.portrait
-		or (frame.PortraitContainer and frame.PortraitContainer.portrait)
-	if frame.portrait then
-		-- The addon's own icon, as the journal and the minimap button use.
-		frame.portrait:SetTexture("Interface\\EncounterJournal\\UI-EJ-PortraitIcon")
-		local mask = frame:CreateMaskTexture()
-		mask:SetAllPoints(frame.portrait)
-		mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-		frame.portrait:AddMaskTexture(mask)
-	end
-	frame.closeButton = frame.CloseButton or _G[name .. "CloseButton"]
+	CreateArt()
 
-	-- Dragged by the title bar only, so a drag meant for the changes list stays there.
-	local titleBar = CreateFrame("Frame", nil, frame)
-	titleBar:SetPoint("TOPLEFT", 60, 0)
-	titleBar:SetPoint("TOPRIGHT", -28, 0)
-	titleBar:SetHeight(24)
-	titleBar:EnableMouse(true)
-	titleBar:RegisterForDrag("LeftButton")
-	titleBar:SetScript("OnDragStart", function() frame:StartMoving() end)
-	titleBar:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
-	frame.titleBar = titleBar
+	-- On the red banner. Retail's SplashHeaderFont is retail-only.
+	frame.header = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	frame.header:SetFont(FONT, 22, "")
+	frame.header:SetPoint("TOP", -9, -16)
+	frame.header:SetText("What's New")
+
+	-- Retail's Label line, on the parchment between the banner and the pictures.
+	frame.label = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	frame.label:SetFont(FONT, 16, "")
+	frame.label:SetSize(400, 45)
+	frame.label:SetJustifyH("LEFT")
+	frame.label:SetJustifyV("MIDDLE")
+	frame.label:SetPoint("LEFT", 61, 211)
+	SetDarkText(frame.label)
+
+	-- features[1] is the big round one, then top left, then bottom left.
+	local topLeft = CreateSlot(SMALL_WIDTH, SMALL_HEIGHT, false)
+	topLeft:SetPoint("TOPLEFT", TOPLEFT_X, TOPLEFT_Y)
+	local bottomLeft = CreateSlot(SMALL_WIDTH, SMALL_HEIGHT, false)
+	bottomLeft:SetPoint("TOP", topLeft, "BOTTOM", 0, -SMALL_GAP)
+	local big = CreateSlot(BIG_SIZE, BIG_SIZE, true)
+	big:SetPoint("LEFT", topLeft, "RIGHT", BIG_X, BIG_Y)
+	frame.slots = { big, topLeft, bottomLeft }
+
+	CreateChangesPage(name)
+
+	-- Dragged by the banner only, so a drag meant for the changes list stays there.
+	local banner = CreateFrame("Frame", nil, frame)
+	banner:SetPoint("TOP", -9, -4)
+	banner:SetSize(300, 44)
+	banner:EnableMouse(true)
+	banner:RegisterForDrag("LeftButton")
+	banner:SetScript("OnDragStart", function() frame:StartMoving() end)
+	banner:SetScript("OnDragStop", function() frame:StopMovingOrSizing() end)
+	frame.banner = banner
+
+	frame.closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+	frame.closeButton:SetPoint("TOPRIGHT", -14, -10)
+	frame.closeButton:SetScript("OnClick", function() frame:Hide() end)
+
+	frame.bottomCloseButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	frame.bottomCloseButton:SetSize(132, 22)
+	frame.bottomCloseButton:SetPoint("BOTTOM", 0, 34)
+	frame.bottomCloseButton:SetText("Close")
+	frame.bottomCloseButton:SetScript("OnClick", function() frame:Hide() end)
+
+	-- "See all changes" and "Back" share the place left of Close.
+	frame.changesButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	frame.changesButton:SetSize(132, 22)
+	frame.changesButton:SetPoint("RIGHT", frame.bottomCloseButton, "LEFT", -6, 0)
+	frame.changesButton:SetText("See all changes")
+	frame.changesButton:SetScript("OnClick", function()
+		PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+		ShowPage(true)
+	end)
+
+	frame.backButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+	frame.backButton:SetSize(132, 22)
+	frame.backButton:SetPoint("RIGHT", frame.bottomCloseButton, "LEFT", -6, 0)
+	frame.backButton:SetText("Back")
+	frame.backButton:SetScript("OnClick", function()
+		PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+		ShowPage(false)
+	end)
 
 	frame:SetScript("OnShow", function() PlaySound(SOUNDKIT.IG_CHARACTER_INFO_OPEN) end)
 	frame:SetScript("OnHide", function() PlaySound(SOUNDKIT.IG_CHARACTER_INFO_CLOSE) end)
-
-	local inset = CreateFrame("Frame", name .. "Inset", frame, "InsetFrameTemplate")
-	inset:SetPoint("TOPLEFT", 4, -INSET_TOP)
-	inset:SetPoint("BOTTOMRIGHT", -4, INSET_BOTTOM)
-	frame.inset = inset
-
-	-- Everything the carousel draws hangs off this, so hiding it hides the lot.
-	-- Its height is set per entry in LayoutCarousel.
-	local carousel = CreateFrame("Frame", nil, inset)
-	carousel:SetPoint("TOPLEFT", inset, "TOPLEFT")
-	carousel:SetPoint("TOPRIGHT", inset, "TOPRIGHT")
-	frame.carousel = carousel
-
-	frame.image = carousel:CreateTexture(nil, "ARTWORK")
-	frame.image:SetSize(IMAGE_WIDTH, IMAGE_HEIGHT)
-	frame.image:SetPoint("TOP", inset, "TOP", 0, -PAD)
-
-	frame.featureTitle = carousel:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-	frame.featureTitle:SetWidth(CONTENT_WIDTH - NAV_WIDTH)
-	frame.featureTitle:SetJustifyH("LEFT")
-
-	frame.featureText = carousel:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	frame.featureText:SetPoint("TOPLEFT", frame.featureTitle, "BOTTOMLEFT", 0, -6)
-	frame.featureText:SetWidth(CONTENT_WIDTH)
-	frame.featureText:SetJustifyH("LEFT")
-	frame.featureText:SetJustifyV("TOP")
-	-- Longer text is cut at TEXT_LINES with an ellipsis rather than pushing into the changes.
-	frame.featureText:SetHeight(TEXT_LINES * TEXT_LINE_HEIGHT)
-	if frame.featureText.SetWordWrap then frame.featureText:SetWordWrap(true) end
-	if frame.featureText.SetMaxLines then frame.featureText:SetMaxLines(TEXT_LINES) end
-
-	local nav = CreateFrame("Frame", nil, carousel)
-	nav:SetSize(NAV_WIDTH, 26)
-	frame.nav = nav
-	frame.next = CreatePageButton(nav, "Next")
-	frame.next:SetPoint("RIGHT")
-	frame.next:SetScript("OnClick", function() Step(1) end)
-	frame.counter = nav:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-	frame.counter:SetPoint("RIGHT", frame.next, "LEFT", -4, 0)
-	frame.prev = CreatePageButton(nav, "Prev")
-	frame.prev:SetPoint("RIGHT", frame.counter, "LEFT", -4, 0)
-	frame.prev:SetScript("OnClick", function() Step(-1) end)
-
-	frame.changesHeader = inset:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	frame.changesHeader:SetText("Changes")
-
-	local scroll = CreateFrame("ScrollFrame", name .. "Changes", inset, "UIPanelScrollFrameTemplate")
-	scroll:SetPoint("TOPLEFT", frame.changesHeader, "BOTTOMLEFT", 0, -6)
-	-- 20 from the bottom so the scroll bar's down button stays inside the inset.
-	scroll:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", -(PAD + 22), 20)
-	frame.changesContent = CreateFrame("Frame", nil, scroll)
-	frame.changesContent:SetSize(CHANGES_WIDTH, 1)
-	scroll:SetScrollChild(frame.changesContent)
-	frame.changesScroll = scroll
-
-	local versionsLabel = frame:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	versionsLabel:SetPoint("BOTTOMLEFT", 16, 13)
-	versionsLabel:SetText("Older versions")
-	-- Named, as the loot filters are, so the skin can reach it.
-	frame.versions = CreateFrame("Frame", "AGCWhatsNewVersions", frame, "UIDropDownMenuTemplate")
-	-- UIDropDownMenuTemplate carries ~16px of invisible padding either side.
-	frame.versions:SetPoint("LEFT", versionsLabel, "RIGHT", -8, -2)
-	UIDropDownMenu_SetWidth(frame.versions, 90)
-	UIDropDownMenu_Initialize(frame.versions, InitializeVersionDropdown)
 
 	table.insert(UISpecialFrames, name)
 end
 
 --[[
-	Tried on every open until it takes, so an EllesmereUI skin that registers after
-	the window was first built is still picked up. Apply is idempotent, and once
-	applied this is one boolean test.
+	Opens on the pictures, unless the entry has none to show -- an entry that is
+	only a list of changes opens on that list.
 ]]
-local function ApplySkin()
-	if skinned then return end
-	local skin = GetSkin()
-	if not (skin and skin.Apply and skin.IsSkinned and skin.IsSkinned()) then return end
-	skin.Apply("Shell", frame)
-	skin.Apply("Inset", frame.inset)
-	skin.Apply("Font", frame.title)
-	skin.Apply("CloseButton", frame.closeButton)
-	skin.Apply("Dropdown", frame.versions)
-	skinned = true
-end
-
 local function Open(entry)
 	if not frame then Build() end
-	ApplySkin()
 	-- Shown first, so the change rows are measured on a frame that is on screen.
 	frame:Show()
 	Render(entry)
+	ShowPage(#entry.features == 0)
 	if frame.Raise then frame:Raise() end
 end
 
