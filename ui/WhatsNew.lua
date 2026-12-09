@@ -51,6 +51,15 @@ local BIG_SIZE = 410
 local TOPLEFT_X, TOPLEFT_Y = 67, -122
 local SMALL_GAP = 27
 local BIG_X, BIG_Y = 45, -90
+local BIG_TEXT_WIDTH = 260
+--[[
+	The shade behind each slot's text: images/WhatsNewTextShade.png, 8x64, black
+	from alpha 0 at the top to 0.85 at the bottom, stretched over the bottom of
+	the slot. A PNG rather than a gradient call, because SetGradientAlpha is gone
+	on newer clients and SetGradient's arguments changed with it.
+]]
+local SHADE = I.WhatsNewTextShade
+local SMALL_SHADE, BIG_SHADE = 90, 260
 local TEXT_COLOR = { 0.13, 0.07, 0 } -- retail's Label: dark brown on parchment
 local FONT = "Fonts\\FRIZQT__.TTF"
 
@@ -104,9 +113,24 @@ local function SetDarkText(fontString)
 end
 
 --[[
-	One picture slot: the image, and the title and text over the bottom of it.
-	Retail's text sits on the picture with no backing, so the art is expected to
-	be dark there (see data/WhatsNew.lua).
+	Holds a string to `lines` lines, so long text is cut with an ellipsis rather
+	than growing up the picture from its BOTTOM anchor. SetMaxLines is guarded; a
+	client without it gets a fixed height, which clips instead.
+]]
+local function CapLines(fontString, lines, lineHeight)
+	if fontString.SetWordWrap then fontString:SetWordWrap(true) end
+	if fontString.SetMaxLines then
+		fontString:SetMaxLines(lines)
+	else
+		fontString:SetHeight(lines * lineHeight)
+		fontString:SetJustifyV("BOTTOM")
+	end
+end
+
+--[[
+	One picture slot: the image, a dark shade up from its bottom edge, and the
+	title and text over the shade. Retail relies on its art being dark there; ours
+	(the filler especially) is not, so the shade keeps white text readable.
 ]]
 local function CreateSlot(width, height, big)
 	local slot = CreateFrame("Frame", nil, frame)
@@ -115,39 +139,52 @@ local function CreateSlot(width, height, big)
 	slot.image:SetAllPoints(slot)
 	slot.big = big
 
+	-- Clear at the top to black at the bottom, the slot's full width.
+	slot.shade = slot:CreateTexture(nil, "ARTWORK", nil, 1)
+	slot.shade:SetTexture(SHADE)
+	slot.shade:SetPoint("BOTTOMLEFT")
+	slot.shade:SetPoint("BOTTOMRIGHT")
+	slot.shade:SetHeight(big and BIG_SHADE or SMALL_SHADE)
+
 	slot.text = slot:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	slot.title = slot:CreateFontString(nil, "OVERLAY", big and "GameFontNormal" or "GameFontNormalLarge")
 	if big then
 		-- Retail uses Game72Font and SystemFont_Shadow_Med2, both retail-only.
 		slot.text:SetFont(FONT, 14, "")
-		slot.text:SetWidth(300)
+		-- Narrower than retail's 300, so the bottom line stays inside the circle.
+		slot.text:SetWidth(BIG_TEXT_WIDTH)
 		slot.text:SetPoint("BOTTOM", 0, 40)
+		CapLines(slot.text, 3, 16)
 		slot.title:SetFont(FONT, 30, "")
 		slot.title:SetShadowOffset(1, -1)
 		slot.title:SetShadowColor(0, 0, 0, 1)
-		slot.title:SetWidth(300)
+		slot.title:SetWidth(BIG_TEXT_WIDTH)
 		slot.title:SetPoint("BOTTOM", slot.text, "TOP", 0, 10)
+		CapLines(slot.title, 2, 32)
 	else
 		slot.text:SetWidth(250)
 		slot.text:SetPoint("BOTTOM", 0, 20)
+		CapLines(slot.text, 2, 14)
 		slot.title:SetWidth(250)
 		slot.title:SetPoint("BOTTOM", slot.text, "TOP", 0, 6)
+		CapLines(slot.title, 1, 18)
 	end
 	slot.text:SetSpacing(2)
 	slot.text:SetJustifyH("CENTER")
 	slot.title:SetJustifyH("CENTER")
 
 	--[[
-		The big picture is cut to a circle to fill the painted ring. Masks exist on
-		every client this addon supports (ui/Map.lua masks with the same file), but
-		guard anyway: without one the picture is drawn square, which the ring's
-		parchment hides only in part.
+		The big picture is cut to a circle to fill the painted ring, and its shade
+		with it. Masks exist on every client this addon supports (ui/Map.lua masks
+		with the same file), but guard anyway: without one the picture is drawn
+		square, which the ring's parchment hides only in part.
 	]]
-	if big and frame.CreateMaskTexture and slot.image.AddMaskTexture then
+	if big and slot.CreateMaskTexture and slot.image.AddMaskTexture then
 		local mask = slot:CreateMaskTexture()
 		mask:SetAllPoints(slot.image)
 		mask:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
 		slot.image:AddMaskTexture(mask)
+		slot.shade:AddMaskTexture(mask)
 		slot.mask = mask
 	end
 	return slot
@@ -318,6 +355,12 @@ local function CreateChangesPage(name)
 	frame.noChanges:SetPoint("TOPLEFT", scroll, "TOPLEFT")
 	frame.noChanges:SetText("No changes listed for this version.")
 	SetDarkText(frame.noChanges)
+
+	-- Rows laid out while the page was hidden were measured off screen; measure
+	-- them again now that it is shown.
+	page:SetScript("OnShow", function()
+		if current then RenderChanges() end
+	end)
 end
 
 local function Build()

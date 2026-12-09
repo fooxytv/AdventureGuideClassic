@@ -21,13 +21,17 @@ select(2, ...).SetupGlobalFacade()
 	  features[3]  the bottom-left picture, 286x177
 
 	Further features are not shown. Each feature's title and text are drawn over
-	the bottom of its picture, so:
+	the bottom of its picture, on a dark shade the window adds, so:
 
 	  Big: a 410x410 PNG with the subject centred. It is cut to a circle about 408
 	  across, so the corners are never seen; a PNG already cut to a circle on a
-	  transparent ground works as well. Keep the lower third darkish for the text.
+	  transparent ground works as well. The bottom ~260px sits under the shade and
+	  the text. Title up to 2 lines, text up to 3 (about 100 characters).
 
-	  Small: a 286x177 PNG. Keep the bottom 40-60px darkish for the text.
+	  Small: a 286x177 PNG. The bottom ~90px sits under the shade and the text.
+	  Title 1 line, text up to 2 (about 80 characters).
+
+	Longer text is cut off with an ellipsis.
 
 	Two pictures may share one sheet: `texCoords = { left, right, top, bottom }`
 	(fractions of the sheet) picks the part to show, as SetTexCoord does.
@@ -47,11 +51,10 @@ WhatsNewService.Register({
 			-- The big round picture.
 			{
 				title = "Dungeon tracker",
-				text = "Inside a dungeon or raid, a tracker lists its bosses and ticks"
-					.. " them off as they fall. It times the run with a split for each"
-					.. " boss, shows a boss's wishlist items when you hover over it, and"
-					.. " comes in three styles: pick one in Settings.",
-				image = I.WhatsNew_DungeonTracker,
+				text = "Lists the bosses of your dungeon or raid, ticks them off and"
+					.. " times the run. Three styles, in Settings.",
+				-- Shows the filler until images/WhatsNew_DungeonTracker.png (410x410)
+				-- exists; then add: image = I.WhatsNew_DungeonTracker,
 			},
 			-- Top left, then bottom left. No screenshots yet, so both show the filler.
 			{
@@ -61,8 +64,8 @@ WhatsNewService.Register({
 			},
 			{
 				title = "New boss portraits",
-				text = "Many bosses that had a stand-in picture now have a portrait of"
-					.. " their own, with more of Forever's on the way.",
+				text = "Many bosses now have a portrait of their own, with more of"
+					.. " Forever's on the way.",
 			},
 		},
 		changes = {
