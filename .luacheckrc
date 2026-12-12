@@ -134,6 +134,9 @@ read_globals = {
     -- `if Settings and Settings.RegisterCanvasLayoutCategory` guard, for
     -- clients predating the Settings API.
     "InterfaceOptions_AddCategory", "InterfaceOptionsFrame_OpenToCategory",
+    -- The options window itself, closed by Settings' component.Close before
+    -- the what's-new splash opens. Each is tested before use.
+    "SettingsPanel", "InterfaceOptionsFrame", "HideUIPanel",
 
     -- Encounter journal, quest log, map and lockout APIs
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",

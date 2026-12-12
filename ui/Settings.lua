@@ -311,7 +311,10 @@ function component.Init(components_)
 	whatsNewButton:SetSize(140, 22)
 	whatsNewButton:SetPoint("TOPLEFT", whatsNewButtonRow, "TOPLEFT", 0, -2)
 	whatsNewButton:SetText("Show What's New")
+	-- The options close first, so the splash stands alone: closed afterwards, they
+	-- would take the splash with them (see component.Close).
 	whatsNewButton:SetScript("OnClick", function()
+		component.Close()
 		WhatsNewWindow.Show()
 	end)
 	settingsPanel.whatsNewButton = whatsNewButton
@@ -447,6 +450,26 @@ function component.Open()
 	else
 		InterfaceOptionsFrame_OpenToCategory(settingsPanel)
 		InterfaceOptionsFrame_OpenToCategory(settingsPanel) -- Called twice as workaround for Blizzard bug
+	end
+end
+
+--[[
+	Closes the options window if it is open. Blizzard's own close (its X, its
+	Close button, Escape) goes back to the game menu with ToggleGameMenu(), which
+	runs CloseSpecialWindows() and so hides every UISpecialFrames window too --
+	the what's-new splash among them. Close(true) is SettingsPanel's own way to
+	skip that trip back. Clients that predate SettingsPanel have
+	InterfaceOptionsFrame instead.
+]]
+function component.Close()
+	if SettingsPanel and SettingsPanel:IsShown() then
+		if SettingsPanel.Close then
+			SettingsPanel:Close(true)
+		else
+			HideUIPanel(SettingsPanel)
+		end
+	elseif InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown() then
+		HideUIPanel(InterfaceOptionsFrame)
 	end
 end
 
