@@ -512,6 +512,13 @@ _G.AGC_WhatsNew = function(version)
 	return WhatsNewWindow.Show(version)
 end
 
+-- `/run AGC_WhatsNewReset()`: forget the seen version, so the next login or
+-- /reload opens the current notes as a fresh install would.
+_G.AGC_WhatsNewReset = function()
+	WhatsNewService.ResetSeen()
+	print("|cff00ff00[AGC]|r What's new will open at the next login or /reload.")
+end
+
 --[[
 	The login trigger. Asks once, a few seconds after PLAYER_LOGIN; in combat (a
 	reload mid-fight) it waits for PLAYER_REGEN_ENABLED and asks again then.

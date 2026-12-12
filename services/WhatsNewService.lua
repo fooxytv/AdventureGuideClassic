@@ -131,6 +131,15 @@ function WhatsNewService.MarkSeen(version)
 	end
 end
 
+-- Forgets the seen version, so the next login counts as a first install. For
+-- testing (AGC_WhatsNewReset); nothing in normal play calls it.
+function WhatsNewService.ResetSeen()
+	seenInMemory = nil
+	if SavedVariables then
+		SavedVariables.WhatsNewSeen = nil
+	end
+end
+
 --[[
 	The entry to open at login, or nil. Opens only when the setting is on, the
 	current version can be read and has notes, and the player has not seen notes
