@@ -28,7 +28,12 @@ WhatsNewWindow = { }
 
 --[[
 	The frame art is retail's splash sheet for 11.1.7 (Interface/Splash/Splash1117,
-	shipped as images/WhatsNewSplash.png, 512x1024) and the bottom edge line from
+	shipped as images/WhatsNewSplash.png, 512x1024) with its three painted
+	pictures taken out: the insets and the ring's opening are plain dark, and the
+	art that spilled over the parchment and the ring (the candle and books above
+	the top-left inset, the lightning and the chest lid) is replaced with bare
+	parchment and ring from the other splash sheets. Without that the old pictures
+	showed around ours. The bottom edge line is from
 	the generic sheet (Interface/Splash/Splash, images/WhatsNewSplashEdge.png,
 	512x128). SetAtlas cannot be used: the atlas names are retail-only. Cuts are in
 	pixels, { left, right, top, bottom }, as Blizzard's atlas table records them.
@@ -50,7 +55,14 @@ local SMALL_WIDTH, SMALL_HEIGHT = 286, 177
 local BIG_SIZE = 410
 local TOPLEFT_X, TOPLEFT_Y = 67, -122
 local SMALL_GAP = 27
-local BIG_X, BIG_Y = 45, -90
+--[[
+	Not retail's 45, -90: that put the circle 2px left of and 6px below the
+	ring's opening, so the painted picture showed in a crescent along the top and
+	the circle ran over the gold at the bottom. The opening, measured where the
+	gold starts, is a 205.5 radius circle centred on (605.4, 294.1) from the
+	frame's top left; these put the 410 circle's centre on (605, 294.5).
+]]
+local BIG_X, BIG_Y = 47, -84
 local BIG_TEXT_WIDTH = 260
 --[[
 	The shade behind each slot's text: images/WhatsNewTextShade.png, 8x64, black
