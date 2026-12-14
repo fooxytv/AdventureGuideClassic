@@ -2550,6 +2550,56 @@ PROBE = """
         SearchService.ClearSearch()
     end
 
+    --[[
+        The combat log's UNIT_DIED names a creature by NPC ID, which is not an
+        encounter ID. Gahz'rilla's encounter ID is 594 and his NPC 7273: a creature
+        594 dying must not mark him, 7273 must. Noxxion (no `npcs`) and Archmage
+        Arugal (a placeholder `npcs` list shared with other bosses) still match on
+        an encounter ID that is their NPC ID, as Era's data relies on. The dying
+        name is deliberately not the boss's, so only the ID can match. The handler
+        is called directly: Forever does not register the combat log at all.
+        "-" is a boss this client does not show.
+    ]]
+    do
+        local frame
+        for _, f in ipairs(_G.__Frames()) do
+            if f:IsEventRegistered("CHAT_MSG_SYSTEM") and f:IsEventRegistered("BOSS_KILL")
+                and f:IsEventRegistered("UPDATE_MOUSEOVER_UNIT") then
+                frame = f
+            end
+        end
+        local infoWas = _G.CombatLogGetCurrentEventInfo
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        _G.AdventureGuideClassicEventToastManager = nil
+        local function verdict(instanceName, bossName, npcId)
+            local inst = InstanceService.FindFilteredInstance(instanceName)
+            local target
+            for _, encounter in ipairs(inst and Bosses(inst) or { }) do
+                if encounter.name == bossName then target = encounter end
+            end
+            if not target then return npcId .. ":-" end
+            _G.AGC_ResetInstance(instanceName)
+            _G.AGC_TEST_INSTANCE = { name = instanceName, type = "party" }
+            _G.CombatLogGetCurrentEventInfo = function()
+                return 0, "UNIT_DIED", false, nil, nil, 0, 0,
+                    "Creature-0-0-0-0-" .. npcId .. "-0000000000", "Somebody Else"
+            end
+            frame.__scripts.OnEvent(frame, "COMBAT_LOG_EVENT_UNFILTERED")
+            local marked = target.defeated == 1
+            _G.AGC_ResetInstance(instanceName)
+            return npcId .. ":" .. (marked and 1 or 0)
+        end
+        out.unitDiedByNpcId = table.concat({
+            verdict("Zul'Farrak", "Gahz'rilla", 594),
+            verdict("Zul'Farrak", "Gahz'rilla", 7273),
+            verdict("Maraudon", "Noxxion", 13282),
+            verdict("Shadowfang Keep", "Archmage Arugal", 4275),
+        }, ",")
+        _G.CombatLogGetCurrentEventInfo = infoWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
     return out
 
 """
@@ -2853,6 +2903,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:0",
         "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
     },
     "sod": {
         **FOREVER_RAIDS_ABSENT,
@@ -2987,6 +3038,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:0",
         "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
     },
     "tbc": {
         **FOREVER_RAIDS_ABSENT,
@@ -3125,6 +3177,7 @@ EXPECTED = {
         "trackerWishlistPreviewJournal": "90002",
         "searchRequestsFiltered": "872:0,5187:1,276434:0",
         "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -3277,6 +3330,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:1",
         "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -3415,6 +3469,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:1",
         "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1",
     },
 }
 

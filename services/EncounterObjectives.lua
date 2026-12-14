@@ -32,13 +32,55 @@ local function IsCreatureGuid(guid)
     return guid:match("^Creature%-") ~= nil
 end
 
+--[[
+	NPC ID -> encounter, for the combat log's UNIT_DIED. An encounter ID is not an
+	NPC ID (Gahz'rilla is encounter 594 and NPC 7273), so this is built from each
+	boss's `npcs`, never from the encounter-ID table ENCOUNTER_END and BOSS_KILL read.
+
+	Two exceptions keep older data working. An ID listed by more than one boss in the
+	instance names none of them: many Era bosses still carry the same placeholder
+	list, { 2135, 12456, 12314 }. And a boss left with no ID of its own (no `npcs`,
+	an empty list, or only shared IDs) falls back to its encounter ID, which in Era's
+	data is the boss's NPC ID; that fallback never takes an ID a real `npcs` entry owns.
+]]
+local function IndexNpcIds(byNpcId, encounters)
+    local owners = {}
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and type(encounter.npcs) == "table" then
+            for _, npcId in ipairs(encounter.npcs) do
+                if owners[npcId] == nil then
+                    owners[npcId] = encounter
+                elseif owners[npcId] ~= encounter then
+                    owners[npcId] = false
+                end
+            end
+        end
+    end
+    local hasOwnId = {}
+    for npcId, encounter in pairs(owners) do
+        if encounter then
+            byNpcId[npcId] = encounter
+            hasOwnId[encounter] = true
+        end
+    end
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and encounter.encounterID
+            and not hasOwnId[encounter] and owners[encounter.encounterID] == nil then
+            byNpcId[encounter.encounterID] = encounter
+        end
+    end
+end
+
+-- By encounter ID and by name, plus the NPC ID table above as a second result.
 local function BuildNpcLookup(dungeonName)
     local lookup = {}
+    local byNpcId = {}
 
     local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
-            for i, encounter in ipairs(InstanceService.GetEncounters(dungeon)) do
+            local encounters = InstanceService.GetEncounters(dungeon)
+            for i, encounter in ipairs(encounters) do
                 if type(encounter) == "table" and encounter.name then
                     if encounter.encounterID then
                         lookup[encounter.encounterID] = encounter
@@ -46,6 +88,7 @@ local function BuildNpcLookup(dungeonName)
                     lookup[encounter.name] = encounter
                 end
             end
+            IndexNpcIds(byNpcId, encounters)
             break
         end
     end
@@ -53,7 +96,8 @@ local function BuildNpcLookup(dungeonName)
     local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
-            for i, encounter in ipairs(InstanceService.GetEncounters(raid)) do
+            local encounters = InstanceService.GetEncounters(raid)
+            for i, encounter in ipairs(encounters) do
                 if type(encounter) == "table" and encounter.name then
                     if encounter.encounterID then
                         lookup[encounter.encounterID] = encounter
@@ -61,11 +105,12 @@ local function BuildNpcLookup(dungeonName)
                     lookup[encounter.name] = encounter
                 end
             end
+            IndexNpcIds(byNpcId, encounters)
             break
         end
     end
 
-    return lookup
+    return lookup, byNpcId
 end
 
 function EncounterObjective.GetDungeonEncounters(dungeonName)
@@ -299,11 +344,11 @@ local function OnUnitDied(destGUID, destName)
 
     DebugPrint("UNIT_DIED:", destName, "NPC ID:", npcId or "nil", "Instance:", dungeonName)
 
-    local npcLookup = BuildNpcLookup(dungeonName)
+    local npcLookup, byNpcId = BuildNpcLookup(dungeonName)
     local encounter = nil
 
-    if npcId and npcLookup[npcId] then
-        encounter = npcLookup[npcId]
+    if npcId and byNpcId[npcId] then
+        encounter = byNpcId[npcId]
         DebugPrint("Found by NPC ID:", encounter.name)
     elseif destName and npcLookup[destName] then
         encounter = npcLookup[destName]
