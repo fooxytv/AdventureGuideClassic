@@ -2720,6 +2720,56 @@ PROBE = """
         ProgressService.ClearAll()
     end
 
+    --[[
+        Overview text drew as one "..." line after the Loot tab and back, or after
+        clicking the boss already shown. Release left each text widget 1 wide; its
+        OnSizeChanged re-measured it there, and the redraw handed the same frame the
+        same string, which a font string does not wrap again. The stub's frames
+        cannot make a font string, so Text's Construct gets a hand-made region that
+        records what the text is set to.
+    ]]
+    do
+        local createFrameWas = CreateFrame
+        local function Region()
+            local r = { shown = true, width = 300, sets = { } }
+            return setmetatable(r, { __index = function(_, key)
+                if key == "SetText" then return function(self, s) table.insert(self.sets, s); self.value = s end end
+                if key == "GetText" then return function(self) return self.value end end
+                if key == "GetWidth" then return function(self) return self.width end end
+                if key == "GetStringHeight" then return function() return 12 end end
+                if key == "SetScript" then return function(self, name, fn) self[name] = fn end end
+                if key == "Show" then return function(self) self.shown = true end end
+                if key == "Hide" then return function(self) self.shown = false end end
+                if key == "IsShown" then return function(self) return self.shown end end
+                if key == "GetParent" then return function(self) return self.parent end end
+                if key == "CreateFontString" or key == "CreateTexture" then
+                    return function() return Region() end
+                end
+                if type(key) == "string" and key:match("^%u") then return function() end end
+            end })
+        end
+        CreateFrame = function() return Region() end
+        local textType = Widgets.GetTypeForContent({ text = "x" })
+        local root = Region(); root.widgetType = { name = "Root" }; root.type = root.widgetType
+        root.widgets = { }
+        local widget = textType:Construct(root)
+        widget.parent = root
+        widget.idx = 1
+        textType:SetContents(widget, { text = "Same words" })
+        -- Released: hidden and 1 wide. It must not be measured there.
+        widget:Hide()
+        widget.width = 1
+        widget.text.sets = { }
+        widget.OnSizeChanged(widget, 1)
+        out.textReleasedSkipsMeasure = (#widget.text.sets == 0) and 1 or 0
+        -- Acquired again with the same string: it has to be set afresh, not left as is.
+        widget:Show()
+        widget.width = 300
+        textType:SetContents(widget, { text = "Same words" })
+        out.textSameStringRewraps = (widget.text.sets[1] == "" and widget.text.sets[2] == "Same words") and 1 or 0
+        CreateFrame = createFrameWas
+    end
+
     return out
 
 """
@@ -2727,6 +2777,11 @@ PROBE = """
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
 # same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
 # set per client below.
+TEXT_WIDGET_EXPECTED = {
+    "textReleasedSkipsMeasure": 1,
+    "textSameStringRewraps": 1,
+}
+
 TRACKER_EXPECTED = {
     "trackerOutsideIsNil": 1,
     "trackerFindsDeadmines": 1,
@@ -3021,6 +3076,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3159,6 +3215,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3297,6 +3354,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -3454,6 +3512,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -3596,6 +3655,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.

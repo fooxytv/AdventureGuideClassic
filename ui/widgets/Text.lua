@@ -29,8 +29,15 @@ end
 function widgetType:Construct(parent)
 	local frame = WidgetTypeMixin.ConstructDefault(widgetType, "Frame", nil, parent)
 	frame:SetSize(1,1)
+	--[[
+		Not while released. Release clears the anchors, so a pooled widget drops to the
+		1 wide it was constructed at, and measuring it there wrapped its text to no
+		width and recorded 1 as measured. Acquired again with the same string -- the
+		same boss's overview after the Loot tab, or after clicking that boss again --
+		nothing re-measured it, and every row stayed one line ending in "...".
+	]]
 	frame:SetScript("OnSizeChanged", function(self, width)
-		if self.measuredWidth and math.abs(width - self.measuredWidth) > 0.5 then
+		if self:IsShown() and self.measuredWidth and math.abs(width - self.measuredWidth) > 0.5 then
 			Measure(self)
 		end
 	end)
@@ -113,6 +120,13 @@ function widgetType:SetContents(widget, contents, bulleted)
 	widget.text:SetPoint("TOPLEFT", 2 + offset, -8)
 	widget.bullet:SetShown(bulleted)
 	self:SetAnchors(widget)
+	--[[
+		Cleared first, as Measure does. The pool hands a redraw back the very frames
+		that drew the same boss, holding the same strings, and setting a string the
+		font string already has does not wrap it again -- so it kept whatever width it
+		was last wrapped at rather than the one it has now.
+	]]
+	widget.text:SetText("")
 	widget.text:SetText(TokenizedTextService.ReplaceTokens(contents.text))
 	widget.measuredWidth = widget:GetWidth()
 	widget:SetHeight(widget.text:GetStringHeight() + 12)
