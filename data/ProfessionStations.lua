@@ -8,7 +8,9 @@ Crafting stations inside dungeons, for Suggested Content. Each is
 { instance, profession, minSkill, text, filter }: the instance by our name for it,
 the profession by its English name (see services/ProfessionService.lua for why
 English), the skill at which the station becomes useful, the line the card shows,
-and a client tag read exactly as loot's is.
+and a client tag read exactly as loot's is. The line is kept short -- the station's
+name and "is here" -- because the small card holds three lines and a sentence that
+wraps costs two of them (see SuggestionService.Describe).
 
 The order is the priority for the right-hand card.
 
@@ -38,21 +40,21 @@ ProfessionService.Register({
 		instance = "Blackrock Depths",
 		profession = "Blacksmithing",
 		minSkill = 265,
-		text = "The Black Anvil is here, for Dark Iron smithing.",
+		text = "The Black Anvil is here.",
 		filter = "all",
 	},
 	{
 		instance = "Blackrock Depths",
 		profession = "Mining",
 		minSkill = 230,
-		text = "The Black Forge is here, for smelting Dark Iron.",
+		text = "The Black Forge is here.",
 		filter = "all",
 	},
 	{
 		instance = "Scholomance",
 		profession = "Alchemy",
 		minSkill = 300,
-		text = "The Alchemy Lab is here, for brewing flasks.",
+		text = "The Alchemy Lab is here.",
 		filter = "classic",
 	},
 })

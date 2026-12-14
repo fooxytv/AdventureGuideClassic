@@ -3839,6 +3839,58 @@ PROBE = """
     end
 
     --[[
+        What a card says, within what its pane can hold. The small panes fit three
+        lines of body text above the button and the big one five above its reward
+        ring; a sentence too long for the pane's width counts as two. The worst
+        cases are built by hand, every reason present at once, and both the lines
+        kept and the lines they cost are asserted, so a reworded sentence that
+        starts wrapping fails here rather than in game.
+    ]]
+    do
+        local stationBy = {}
+        for _, station in ipairs(ProfessionService.GetStations()) do
+            stationBy[station.profession] = station
+        end
+        local anvil, forge = stationBy.Blacksmithing, stationBy.Mining
+        local function said(entry, size)
+            local lines, used = SuggestionService.Describe(entry, size)
+            return table.concat(lines, "|") .. " [" .. used .. "/"
+                .. SuggestionService.TEXT_BUDGETS[size].lines .. "]"
+        end
+
+        -- The lockout card with a wishlist item and upgrades: the raid's level
+        -- range is the reason that gives way.
+        out.describeLockoutSmall = said({ kind = "lockout", saved = false, wanted = 2,
+            upgrades = 3, quests = 0, stations = {}, levelRange = { 60, 60 },
+            defeated = 0, total = 10 }, "small")
+
+        -- The station card for a miner-blacksmith in Blackrock Depths, with every
+        -- other reason that dungeon can have: the anvil leads, then the wishlist,
+        -- then upgrades; quests, the forge and the level range give way.
+        out.describeStationSmall = said({ kind = "station", station = anvil,
+            stations = { anvil, forge }, wanted = 1, upgrades = 2, quests = 12,
+            levelRange = { 52, 60 }, defeated = 3, total = 20 }, "small")
+        out.describeStationNoWishlist = said({ kind = "station", station = anvil,
+            stations = { anvil, forge }, wanted = 0, upgrades = 0, quests = 0,
+            levelRange = { 52, 60 }, defeated = 3, total = 20 }, "small")
+
+        -- The big pane with every reason at once, a named quest long enough to wrap
+        -- among them.
+        out.describeLargeEverything = said({ kind = "wishlist", wanted = 3, saved = true,
+            bossesLeft = 2, resetsIn = 3 * 86400, upgrades = 4, quests = 1,
+            questName = "The Rise of the Machines", stations = { anvil, forge },
+            levelRange = { 52, 60 }, defeated = 2, total = 10 }, "large")
+
+        -- An ordinary card keeps its level line, and a saved, cleared raid its reset.
+        out.describePartialSmall = said({ kind = "partial", wanted = 0, upgrades = 0,
+            quests = 0, stations = {}, levelRange = { 52, 60 }, defeated = 3,
+            total = 5 }, "small")
+        out.describeSavedCleared = said({ kind = "cleared", saved = true, resetsIn = 86400 + 5,
+            bossesLeft = 0, wanted = 0, upgrades = 1, quests = 0, stations = {},
+            levelRange = { 60, 60 }, defeated = 10, total = 10 }, "small")
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -4180,6 +4232,25 @@ PROFESSION_EXPECTED = {
     "professionStations": "none,Blacksmithing+Mining,Mining,Alchemy,none,none:nil",
     "professionEntry": 1,
     "professionReadsPerRanking": 1,
+    # Card text within its pane: lines kept, then [lines used/budget]. Small panes
+    # hold 3 lines at 32 characters, the big one 5 at 35; longer wraps and costs 2.
+    "describeLockoutSmall": (
+        "Not saved this week.|2 wishlist items drop here.|3 upgrades for you drop here. [3/3]"
+    ),
+    "describeStationSmall": (
+        "The Black Anvil is here.|A wishlist item drops here.|2 upgrades for you drop here. [3/3]"
+    ),
+    "describeStationNoWishlist": (
+        "The Black Anvil is here.|The Black Forge is here.|Levels 52 to 60. [3/3]"
+    ),
+    "describeLargeEverything": (
+        "3 wishlist items drop here.|Saved. 2 bosses left.|4 upgrades for you drop here."
+        "|Quest to pick up: The Rise of the Machines. [5/5]"
+    ),
+    "describePartialSmall": "3 of 5 bosses defeated.|Levels 52 to 60. [2/3]",
+    "describeSavedCleared": (
+        "All 10 bosses defeated.|Saved. Resets in 1 day.|An upgrade for you drops here. [3/3]"
+    ),
     # at the cap | with a lockout reason too | below the cap | no professions
     "professionCompanion": "station,lockout,levelling,fallback",
 }

@@ -176,9 +176,8 @@ local function PlayerLevel()
 end
 
 --[[
-	Which of the four things to say about an instance. The view turns this into a
-	sentence; the service only decides which one is true, so the choice is testable
-	without frames.
+	Which of the four things to say about an instance. SuggestionService.Describe
+	turns this into the card's headline, so the choice is testable without frames.
 ]]
 local function KindFor(wanted, defeated, total)
 	if wanted > 0 then return "wishlist" end
@@ -419,6 +418,153 @@ local function StationCard(ranked)
 		end
 	end
 	return nil
+end
+
+--[[
+	What a card says, as lines, within what its pane can hold.
+
+	The words used to live in ui/Suggest.lua, beside the frames. They moved here when
+	a card could carry more reasons than its pane has room for: which reasons survive
+	is a decision, and a decision is tested without frames like the rest of this file.
+	The view only joins the lines.
+
+	How much a pane holds was measured off the layout, in lines of SystemFont_Med1
+	(about 13pt, with 2pt spacing, so about 15pt a line):
+
+	- small: the description starts about 52pt down a 161pt pane and the button
+	  sits at 108, so three lines, at 240pt wide.
+	- large: five lines between the title and the reward ring, at 264pt wide.
+
+	A sentence wider than the pane wraps, and is counted from its length rather
+	than measured, since measuring needs a font string. The estimate is deliberately
+	pessimistic: 7.5pt a character, where mixed-case English in that face averages
+	under 7, so a line holds 32 characters on a small pane and 35 on the large. A
+	sentence over that wraps, and a wrapped sentence is charged a line per (width
+	less six characters), the six standing in for the word pushed down at each
+	break. So every long sentence costs at least two.
+
+	The reasons are offered in priority order and each is kept only if it fits what
+	is left, so a long one gives way to a shorter one after it rather than taking
+	the pane: the card's own headline (what kind of card it is), its lockout
+	status, then the wishlist, upgrades, quests, crafting stations, and the level
+	range last.
+]]
+local CHAR_WIDTH = 7.5
+local WRAP_SLACK = 6
+
+SuggestionService.TEXT_BUDGETS = {
+	small = { lines = 3, width = 240 },
+	large = { lines = 5, width = 264 },
+}
+
+local function LineCost(text, perLine)
+	local length = #text
+	if length <= perLine then return 1 end
+	return math.ceil(length / (perLine - WRAP_SLACK))
+end
+
+local function WantedLine(count)
+	return count == 1 and "A wishlist item drops here."
+		or ("%d wishlist items drop here."):format(count)
+end
+
+--[[
+	"Saved. 3 bosses left." while some are up this lockout; otherwise "Saved. Resets
+	in 2 days." -- days while there are some, then hours.
+]]
+local function SavedLine(seconds, bossesLeft)
+	if bossesLeft and bossesLeft > 0 then
+		return bossesLeft == 1 and "Saved. 1 boss left."
+			or ("Saved. %d bosses left."):format(bossesLeft)
+	end
+	seconds = seconds or 0
+	local days = math.floor(seconds / 86400)
+	if days >= 2 then return ("Saved. Resets in %d days."):format(days) end
+	if days == 1 then return "Saved. Resets in 1 day." end
+	local hours = math.ceil(seconds / 3600)
+	if hours > 1 then return ("Saved. Resets in %d hours."):format(hours) end
+	if hours == 1 then return "Saved. Resets within the hour." end
+	return "Saved this week."
+end
+
+-- The one line that says what kind of card this is.
+local function Headline(entry)
+	local kind = entry.kind
+	if kind == "wishlist" then return WantedLine(entry.wanted) end
+	-- The right-hand card at the cap: a raid this character could walk into this week.
+	if kind == "lockout" then return "Not saved this week." end
+	-- The right-hand card for a crafter: the station leads, and is not repeated below.
+	if kind == "station" then return entry.station and entry.station.text or nil end
+	-- The door, which is the one thing the other panes never mention: they only ever
+	-- show what can be entered today.
+	if kind == "locked" then return ("Opens at level %d."):format(entry.unlockLevel or 0) end
+	if kind == "unvisited" then return "You have never set foot in here." end
+	if kind == "partial" then
+		return ("%d of %d bosses defeated."):format(entry.defeated, entry.total)
+	end
+	return ("All %d bosses defeated."):format(entry.total)
+end
+
+-- Every reason the card could give, most useful first.
+local function Reasons(entry)
+	local reasons = { }
+	local function add(text)
+		if text then reasons[#reasons + 1] = text end
+	end
+	add(Headline(entry))
+	-- A raid this character is saved to says so, whichever card it is on.
+	if entry.saved then add(SavedLine(entry.resetsIn, entry.bossesLeft)) end
+	-- Said here for every card but the wishlist one, whose headline it already is.
+	if entry.kind ~= "wishlist" and (entry.wanted or 0) > 0 then
+		add(WantedLine(entry.wanted))
+	end
+	local upgrades = entry.upgrades or 0
+	if upgrades == 1 then
+		add("An upgrade for you drops here.")
+	elseif upgrades > 1 then
+		add(("%d upgrades for you drop here."):format(upgrades))
+	end
+	--[[
+		The quests, named when there is one of them. A single quest's name is the
+		useful thing to say; nine names would be the pane's whole contents, so those
+		are counted instead.
+	]]
+	local quests = entry.quests or 0
+	if quests == 1 and entry.questName then
+		add(("Quest to pick up: %s."):format(entry.questName))
+	elseif quests == 1 then
+		add("One quest here is still open.")
+	elseif quests > 1 then
+		add(("%d quests here are still open."):format(quests))
+	end
+	for _, station in ipairs(entry.stations or { }) do
+		if station ~= entry.station then add(station.text) end
+	end
+	-- An instance with no range -- Forever's -- simply has one line fewer.
+	local range = entry.levelRange
+	if range then
+		add(range[1] == range[2] and ("Level %d."):format(range[1])
+			or ("Levels %d to %d."):format(range[1], range[2]))
+	end
+	return reasons
+end
+
+--[[
+	The lines for one card on a pane of `size` ("small" or "large"), and how many
+	lines of the pane's budget they take.
+]]
+function SuggestionService.Describe(entry, size)
+	local budget = SuggestionService.TEXT_BUDGETS[size] or SuggestionService.TEXT_BUDGETS.small
+	local perLine = math.floor(budget.width / CHAR_WIDTH)
+	local lines, used = { }, 0
+	for _, text in ipairs(Reasons(entry)) do
+		local cost = LineCost(text, perLine)
+		if used + cost <= budget.lines then
+			lines[#lines + 1] = text
+			used = used + cost
+		end
+	end
+	return lines, used
 end
 
 function SuggestionService.GetCompanion(ranked)

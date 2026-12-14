@@ -200,102 +200,12 @@ end
 --[[
 	What to say about an instance, from what the service decided is true of it.
 
-	The service picks which of the four cases holds; the words are here, because
-	they are the part that is cosmetic. The level line is added separately so an
-	instance with no range -- Forever's -- simply has one line fewer rather than a
-	sentence with a hole in it.
+	The words and which of them fit live in SuggestionService.Describe, because a
+	card can now carry more reasons than its pane holds and choosing which survive
+	is tested without frames. The view says which pane, and joins the lines.
 ]]
-local function WantedLine(count)
-	return count == 1
-			and "An item you are still hunting drops here."
-			or ("%d items you are still hunting drop here."):format(count)
-end
-
---[[
-	"Saved. 3 bosses left." while some are up this lockout; otherwise "Saved. Resets
-	in 2 days." -- days while there are some, then hours.
-]]
-local function SavedLine(seconds, bossesLeft)
-	if bossesLeft and bossesLeft > 0 then
-		return bossesLeft == 1 and "Saved. 1 boss left."
-			or ("Saved. %d bosses left."):format(bossesLeft)
-	end
-	seconds = seconds or 0
-	local days = math.floor(seconds / 86400)
-	if days >= 2 then return ("Saved. Resets in %d days."):format(days) end
-	if days == 1 then return "Saved. Resets in 1 day." end
-	local hours = math.ceil(seconds / 3600)
-	if hours > 1 then return ("Saved. Resets in %d hours."):format(hours) end
-	if hours == 1 then return "Saved. Resets within the hour." end
-	return "Saved this week."
-end
-
-local function Describe(suggestion)
-	local lines = { }
-	if suggestion.kind == "wishlist" then
-		lines[1] = WantedLine(suggestion.wanted)
-	elseif suggestion.kind == "lockout" then
-		--[[
-			The right-hand card at the cap: a raid this character could walk into
-			this week, and why. The wishlist line is said here because this card's
-			kind is not "wishlist"; an upgrade line follows below as on any card.
-		]]
-		lines[1] = "Not saved this week."
-		if (suggestion.wanted or 0) > 0 then
-			lines[2] = WantedLine(suggestion.wanted)
-		end
-	elseif suggestion.kind == "station" then
-		-- The right-hand card at the cap, for a crafter: the station leads, and
-		-- is not repeated among the station lines below.
-		lines[1] = suggestion.station and suggestion.station.text or ""
-	elseif suggestion.kind == "locked" then
-		-- The door, which is the one thing the other three panes never mention:
-		-- they only ever show what can be entered today.
-		lines[1] = ("Opens at level %d."):format(suggestion.unlockLevel or 0)
-	elseif suggestion.kind == "unvisited" then
-		lines[1] = "You have never set foot in here."
-	elseif suggestion.kind == "partial" then
-		lines[1] = ("%d of %d bosses defeated."):format(suggestion.defeated, suggestion.total)
-	else
-		lines[1] = ("All %d bosses defeated."):format(suggestion.total)
-	end
-	-- A raid this character is saved to says so, whichever card it is on.
-	if suggestion.saved then
-		lines[#lines + 1] = SavedLine(suggestion.resetsIn, suggestion.bossesLeft)
-	end
-	local range = suggestion.levelRange
-	if range then
-		lines[#lines + 1] = range[1] == range[2]
-				and ("Level %d."):format(range[1])
-				or ("Levels %d to %d."):format(range[1], range[2])
-	end
-	--[[
-		The quests, named when there is one of them. A single quest's name is the
-		useful thing to say and fits the pane; nine names would be the pane's whole
-		contents, so those are counted instead.
-	]]
-	local quests = suggestion.quests or 0
-	if quests == 1 and suggestion.questName then
-		lines[#lines + 1] = ("Quest to pick up: %s."):format(suggestion.questName)
-	elseif quests == 1 then
-		lines[#lines + 1] = "One quest here is still open."
-	elseif quests > 1 then
-		lines[#lines + 1] = ("%d quests here are still open."):format(quests)
-	end
-	-- Each further reason is a line of its own, after the ones above, so a dungeon
-	-- with several reasons reads as one card rather than several.
-	local upgrades = suggestion.upgrades or 0
-	if upgrades == 1 then
-		lines[#lines + 1] = "An upgrade for you drops here."
-	elseif upgrades > 1 then
-		lines[#lines + 1] = ("%d upgrades for you drop here."):format(upgrades)
-	end
-	-- Crafting stations this character can use here, each its own sentence.
-	for _, station in ipairs(suggestion.stations or { }) do
-		if station ~= suggestion.station then
-			lines[#lines + 1] = station.text
-		end
-	end
+local function Describe(suggestion, large)
+	local lines = SuggestionService.Describe(suggestion, large and "large" or "small")
 	return table.concat(lines, "\n")
 end
 
@@ -463,6 +373,8 @@ local function BuildPane(parent, large)
 	local pane = CreateFrame("Frame", nil, parent)
 	local piece = large and LARGE or SMALL
 	pane:SetSize(piece.width, piece.height)
+	-- Which text budget the description gets (SuggestionService.TEXT_BUDGETS).
+	pane.large = large and true or false
 
 	pane.bg = pane:CreateTexture(nil, "BACKGROUND")
 	ApplyPiece(pane.bg, piece)
@@ -624,7 +536,7 @@ local function FillPane(pane, entry)
 
 	SetIcon(pane.icon, InstanceIcon(entry.instance))
 	pane.title:SetText(entry.name)
-	pane.description:SetText(Describe(entry))
+	pane.description:SetText(Describe(entry, pane.large))
 	pane.button:SetText(ButtonLabel(entry))
 	pane.button:Show()
 	ShowBadge(pane, InstanceBadge(entry))
