@@ -1,0 +1,174 @@
+{
+  "picks": [
+    {
+      "key": "AtrexisTheGraveKnight",
+      "encounterID": 3311,
+      "boss": "Atrexis the Grave Knight",
+      "variant": "medium",
+      "forced": true,
+      "on_head": true,
+      "sha256": "6dd873079988465ef56a86a09fca0a7ae8de7146adf3c100444c7afdc17e339c",
+      "note": "re-cut from a hand-framed shot (8e1db07)"
+    },
+    {
+      "key": "BlackmawBehemoth",
+      "encounterID": 3323,
+      "boss": "Blackmaw Behemoth",
+      "variant": null,
+      "forced": false,
+      "on_head": false,
+      "sha256": "b29b46fb6009b658f273bf93f58a6862f2e1273747ce97c664f536430fba91f3",
+      "note": "auto pick (1ab4df7)"
+    },
+    {
+      "key": "Blazeroar",
+      "encounterID": 3409,
+      "boss": "Blazeroar",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "6a62b8a7ffb6e80c05d87fa6ed2dbbdbdbcf7dfb94372b592e2f6ad9f672d69f",
+      "note": "the maintainer's own framing, loose (e5909b8)"
+    },
+    {
+      "key": "BonesnoutTheUnbroken",
+      "encounterID": 3322,
+      "boss": "Bonesnout the Unbroken",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "f04facd62a6b2e41b6aa8e643e109af4f23578d6f0def3d313498d6cbef77b56",
+      "note": "loose crop (727b674, re-cut 1ab4df7)"
+    },
+    {
+      "key": "ElderShamanBloodmane",
+      "encounterID": 3327,
+      "boss": "Elder Shaman Bloodmane",
+      "variant": null,
+      "forced": false,
+      "on_head": false,
+      "sha256": "f38bf2a3dc00aa8b522b75fdfe78884be5336e2fec121bf7ddfe527ac59392a5",
+      "note": "auto pick (1ab4df7)"
+    },
+    {
+      "key": "ImpaanTheImprisoner",
+      "encounterID": 3316,
+      "boss": "Impaan the Imprisoner",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "833940922e73f35c80352068f35a3c8517611e9c9fc5d7246d62de5b3c363944",
+      "note": "loose crop, the maintainer's pick (98c8a0a)"
+    },
+    {
+      "key": "KaterinaTheCleaner",
+      "encounterID": 3418,
+      "boss": "Katerina the Cleaner",
+      "variant": null,
+      "forced": false,
+      "on_head": true,
+      "sha256": "a5695e569713537cd3ea1c78830383cc2f1a9e1371d82fc2900785add5e3129e",
+      "note": "auto pick framed on the head (3e6a6f6)"
+    },
+    {
+      "key": "LynTheIgnored",
+      "encounterID": 3310,
+      "boss": "Lyn the Ignored",
+      "variant": "medium",
+      "forced": true,
+      "on_head": true,
+      "sha256": "749d3d1f37e2f85b76d5f1f4425893a614542a509a2efed932b63bd944477e69",
+      "note": "re-cut from a hand-framed shot (8e1db07)"
+    },
+    {
+      "key": "OperaBoss",
+      "encounterID": 238010,
+      "boss": "Opera Boss",
+      "variant": null,
+      "forced": true,
+      "on_head": false,
+      "sha256": "b29d55a77dae24fad03b4451c522b1ddf3e2519870d1fc815f784dcdfde58e14",
+      "note": "built by hand from the model and shipped before auto (0dfadd3)"
+    },
+    {
+      "key": "OverseerWrex",
+      "encounterID": 3403,
+      "boss": "Overseer Wrex",
+      "variant": null,
+      "forced": false,
+      "on_head": true,
+      "sha256": "737a36ca84cb4a3306f6eab0d04e0dfef8ceb8a455defc2bd6cd155bb6e78b5d",
+      "note": "auto pick framed on the head, re-cut at the 85 cap (9761107)"
+    },
+    {
+      "key": "ShadeOfTheArchmage",
+      "encounterID": 3303,
+      "boss": "Shade of the Archmage",
+      "variant": "medium",
+      "forced": true,
+      "on_head": true,
+      "sha256": "04dc6129e33ed6c113199a4f834b3077f727c8ff9e7fff44b91e03a5b4f5e4fd",
+      "note": "re-cut from a hand-framed shot (8e1db07)"
+    },
+    {
+      "key": "TheQuestioner",
+      "encounterID": 3415,
+      "boss": "The Questioner",
+      "variant": null,
+      "forced": false,
+      "on_head": true,
+      "sha256": "b23aac121d688b725e4eb047fbb68e182cdf6da76c6bcda973ae2611be08c6d0",
+      "note": "auto pick framed on the head (3e6a6f6)"
+    },
+    {
+      "key": "TidemistressCaZass",
+      "encounterID": 3410,
+      "boss": "Tidemistress Ca'zass",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "a1aca62e278bf8df1c0bd8a0138cec7a85cb2f35482c45ec470f2f386c885942",
+      "note": "loose crop, the maintainer's pick (60a27a1)"
+    },
+    {
+      "key": "UnboundSpirit",
+      "encounterID": 3336,
+      "boss": "Unbound Spirit",
+      "variant": "tight",
+      "forced": true,
+      "on_head": false,
+      "sha256": "ddf3d2aaf397504be2de506245eee751def3f89caca6c9f59d36db43d2b95cbf",
+      "note": "tight crop, shot before his smoke builds (3f3e546)"
+    },
+    {
+      "key": "UnstableSentinel",
+      "encounterID": 3302,
+      "boss": "Unstable Sentinel",
+      "variant": null,
+      "forced": true,
+      "on_head": false,
+      "sha256": "aecf6c3414391c6c2d4b6299bd7657dba76e00945346b10fbf4ef3d336c9c449",
+      "note": "shipped before auto (62a1eed, #175)"
+    },
+    {
+      "key": "VarroxBleakhoof",
+      "encounterID": 3334,
+      "boss": "Varrox Bleakhoof",
+      "variant": null,
+      "forced": false,
+      "on_head": false,
+      "sha256": "3687bcca984b73d20b5489ef573557b69508d55fec9fc0c07e12557daab1a9d5",
+      "note": "auto pick, re-shot facing forward (5ed1dac)"
+    },
+    {
+      "key": "Withermaw",
+      "encounterID": 3315,
+      "boss": "Withermaw",
+      "variant": null,
+      "forced": false,
+      "on_head": false,
+      "sha256": "d78f8de1d039c6dce3f4bfee6d6893a10efb2500a84ddb3f9d18e544d89025f9",
+      "note": "auto pick (1ab4df7)"
+    }
+  ]
+}

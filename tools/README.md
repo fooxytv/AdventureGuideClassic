@@ -397,11 +397,62 @@ python tools/make_bossportrait.py batch shots/ --wire   # do the lot
 python tools/make_bossportrait.py build shot.png LynTheIgnored
 python tools/make_bossportrait.py build shot.png LynTheIgnored --tolerance 40 --erode 2
 python tools/make_bossportrait.py check images/UIEJBossLynTheIgnored.png --key 242,0,242
+python tools/make_bossportrait.py check --all           # every portrait, one line each
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua   # contact sheet
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua --wire
 ```
 
 `check` measures the three things that go wrong without looking wrong: backdrop
 left in the picture, a creature too thin to read, and art sitting behind the boss
-name. Run it on anything built from a screenshot.
+name. It also tests the portrait against the standard below and exits 1 if it
+misses, with a `[fail]` line per rule naming the measured value and the allowed
+range. Run it on anything built from a screenshot.
+
+### The standard, from UI-EJ-TEMPLATE.psd
+
+The template is the maintainer's Photoshop file (kept on the NAS at
+`//192.168.1.166/Public/portraits`). It is a 128x64 canvas with **no guides**; what
+it holds is one layer per portrait placed by hand -- 60 of them, each a model
+exported from the game with its background removed, then sized and positioned on
+the canvas. 53 of the shipped PNGs match a layer pixel for pixel. So the standard
+is how those layers sit on the canvas, not a rule anyone wrote down.
+
+Measured the way `check` measures a PNG: pixels with alpha above 128, after the
+drop shadow every shipped portrait carries. Each limit is the template's own
+extreme across all 60 layers, so every placed portrait passes and nothing tighter
+is asked.
+
+| Rule | Measures | Allowed | Template range (60 layers) |
+|---|---|---|---|
+| top | top row of the creature | <= 19 | 0-19, median 6; 16 layers run off the top |
+| bottom | bottom row | >= 62 | 64 on every layer: always a bust cut off by the edge; 2 short allowed because portraits cut from retail art stop a pixel or two above it |
+| width | creature width | >= 58 | 58-128, median 88 |
+| left margin | empty columns on the left | <= 25 | 0-25 |
+| centre | centre of the creature's box, x | 42-67 | 42.5-66.5, median 57 |
+| coverage | % of the 128x64 canvas that is creature | >= 23 | 23.4-62.1, median 37.7; the low end is the two goblins |
+| flat top (warning only) | longest straight run on the top row, when that row is below y 0 | <= 16 | 1-16 |
+
+What the template is telling the artist: frame the head and shoulders, not the
+body. Crown in the top third, chest running off the bottom edge, at least half the
+canvas wide, and sitting left of the middle because the boss name is drawn over
+the right-hand side (the `[warn]` about the name strip still covers x 109 on).
+
+Two failures it cannot measure. A head cut off at the neck still has a top row
+and a width; Unstable Sentinel fails only because what is left sits one row too
+low. A pale fringe from a white backdrop cannot be told apart from light hair by
+pixel colour -- the template's blonde layers have more light edge pixels than
+Arcane Anomaly's fringe -- so that one still needs eyes.
+
+`flat top` is the weakest rule: a long straight edge on the top row is what a cut
+looks like, but horizontal arms or a throne back measure the same way. So it is
+printed as a `[warn]` and never fails a portrait or the exit code; look at the art.
+
+`width` and `left margin` stand in for zoom, which a finished PNG cannot show
+directly: a waist-up figure framed too far out (Atrexis, Lyn, Shade) is narrow and
+sits right. They do not separate that from a slim figure framed correctly --
+Katerina the Cleaner head and shoulders is 53 across. So for a bust `auto` sized on
+the head (below), whose zoom is the template's by construction, they are warnings
+rather than failures; `check` still fails them.
 
 ### Shooting one yourself, start to finish
 
@@ -497,6 +548,87 @@ landing on the wrong encounter.
 It writes `images/UIEJBoss<Name>.png` and prints the `portrait` line. The source may
 be PNG, JPEG or BLP; art that is already a 128x64 cut-out is taken as it stands, so
 retail's own `UI-EJ-BOSS-*` files can be used directly.
+
+### Automatic portraits
+
+The studio's "Shoot all" photographs every boss in an instance twice, once on
+magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
+`auto` turns that folder of anonymous screenshots into portraits, in six steps:
+
+1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
+   Most models settle facing the right way on their own. One that does not is
+   turned once with Turn in the studio, which saves that turn for its model; Shoot
+   all then uses the saved turn of each model Turn was pressed on, and leaves the
+   rest at their own resting turn -- Zoom or Lift alone saves a pose but not a
+   turn. Zoom, lift and pan are fixed.
+   Shoot all walks the bosses in the studio's current scope, so with "Needs art"
+   on it shoots only the bosses still carrying the placeholder.
+2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
+   pairs each screenshot with its boss by the log, mattes the creature from the
+   two plates, cuts three busts (tight, medium, loose) and writes everything to
+   `<Screenshots>/agc-auto` (or `--work DIR`).
+3. **Look** at `sheet.png`: one row per boss, the three candidates at 3x, the pick
+   outlined in gold. A candidate that misses the standard has the rules it failed
+   in red and any warning (a flat top) in amber below, and the row title says how
+   the matte was made, whether the creature runs off the shot, whether the studio's
+   model frame clipped it (a long straight edge along its top or sides), and
+   whether the boss needs the studio.
+4. **Change** anything you disagree with and look again:
+   `auto ... --pick "Overseer Wrex=loose" --pick "The Questioner=none"`. This
+   redraws the sheet and wires nothing.
+5. **Wire:** `auto <Screenshots> <SavedVariables> --wire` copies the picks into
+   `images/` and repoints each `portrait` in `data/`.
+6. **Clear the log** once the dungeon is wired: `/run AGC_PortraitShotsClear()`.
+   Otherwise the next `auto` processes the old sessions again while their
+   screenshots are still in the folder. A boss you have already wired is left
+   alone (see *Accepted picks* below), but the sheet is cluttered with it.
+
+If the log has shots but none pairs with a screenshot, `auto` stops and prints
+the newest stamps from each side rather than drawing an empty sheet: usually the
+wrong Screenshots folder, or a SavedVariables file copied before the `/reload`.
+
+**How the busts are framed.** The template frames head and shoulders: on its 42
+humanoid layers the head, crown to chin, takes 20-36 of the 64 rows -- quartiles
+24 and 30, median 26.5 -- with the chin at about row 34. Medium is sized to the
+median head, tight to the upper quartile and loose to the lower. The chin cannot be
+found on a shot's silhouette (shoulder armour rises level with the jaw, so the
+narrowest row under the crown is the brow), so the head is taken as 0.135 of the
+creature's height from its crown: 0.130, 0.135 and 0.146 on Katerina the Cleaner,
+The Questioner and Overseer Wrex. That applies to anything taller than it is wide.
+It overstates a short, broad creature's head, so such a bust is then made taller,
+and so smaller, until it is no wider than 85 of the 128 columns (96 tight, 77
+loose): the template's layers are 57-128 wide, median 85, and Blizzard's Blackrock
+Depths male dwarves (Angerforge, Hurley, Thaurissan, Fineous) are 81-85 wide with
+heads of 17-22 rows. Wrex's shoulders filled all 128 and his head took 33 rows to
+The Questioner's 28; a cap of 100 still left him 103 wide with a head of about 26,
+a size larger than those dwarves. At 85 he is 86 wide, head about 19-22 rows. The
+Questioner (84 wide, so 85 is the lowest cap that leaves him alone) and Katerina
+(53) are untouched. A creature wider than tall -- a beast side on, a spider, a dragonhawk with its
+wings out -- has no head to size by, and is sized by its width where the bottom
+edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).
+The crown sits at row 6 and the middle at x 57 either way.
+
+The pick is medium if it meets the standard, else tight, else loose, else none --
+a boss with no pick is left alone and needs the studio. A boss whose current
+portrait already meets the standard is skipped, unless you named it in `--pick`.
+
+**Accepted picks.** `--wire` records every boss it wires in
+`tools/portrait_picks.json` (commit it with the art): art key, encounterID, the
+variant, whether it was forced with `--pick` or framed on the head, and the hash
+of the file it wrote. A recorded portrait counts as passing even where it misses
+the standard -- a later `auto` skips it rather than replacing your choice, and
+`check` reports it as `accepted (forced)` or `accepted (head-framed)` instead of
+FAIL, exiting 0. A head-framed record covers only width and left margin, the two
+rules `auto` relaxes for it. The hash ties a record to that exact file, so a
+portrait changed since is judged afresh.
+
+Two shot bosses whose names give the same art key (one name in two instances)
+would both be wired to `UIEJBoss<Key>.png`, so `auto` refuses that run.
+
+`--wire` shoots, keys and crops nothing. It wires exactly what the latest sheet
+showed, and refuses if any candidate file has changed since (each is hashed in
+`manifest.json`), so nothing reaches `images/` that you have not seen. It cannot
+be combined with `--pick`: change a pick, look at the new sheet, then wire.
 
 ### The drop shadow
 

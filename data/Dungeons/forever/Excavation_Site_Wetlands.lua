@@ -103,7 +103,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 260808 },
 		overview = {
 			"An overgrown thing squatting in the marsh with a ring of slimes around it, wanted by the Alliance for a dig-site errand and of no interest to anyone else.",
 			{ heading = "Overview" },
