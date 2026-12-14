@@ -20,6 +20,15 @@
       "note": "re-cut from a hand-framed shot (8e1db07)"
     },
     {
+      "key": "Bjork",
+      "encounterID": 3412,
+      "boss": "Bjork",
+      "variant": "like",
+      "forced": false,
+      "on_head": false,
+      "sha256": "f08837793769176851188ba1913cc07a35f566163cf53401aab98bd7f9c47979"
+    },
+    {
       "key": "BlackmawBehemoth",
       "encounterID": 3323,
       "boss": "Blackmaw Behemoth",
@@ -40,6 +49,15 @@
       "note": "the maintainer's own framing, loose (e5909b8)"
     },
     {
+      "key": "Bolt",
+      "encounterID": 3505,
+      "boss": "Bolt",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "234fd4e8f9b8906b65dc9321ff048c881640cda96a1d91923d01b10f5eb538a1"
+    },
+    {
       "key": "BonesnoutTheUnbroken",
       "encounterID": 3322,
       "boss": "Bonesnout the Unbroken",
@@ -48,6 +66,24 @@
       "on_head": false,
       "sha256": "f04facd62a6b2e41b6aa8e643e109af4f23578d6f0def3d313498d6cbef77b56",
       "note": "loose crop (727b674, re-cut 1ab4df7)"
+    },
+    {
+      "key": "Cinder",
+      "encounterID": 3503,
+      "boss": "Cinder",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "1143c9a10a7913c008beac3416158c0fcf676f1c4b660b9055e91ec0397ba362"
+    },
+    {
+      "key": "DirehornMatriarch",
+      "encounterID": 3507,
+      "boss": "Direhorn Matriarch",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "bbc71b160ec3287ce2cecc48b18cbb94d0064fb991f4bd2a7063270072c7c7f1"
     },
     {
       "key": "DurgenDirgehammer",
@@ -107,6 +143,24 @@
       "note": "auto pick framed on the head (3e6a6f6)"
     },
     {
+      "key": "KingOp",
+      "encounterID": 3504,
+      "boss": "King Op",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "06c4bcee592675b4504416f85b61b5df9b8fe4bac242a2751331ffebbfc67063"
+    },
+    {
+      "key": "LordaeronCaptain",
+      "encounterID": 3408,
+      "boss": "Lordaeron Captain",
+      "variant": "like",
+      "forced": true,
+      "on_head": false,
+      "sha256": "2ec7286f0e9c855c976dfa1341402652fbbbbe5270500c8b0668c0c53d38c792"
+    },
+    {
       "key": "LynTheIgnored",
       "encounterID": 3310,
       "boss": "Lyn the Ignored",
@@ -133,6 +187,15 @@
       "forced": false,
       "on_head": true,
       "sha256": "675084cb5481505564d8211e769969ec4d4a6bdb38576ff18fd987805fe71d59"
+    },
+    {
+      "key": "Nanaya",
+      "encounterID": 3502,
+      "boss": "Nanaya",
+      "variant": "like",
+      "forced": false,
+      "on_head": true,
+      "sha256": "f1a06ddf4cc6e6d3d95c47387fe7fb8de80d8ab97c4db145f0f3e03036319a5c"
     },
     {
       "key": "NarGurk",
@@ -173,6 +236,24 @@
       "note": "auto pick framed on the head, re-cut at the 85 cap (9761107)"
     },
     {
+      "key": "RathMael",
+      "encounterID": 3354,
+      "boss": "Rath'mael",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "126d0d80e09e018676aa0813a311b3412f14520e66fecee625fee0b333f69a67"
+    },
+    {
+      "key": "RavasaurHunters",
+      "encounterID": 3499,
+      "boss": "Ravasaur Hunters",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "f69e565e596d5b9601f6d7e412a8c27096e026dca2dc1687cde6e1e5e43ba853"
+    },
+    {
       "key": "ShadeOfTheArchmage",
       "encounterID": 3303,
       "boss": "Shade of the Archmage",
@@ -201,6 +282,24 @@
       "sha256": "c3123c0d362b09494b6163be7d6e71cda100901c90b19a5057f36ab84d9e27d2"
     },
     {
+      "key": "Snowtalon",
+      "encounterID": 3597,
+      "boss": "Snowtalon",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "c27221b14ad0d155a314e070fbbd491ed01aae35427f50aadd7d846c4c4ad0f2"
+    },
+    {
+      "key": "TheAbandoned",
+      "encounterID": 3357,
+      "boss": "The Abandoned",
+      "variant": "like",
+      "forced": true,
+      "on_head": false,
+      "sha256": "53c645120463622dbae98a57223cde15ef86fce97a303a3fbfa3cfd0ca8efed3"
+    },
+    {
       "key": "TheQuestioner",
       "encounterID": 3415,
       "boss": "The Questioner",
@@ -211,6 +310,15 @@
       "note": "auto pick framed on the head (3e6a6f6)"
     },
     {
+      "key": "Thunderhoof",
+      "encounterID": 3500,
+      "boss": "Thunderhoof",
+      "variant": "like",
+      "forced": false,
+      "on_head": false,
+      "sha256": "74650c2aebef61275fb7c643bdc1e9adf9c1b15028857bc7b660449c8050b102"
+    },
+    {
       "key": "TidemistressCaZass",
       "encounterID": 3410,
       "boss": "Tidemistress Ca'zass",
@@ -219,6 +327,15 @@
       "on_head": false,
       "sha256": "a1aca62e278bf8df1c0bd8a0138cec7a85cb2f35482c45ec470f2f386c885942",
       "note": "loose crop, the maintainer's pick (60a27a1)"
+    },
+    {
+      "key": "Titanosaur",
+      "encounterID": 3498,
+      "boss": "Titanosaur",
+      "variant": "like",
+      "forced": false,
+      "on_head": false,
+      "sha256": "ca3267730b38539c537425b6a6af39a7232b7c9779d412aa7bfe17cd53870ccf"
     },
     {
       "key": "TwilightCommanderZarmok",
@@ -258,6 +375,42 @@
       "on_head": false,
       "sha256": "3687bcca984b73d20b5489ef573557b69508d55fec9fc0c07e12557daab1a9d5",
       "note": "auto pick, re-shot facing forward (5ed1dac)"
+    },
+    {
+      "key": "Venomridge",
+      "encounterID": 3501,
+      "boss": "Venomridge",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "8932ede53e35d8b02481f2442d52140e4d4c511002c33e214c82fea85a9bb724"
+    },
+    {
+      "key": "ViktorTheVile",
+      "encounterID": 3411,
+      "boss": "Viktor the Vile",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "3e5183310bad3af74f781f0642e3bdf5266728f1fec3c44bbf98066b8c6bc506"
+    },
+    {
+      "key": "Vitrix",
+      "encounterID": 3600,
+      "boss": "Vitrix",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "967601303274f9f8d3587e46b890f147194cefd49e9dc7196e64e4c4ce026075"
+    },
+    {
+      "key": "Witherfang",
+      "encounterID": 3353,
+      "boss": "Witherfang",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "9c5c62b8ec4b626eec45b4d7e24f9d18111d5cbaddc5bf4e67d7d1c11ca9b3eb"
     },
     {
       "key": "Withermaw",

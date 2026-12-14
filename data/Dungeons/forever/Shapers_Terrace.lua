@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Titanosaur",
 		defeated = 0,
 		encounterID = 3498,
-		portrait = 521744,
+		portrait = I.UIEJBossTitanosaur,
 		loot = {
 			{ id = 280009, filter = "forever" }, -- Titanosaur Scale Pendant
 			{ id = 280010, filter = "forever" }, -- Gargantuan Wristguards
@@ -53,7 +53,7 @@ InstanceService.AddDungeon({
 		name = "Ravasaur Hunters",
 		defeated = 0,
 		encounterID = 3499,
-		portrait = 521744,
+		portrait = I.UIEJBossRavasaurHunters,
 		loot = {
 			{ id = 280012, filter = "forever" }, -- Talon of Tor'Rel
 			{ id = 280013, filter = "forever" }, -- Frostfang Mail Vest
@@ -88,7 +88,7 @@ InstanceService.AddDungeon({
 		name = "Thunderhoof",
 		defeated = 0,
 		encounterID = 3500,
-		portrait = 521744,
+		portrait = I.UIEJBossThunderhoof,
 		loot = {
 			{ id = 280018, filter = "forever" }, -- Hammer of Thundering Hooves
 			{ id = 280019, filter = "forever" }, -- Dinofrill Casque
@@ -123,7 +123,7 @@ InstanceService.AddDungeon({
 		name = "Venomridge",
 		defeated = 0,
 		encounterID = 3501,
-		portrait = 521744,
+		portrait = I.UIEJBossVenomridge,
 		loot = {
 			{ id = 280015, filter = "forever" }, -- Venomvessel Ring
 			{ id = 280016, filter = "forever" }, -- Spiderchitin Wrap
@@ -158,7 +158,7 @@ InstanceService.AddDungeon({
 		name = "Direhorn Matriarch",
 		defeated = 0,
 		encounterID = 3507,
-		portrait = 521744,
+		portrait = I.UIEJBossDirehornMatriarch,
 		loot = {
 			{ id = 280021, filter = "forever" }, -- Tooth of the Matriarch
 			{ id = 280022, filter = "forever" }, -- Scaleguard Scimitar
@@ -194,7 +194,7 @@ InstanceService.AddDungeon({
 		name = "Cinder",
 		defeated = 0,
 		encounterID = 3503,
-		portrait = 521744,
+		portrait = I.UIEJBossCinder,
 		loot = {
 			{ id = 280028, filter = "forever" }, -- Heartflame Gauntlets
 			{ id = 280029, filter = "forever" }, -- Cinderedge Crescent
@@ -228,7 +228,7 @@ InstanceService.AddDungeon({
 		name = "King Op",
 		defeated = 0,
 		encounterID = 3504,
-		portrait = 521744,
+		portrait = I.UIEJBossKingOp,
 		loot = {},
 		sharedLoot = {},
 		rareLoot = {},
@@ -245,7 +245,7 @@ InstanceService.AddDungeon({
 		name = "Snowtalon",
 		defeated = 0,
 		encounterID = 3597,
-		portrait = 521744,
+		portrait = I.UIEJBossSnowtalon,
 		loot = {
 			{ id = 280026, filter = "forever" }, -- Albinofur Grips
 			{ id = 280027, filter = "forever" }, -- Crownroar Chestplate
@@ -279,7 +279,7 @@ InstanceService.AddDungeon({
 		name = "Bolt",
 		defeated = 0,
 		encounterID = 3505,
-		portrait = 521744,
+		portrait = I.UIEJBossBolt,
 		loot = {
 			{ id = 280031, filter = "forever" }, -- Sparklance Wand
 			{ id = 280032, filter = "forever" }, -- Bolt's Charged Eyeball
@@ -313,7 +313,7 @@ InstanceService.AddDungeon({
 		name = "Vitrix",
 		defeated = 0,
 		encounterID = 3600,
-		portrait = 521744,
+		portrait = I.UIEJBossVitrix,
 		loot = {
 			{ id = 280027, filter = "forever" }, -- Crownroar Chestplate
 		},
@@ -346,7 +346,7 @@ InstanceService.AddDungeon({
 		name = "Nanaya",
 		defeated = 0,
 		encounterID = 3502,
-		portrait = 521744,
+		portrait = I.UIEJBossNanaya,
 		loot = {
 			{ id = 273128, filter = "forever" }, -- Maker's Spark
 			{ id = 280023, filter = "forever" }, -- Nanaya's Control Spire
