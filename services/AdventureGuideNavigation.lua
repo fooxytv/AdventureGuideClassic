@@ -72,6 +72,101 @@ function AdventureGuideNavigationService.GetEncounterContent()
 end
 
 --[[
+	Whether this client shows a loot entry: its client tag (`filter`/`seasonFilter`)
+	and, on TBC, its difficulty against the one given. The single loot-tag decision,
+	for GetEncounterLoot and for anything else that walks raw loot tables (search).
+	A nil difficulty accepts either, for a caller not tied to one.
+]]
+function AdventureGuideNavigationService.ShouldIncludeLootItem(item, difficulty)
+	if not item.id then
+		return false
+	end
+	local isTBC = Compat.isTBC
+	local isClassicClient = Compat.isVanillaLoot
+	local isSoD = Compat.IsSoD()
+	local isEra = isClassicClient and not isSoD
+	local isForever = Compat.isForever
+	local filterType = item.seasonFilter or item.filter or "all"
+	local itemDifficulty = item.difficulty or "both"
+	if AdventureGuideClassic_DebugEvents then
+		print("|cffff9900[AGC Filter]|r Item:", item.id, "filterType:", filterType, "isTBC:", tostring(isTBC), "isClassicClient:", tostring(isClassicClient))
+	end
+	if filterType == "tbc" then
+		if not isTBC then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: tbc loot on non-TBC client")
+			end
+			return false
+		end
+	elseif filterType == "classic" then
+		if not isClassicClient then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: classic loot on TBC client")
+			end
+			return false
+		end
+	elseif filterType == "sod" or filterType == "exclusive" then
+		if not isSoD then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: sod-only item on non-SoD client")
+			end
+			return false
+		end
+	elseif filterType == "era" then
+		if not isEra then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: era-only item on non-Era client")
+			end
+			return false
+		end
+	elseif filterType == "restricted" then
+		if isSoD then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: restricted item on SoD")
+			end
+			return false
+		end
+	elseif filterType == "forever" then
+		if not isForever then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: forever-only item on non-Forever client")
+			end
+			return false
+		end
+	elseif filterType == "noforever" then
+		if isForever then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: not-on-Forever item on Forever")
+			end
+			return false
+		end
+	end
+	if isTBC and filterType == "tbc" then
+		if itemDifficulty == "both" then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> INCLUDED: tbc item with both difficulties")
+			end
+			return true
+		elseif difficulty == "normal" and itemDifficulty ~= "normal" then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: heroic-only item on normal difficulty")
+			end
+			return false
+		elseif difficulty == "heroic" and itemDifficulty ~= "heroic" then
+			if AdventureGuideClassic_DebugEvents then
+				print("  -> FILTERED: normal-only item on heroic difficulty")
+			end
+			return false
+		end
+	end
+
+	if AdventureGuideClassic_DebugEvents then
+		print("  -> INCLUDED")
+	end
+	return true
+end
+
+--[[
 	Loot for an encounter, season/difficulty filtering already applied. Defaults to the
 	selected encounter; pass one explicitly to read another boss's table, which is how
 	the pinned-loot filter gathers a whole instance's picks without navigating to each
@@ -99,101 +194,13 @@ function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInsta
 			veryRareLoot = { }, extremelyRareLoot = { } }
 	end
 	local userFilter = InstanceService.GetExpansionFilter and InstanceService.GetExpansionFilter() or nil
-	local isTBC = Compat.isTBC
-	local isClassicClient = Compat.isVanillaLoot
-	local isSoD = Compat.IsSoD()
-	local isEra = isClassicClient and not isSoD
-	local isForever = Compat.isForever
 	local difficulty = forDifficulty
 		or (InstanceService.GetDifficulty and InstanceService.GetDifficulty())
 		or "normal"
-	local function ShouldIncludeLootItem(item)
-		if not item.id then
-			return false
-		end
-		local filterType = item.seasonFilter or item.filter or "all"
-		local itemDifficulty = item.difficulty or "both"
-		if AdventureGuideClassic_DebugEvents then
-			print("|cffff9900[AGC Filter]|r Item:", item.id, "filterType:", filterType, "isTBC:", tostring(isTBC), "isClassicClient:", tostring(isClassicClient))
-		end
-		if filterType == "tbc" then
-			if not isTBC then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: tbc loot on non-TBC client")
-				end
-				return false
-			end
-		elseif filterType == "classic" then
-			if not isClassicClient then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: classic loot on TBC client")
-				end
-				return false
-			end
-		elseif filterType == "sod" or filterType == "exclusive" then
-			if not isSoD then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: sod-only item on non-SoD client")
-				end
-				return false
-			end
-		elseif filterType == "era" then
-			if not isEra then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: era-only item on non-Era client")
-				end
-				return false
-			end
-		elseif filterType == "restricted" then
-			if isSoD then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: restricted item on SoD")
-				end
-				return false
-			end
-		elseif filterType == "forever" then
-			if not isForever then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: forever-only item on non-Forever client")
-				end
-				return false
-			end
-		elseif filterType == "noforever" then
-			if isForever then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: not-on-Forever item on Forever")
-				end
-				return false
-			end
-		end
-		if isTBC and filterType == "tbc" then
-			if itemDifficulty == "both" then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> INCLUDED: tbc item with both difficulties")
-				end
-				return true
-			elseif difficulty == "normal" and itemDifficulty ~= "normal" then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: heroic-only item on normal difficulty")
-				end
-				return false
-			elseif difficulty == "heroic" and itemDifficulty ~= "heroic" then
-				if AdventureGuideClassic_DebugEvents then
-					print("  -> FILTERED: normal-only item on heroic difficulty")
-				end
-				return false
-			end
-		end
-
-		if AdventureGuideClassic_DebugEvents then
-			print("  -> INCLUDED")
-		end
-		return true
-	end
 	local function FilterLoot(lootTable)
 		local filteredLoot = {}
 		for _, item in ipairs(lootTable or {}) do
-			if ShouldIncludeLootItem(item) then
+			if AdventureGuideNavigationService.ShouldIncludeLootItem(item, difficulty) then
 				table.insert(filteredLoot, item.id)
 			end
 		end

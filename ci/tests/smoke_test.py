@@ -2519,6 +2519,37 @@ PROBE = """
         out.lootForeverTags = table.concat(kept, ",")
     end
 
+    --[[
+        Loot search asks the client only for items this client's loot filter keeps:
+        872 (classic) and 5187 (tbc) on Rhahk'Zor, 276434 (forever) on the Black
+        Guard Swordsmith. The stub's item info knows no names, so every kept item is
+        requested. An id the client cannot load reports failure, and it must leave
+        the pending set, or the search waiting on it never re-runs.
+    ]]
+    do
+        local requestWas = C_Item.RequestLoadItemDataByID
+        local requested = { }
+        local requests = { }
+        C_Item.RequestLoadItemDataByID = function(id)
+            requested[id] = true
+            requests[#requests + 1] = id
+        end
+        local reruns = 0
+        SearchService.ClearSearch()
+        SearchService.SearchLoot("zzz", function() reruns = reruns + 1 end)
+        C_Item.RequestLoadItemDataByID = requestWas
+        local asked = { }
+        for _, id in ipairs({ 872, 5187, 276434 }) do
+            asked[#asked + 1] = id .. ":" .. (requested[id] and 1 or 0)
+        end
+        out.searchRequestsFiltered = table.concat(asked, ",")
+        for _, id in ipairs(requests) do
+            _G.__FireEvent("ITEM_DATA_LOAD_RESULT", id, false)
+        end
+        out.searchRerunsAfterFailedLoads = (#requests > 0 and reruns == 1) and 1 or 0
+        SearchService.ClearSearch()
+    end
+
     return out
 
 """
@@ -2820,6 +2851,8 @@ EXPECTED = {
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
     },
     "sod": {
         **FOREVER_RAIDS_ABSENT,
@@ -2952,6 +2985,8 @@ EXPECTED = {
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
     },
     "tbc": {
         **FOREVER_RAIDS_ABSENT,
@@ -3088,6 +3123,8 @@ EXPECTED = {
         "trackerWishlistRealHeroic": "90001",
         "trackerWishlistRealNormal": "90002",
         "trackerWishlistPreviewJournal": "90002",
+        "searchRequestsFiltered": "872:0,5187:1,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -3238,6 +3275,8 @@ EXPECTED = {
         "trackerTotal": 9,
         "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:1",
+        "searchRerunsAfterFailedLoads": 1,
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -3374,6 +3413,8 @@ EXPECTED = {
         "trackerTotal": 9,
         "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:1",
+        "searchRerunsAfterFailedLoads": 1,
     },
 }
 
