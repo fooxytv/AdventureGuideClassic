@@ -108,6 +108,7 @@ InstanceService.AddDungeon({
 			{ id = 9409, seasonFilter = "all" },
 			{ id = 9408, seasonFilter = "all" },
 			{ id = 9407, seasonFilter = "all" },
+			{ id = 274484, filter = "forever" }, -- Axe of Inevitable Ruin
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -146,6 +147,10 @@ InstanceService.AddDungeon({
 		portrait = 607729,
 		loot = {
 			{ id = 8053, seasonFilter = "all" },
+			{ id = 274425, filter = "forever" }, -- White Obsidian Wand
+			{ id = 274428, filter = "forever" }, -- Dark Golem Breastplate
+			{ id = 274430, filter = "forever" }, -- Rock Sentinel Slicer
+			{ id = 274485, filter = "forever" }, -- Axe of Lingering Dread
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -183,6 +188,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 9410, seasonFilter = "all" },
 			{ id = 9411, seasonFilter = "all" },
+			{ id = 274431, filter = "forever" }, -- Sandstorm Staff
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -303,6 +309,7 @@ InstanceService.AddDungeon({
 			{ id = 11118, seasonFilter = "all" },
 			{ id = 9418, seasonFilter = "all" },
 			{ id = 9413, seasonFilter = "all" },
+			{ id = 274432, filter = "forever" }, -- Stone Keeper Spire
 		},
 		sharedLoot = {},
 		rareLoot = {},

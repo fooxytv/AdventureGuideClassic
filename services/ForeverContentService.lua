@@ -45,6 +45,12 @@ local MIN_TRUSTED_MATCHES = 5
 	does not, so the guide never offers Molten Core on a client that has no Molten
 	Core. Onyxia's Lair (249) is deliberately absent from the list -- it is the one
 	vanilla raid that carries over.
+
+	Checked against the 1.60.1 client's data: its raid achievements name Onyxia's
+	Lair, Hyjal Summit and The Barrow Deeps and nothing else, and no Forever-only gear
+	drops in the six raids below. Their maps and DungeonEncounter rows are still in
+	the client, but identical to Era's, so they are leftovers rather than evidence.
+	Forever's own two raids carry seasonFilter = "forever" and never reach this list.
 ]]
 local ABSENT_ON_FOREVER = {
 	[741] = true,   -- Molten Core

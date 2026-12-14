@@ -27,6 +27,7 @@ InstanceService.AddDungeon({
 		portrait = 607662,
 		loot = {
 			{ id = 7682, seasonFilter = "all" },
+			{ id = 274290, filter = "forever" }, -- Painwalker Buckler
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -64,6 +65,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 7684, seasonFilter = "all" },
 			{ id = 7685, seasonFilter = "all" },
+			{ id = 274291, filter = "forever" }, -- Polished Skullcap
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -102,6 +104,7 @@ InstanceService.AddDungeon({
 			{ id = 7756, seasonFilter = "all" },
 			{ id = 3456, seasonFilter = "all" },
 			{ id = 7710, seasonFilter = "all" },
+			{ id = 274292, filter = "forever" }, -- Houndmaster Boomerang
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -141,6 +144,8 @@ InstanceService.AddDungeon({
 			{ id = 7711, seasonFilter = "all" },
 			{ id = 7713, seasonFilter = "all" },
 			{ id = 7714, seasonFilter = "all" },
+			{ id = 274293, filter = "forever" }, -- Spellsever Crossbow
+			{ id = 274294, filter = "forever" }, -- Library Walkers
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -180,6 +185,7 @@ InstanceService.AddDungeon({
 			{ id = 7718, seasonFilter = "all" },
 			{ id = 10330, seasonFilter = "all" },
 			{ id = 7717, seasonFilter = "all" },
+			{ id = 274295, filter = "forever" }, -- Band of Crimson Light
 		},
 		sharedLoot = {},
 		rareLoot = {},

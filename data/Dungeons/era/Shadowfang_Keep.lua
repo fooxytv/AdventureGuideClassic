@@ -27,6 +27,8 @@ InstanceService.AddDungeon({
 		portrait = I.UIEJBossRethilgore,
 		loot = {
 			{ id = 5254, seasonFilter = "all" },
+			{ id = 273456, filter = "forever" }, -- Cell Keeper's Claws
+			{ id = 273457, filter = "forever" }, -- Sorcerer Collar
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -102,6 +104,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6323, seasonFilter = "all" },
 			{ id = 6321, seasonFilter = "all" },
+			{ id = 273637, filter = "forever" }, -- Blade of Silverlaine
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -139,6 +142,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 3191, seasonFilter = "all" },
 			{ id = 6320, seasonFilter = "all" },
+			{ id = 273643, filter = "forever" }, -- Worgenbane Talisman
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -176,6 +180,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6319, seasonFilter = "all" },
 			{ id = 6318, seasonFilter = "all" },
+			{ id = 273645, filter = "forever" }, -- Blindwatcher's Sight
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -213,6 +218,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6340, seasonFilter = "all" },
 			{ id = 3230, seasonFilter = "all" },
+			{ id = 273646, filter = "forever" }, -- Half-Eaten Boots
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -250,6 +256,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 3748, seasonFilter = "all" },
 			{ id = 6314, seasonFilter = "all" },
+			{ id = 273647, filter = "forever" }, -- Worgpelt Leggings
 		},
 		sharedLoot = {},
 		rareLoot = {},

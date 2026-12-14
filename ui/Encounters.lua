@@ -234,7 +234,7 @@ function component.SetInstance(instance, dungeonName)
 	end
 	local dataProvider = CreateDataProvider();
 	encountersScrollBox:SetDataProvider(dataProvider);
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		encounter.dungeonName = dungeonName
 		dataProvider:Insert(encounter)
 	end

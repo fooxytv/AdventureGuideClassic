@@ -217,6 +217,26 @@ InstanceService.AddDungeon({
 		}
 	},
 	{
+		name = "Malor the Zealous",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 476,
+		optional = true,
+		level = 60,
+		creatureType = "Humanoid",
+		classification = "Elite",
+		loot = {
+			{ id = 276397, filter = "forever" }, -- Hand of the Zealous
+			{ id = 276398, filter = "forever" }, -- Scarlet Malice
+			{ id = 276399, filter = "forever" }, -- Plate of the Scarlet Bastion
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 11032 },
+	},
+	{
 		name = "Cannon Master Willey",
 		defeated = 0,
 		encounterID = 10997,
@@ -485,6 +505,9 @@ InstanceService.AddDungeon({
 		portrait = I.UIEJBossBlackGuardSwordsmith,
 		loot = {
 			{ id = 18783, seasonFilter = "all" },
+			{ id = 276434, filter = "forever" }, -- Black Guard Skullcap
+			{ id = 276455, filter = "forever" }, -- Swordsmith Mitts
+			{ id = 276456, filter = "forever" }, -- Plague Defiled Buckler
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -510,6 +533,46 @@ InstanceService.AddDungeon({
 		},
 		abilities = {
 		}
+	},
+	{
+		name = "Crimson Hammersmith",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 2796,
+		optional = true,
+		level = 60,
+		creatureType = "Humanoid",
+		classification = "Elite",
+		loot = {
+			{ id = 276403, filter = "forever" }, -- Scarlet Bonebreaker
+			{ id = 276404, filter = "forever" }, -- Masterwork Crimson Hammer
+			{ id = 276419, filter = "forever" }, -- Lightcrest Hammer
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 11120 },
+	},
+	{
+		name = "Ezra Grimm",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 2797,
+		optional = true,
+		level = 61,
+		creatureType = "Undead",
+		classification = "Elite",
+		loot = {
+			{ id = 276394, filter = "forever" }, -- Luxurious Smoking Jacket
+			{ id = 276395, filter = "forever" }, -- Grimm's Packing Gloves
+			{ id = 276396, filter = "forever" }, -- Ezra's Seal of Authenticity
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 11058 },
 	},
 	{
 		name = "Maleki the Pallid",
@@ -702,5 +765,18 @@ InstanceService.AddDungeon({
 		},
 		abilities = {
 		}
+	},
+	{
+		name = "Jarien and Sothos",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 3760,
+		optional = true,
+		loot = {},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = {},
 	},
 })
