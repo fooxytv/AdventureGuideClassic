@@ -20,7 +20,8 @@ afterwards. The browser on the left lists the instances, Dungeons and Raids,
 grouped by the client they belong to and each with how many of its bosses have
 art; picking one lists its bosses with their current portrait. The Missing only
 box, on by default, narrows all of it to the encounters still carrying the
-placeholder id, which is the worklist tools/make_bossportrait.py shares. Untick it
+placeholder id or no portrait at all, which is the worklist
+tools/make_bossportrait.py shares. Untick it
 to retake a portrait or look up what a boss with art looks like.
 
 Shoot all does a whole instance unattended: each boss wide, on magenta then
@@ -235,7 +236,8 @@ end
 
 	It used to be every boss in every instance whatever the scope, which is the
 	right worklist for retakes but the wrong one for finishing the set; the
-	placeholder set is the Missing only box, and `needsArt` marks it either way.
+	bosses needing art are the Missing only box, and `needsArt` marks them
+	either way.
 ]]
 local function WorkList(rows, onlyNeedingArt)
 	local found = { }
@@ -1061,8 +1063,8 @@ end
 	The Shoot all and Shoot missing buttons: start a run, or stop the one going.
 	Either button stops a run, whichever started it.
 
-	onlyMissing narrows the run to the selected instance's bosses still on the
-	placeholder; everything else about the run is the same machinery. With the
+	onlyMissing narrows the run to the selected instance's bosses still needing
+	art (see NeedsArt); everything else about the run is the same machinery. With the
 	Missing only box ticked the two buttons do the same thing, since the list
 	holds nothing else.
 

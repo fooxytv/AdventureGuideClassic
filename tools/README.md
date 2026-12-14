@@ -329,10 +329,12 @@ dropped (`ui-ej-boss-skycapn kragg` -> `UI-EJ-BOSS-Skycapn Kragg`, the NAS
 spelling); otherwise the listfile's own spelling stands. `--guides` finds the
 file in any case either way.
 
-Entries already in the output for encounters the matches do not cover are kept,
-comment included -- Plunder's guide is a seed, since the matching skips bosses
-that already have art. Everything the matches cover is rewritten, so a second
-run on the same input changes nothing.
+Entries already in the output for encounters the matches do not cover are kept
+exactly as written, comment included -- Plunder's guide is a seed, since the
+matching skips bosses that already have art. To keep a hand entry for an
+encounter the matches do cover, put "override" in its trailing comment
+(`-- Bjork, override: frames him better`). Everything else the matches cover is
+rewritten, so a second run on the same input changes nothing.
 
 ## item_meta.tsv
 
@@ -564,7 +566,9 @@ on a theory about bounding boxes that the numbers flatly refused, then reverted.
 
 ### The whole job, three steps
 
-1. `worklist --names` prints one filename per boss still on the placeholder id.
+1. `worklist --names` prints one filename per boss still on the placeholder id,
+   or with no `portrait` line at all. `--wire` below can only repoint an existing
+   line, so give one of those a `portrait = 521744,` line first.
 2. Shoot those models, saving each under the name it printed. Capitalisation,
    spaces, underscores and apostrophes are all ignored when matching, so
    `lyn_the_ignored.png` finds Lyn the Ignored.
@@ -592,8 +596,10 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
    all then uses the saved turn of each model Turn was pressed on, and leaves the
    rest at their own resting turn -- Zoom or Lift alone saves a pose but not a
    turn. Zoom, lift and pan are fixed.
-   Shoot all walks the bosses in the studio's current scope, so with "Needs art"
-   on it shoots only the bosses still carrying the placeholder.
+   Shoot all walks the selected instance's bosses in the browser's current list,
+   so with the "Missing only" box ticked it shoots only the bosses still needing
+   art (on the placeholder, or with no portrait at all). "Shoot missing" shoots
+   just those whichever way the box is set.
 2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
    pairs each screenshot with its boss by the log, mattes the creature from the
    two plates, cuts three busts (tight, medium, loose) and writes everything to
@@ -682,7 +688,10 @@ Fetch the BLPs from the NAS copy of retail's art, `BlizzardInterfaceArt\Interfac
 three and the row title says which guide was missing. With one, the sheet gains a
 fourth candidate labelled `like <retail boss>` and, beside it, the retail portrait
 itself labelled with how the model was matched. `like` is tried first when picking
-and can be named in `--pick`.
+if the guide is the same creature or name (`display`, `skin`, `model`, `name`);
+for a `race` or `family` guide it is tried last, after the usual three. Either
+way it can be named in `--pick`. A guide of another size is scaled to 128x64
+first; one that is not 2:1 is refused.
 
 **How the framing is matched.** The guide is measured as it ships (no shadow):
 the crown (the first row wide enough to be a head, as `auto` finds it), the
