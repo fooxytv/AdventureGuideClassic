@@ -241,6 +241,8 @@ function PortraitGuide.TryFile(tex, file)
 		return false
 	end
 	known[file] = Took(tex, file)
+	-- A refused file can leave the previous one on a reused thumbnail.
+	if not known[file] then tex:SetTexture(nil) end
 	return known[file]
 end
 

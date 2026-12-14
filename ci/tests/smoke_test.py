@@ -3068,6 +3068,83 @@ PROBE = """
         end
         out.studioHyjalMissing = hyjal
 
+        --[[
+            The picker list recycles its rows: scrolling the whole catalog
+            builds only as many row frames as fit in view (plus one), a reused
+            row is fully re-set for its new entry, and a file this client
+            lacks clears the thumbnail instead of leaving the last portrait.
+            Fill takes the scroll, the matches, the pick, the scroll offset and
+            the view height, so no real ScrollFrame is needed. The fake
+            texture keeps its old file when it refuses a new one, as the client
+            does.
+        ]]
+        local picker = studio.Picker
+        if picker and picker.Fill and PortraitGuide and PortraitGuide.TryFile then
+            local frames = 0
+            local createFrameWas = CreateFrame
+            local function Region()
+                local r = { shown = true, points = { } }
+                return setmetatable(r, { __index = function(_, key)
+                    if key == "SetTexture" then
+                        return function(self, file)
+                            if file == 990001 then return false end
+                            self.file = file
+                            return true
+                        end
+                    end
+                    if key == "SetText" then return function(self, s) self.text = s end end
+                    if key == "SetShown" then return function(self, s) self.shown = s end end
+                    if key == "Show" then return function(self) self.shown = true end end
+                    if key == "Hide" then return function(self) self.shown = false end end
+                    if key == "SetPoint" then
+                        return function(self, ...) self.points[#self.points + 1] = { ... } end
+                    end
+                    if key == "ClearAllPoints" then
+                        return function(self) self.points = { } end
+                    end
+                    if key == "CreateFontString" or key == "CreateTexture" then
+                        return function() return Region() end
+                    end
+                    if type(key) == "string" and key:match("^%u") then return function() end end
+                end })
+            end
+            CreateFrame = function() frames = frames + 1; return Region() end
+            local matches = { }
+            for i = 1, 499 do
+                matches[i] = { file = 880000 + i, boss = "Boss" .. i,
+                    name = "UI-EJ-BOSS-N" .. i }
+            end
+            matches[498] = { file = 990001, boss = "Missing", name = "UI-EJ-BOSS-Missing" }
+            local scroll = { rows = { }, child = Region(), rowHeight = 34 }
+            local height = 300
+            local budget = math.ceil(height / 34) + 1
+            for offset = 0, 498 * 34, 34 * 7 do
+                picker.Fill(scroll, matches, nil, offset, height)
+            end
+            -- Down to the end, where the missing file is in view.
+            picker.Fill(scroll, matches, 880499, 498 * 34 - 34 * 3, height)
+            local missingRow, lastRow
+            for _, row in pairs(scroll.rows) do
+                if row.shown and row.entry == matches[498] then missingRow = row end
+                if row.shown and row.entry == matches[499] then lastRow = row end
+            end
+            out.pickRowFrames = (frames > 0 and frames <= budget) and 1 or ("frames:" .. frames)
+            out.pickReusedRow = (lastRow and lastRow.name.text == "Boss499"
+                and lastRow.thumb.file == 880499 and lastRow.loads == true
+                and lastRow.selected.shown == true
+                and lastRow.points[1] and lastRow.points[1][3] == -(499 - 1) * 34) and 1 or 0
+            -- It reused a row that held a good portrait; the refused file must
+            -- leave nothing behind, and the row says so.
+            out.pickFailedClears = (missingRow and missingRow.loads == false
+                and missingRow.thumb.file == nil
+                and missingRow.detail.text == "not on this client") and 1 or 0
+            CreateFrame = createFrameWas
+        else
+            out.pickRowFrames = "no Picker hook"
+            out.pickReusedRow = "no Picker hook"
+            out.pickFailedClears = "no Picker hook"
+        end
+
         -- The label under the guide box: every match kind worded, a file the
         -- client lacks said so, and nothing at all with the Guide box unticked.
         local label = studio.GuideLabel
@@ -3371,6 +3448,9 @@ STUDIO_EXPECTED = {
     "studioWorkAll": "B1,G1*,Z1,A1*,A2,A3*",
     "studioWorkMissing": "G1*,A1*,A3*",
     "studioHyjalMissing": "missing",
+    "pickRowFrames": 1,
+    "pickReusedRow": 1,
+    "pickFailedClears": 1,
     "studioGuideLabels": "guide: A (same display)"
                          "|guide: B (same race body - framing only)"
                          "|guide: C (same creature family - pose guide at best)"

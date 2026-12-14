@@ -1600,24 +1600,25 @@ local function BuildPickRow(row)
 	end)
 end
 
--- Fill the rows in view, and hide the rest. Called on every scroll, so a row
--- only touches its texture when the entry it shows has changed.
-local function FillPickRows()
-	local scroll = studio and studio.pickList
-	if not (scroll and studio.picker:IsShown()) then return end
-	local matches = studio.pickMatches or { }
-	local height = scroll:GetHeight() or 0
+--[[
+	Fill the rows in view, and hide the rest. The rows are a pool of
+	ceil(height / row height) + 1 frames, entry `i` taking slot (i - 1) % pool, so
+	any window that size gets a slot each. A slot is re-anchored for its entry on
+	every call and, when the entry changed, fully re-set: thumbnail, texts, greyed
+	state and click target. `offset` is the scroll position, `pick` the file now
+	picked. Split out of FillPickRows so ci/tests/smoke_test.py can drive it.
+]]
+local function FillRows(scroll, matches, pick, offset, height)
 	if height <= 0 then height = 600 end
-	local first = math.floor((scroll:GetVerticalScroll() or 0) / PICK_ROW_HEIGHT) + 1
-	local last = math.min(#matches, first + math.ceil(height / PICK_ROW_HEIGHT))
-	for i, row in pairs(scroll.rows) do
-		if i < first or i > last then row:Hide() end
-	end
-	local boss = CurrentBoss()
-	local pick = boss and PortraitGuide and PortraitGuide.GetPick(boss.encounterID)
+	local pool = math.ceil(height / PICK_ROW_HEIGHT) + 1
+	local first = math.floor(offset / PICK_ROW_HEIGHT) + 1
+	local last = math.min(#matches, first + pool - 1)
+	for _, row in pairs(scroll.rows) do row:Hide() end
 	for i = first, last do
 		local entry = matches[i]
-		local row = ListRow(scroll, i, BuildPickRow)
+		local row = ListRow(scroll, (i - 1) % pool + 1, BuildPickRow)
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 0, -(i - 1) * PICK_ROW_HEIGHT)
 		if row.entry ~= entry then
 			row.entry = entry
 			row.loads = PortraitGuide ~= nil
@@ -1634,6 +1635,16 @@ local function FillPickRows()
 		end
 		row.selected:SetShown(pick ~= nil and entry.file == pick)
 	end
+end
+component.Picker = { Fill = FillRows }
+
+local function FillPickRows()
+	local scroll = studio and studio.pickList
+	if not (scroll and studio.picker:IsShown()) then return end
+	local boss = CurrentBoss()
+	FillRows(scroll, studio.pickMatches or { },
+		boss and PortraitGuide and PortraitGuide.GetPick(boss.encounterID),
+		scroll:GetVerticalScroll() or 0, scroll:GetHeight() or 0)
 end
 
 -- Redo the search if it changed, then the header and the rows in view.
