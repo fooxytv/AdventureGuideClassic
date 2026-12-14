@@ -229,6 +229,23 @@ PROBE = """
     local hyjal, hyjalIsRaid = InstanceService.FindClientInstance("Hyjal Summit")
     out.foreverRaidResolves = (hyjal and hyjalIsRaid) and 1 or 0
 
+    -- A boss tag is read by IsEncounterIncluded, which treats anything it does not
+    -- recognise as "on every client". So a misspelt tag ("foverer") silently shows a
+    -- boss everywhere; name any such encounter here so CI fails on it.
+    local badTags = { }
+    for _, instance in ipairs(InstanceService.GetAllInstances()) do
+        for _, encounter in ipairs(instance) do
+            for _, key in ipairs({ "filter", "seasonFilter" }) do
+                local tag = encounter[key]
+                if tag ~= nil and tag ~= "all" and tag ~= "forever" and tag ~= "noforever" then
+                    badTags[#badTags + 1] = instance.name .. "/" .. tostring(encounter.name)
+                        .. ":" .. tostring(tag)
+                end
+            end
+        end
+    end
+    out.badEncounterTags = table.concat(badTags, ",")
+
     -- Listed dungeons with a quest the stub's Alliance player can take. A quest file
     -- registered under a name no instance carries would not be counted.
     out.questDungeons = 0
@@ -2618,22 +2635,24 @@ ENCOUNTER_TAGS_FOREVER = {
     "lootForeverTags": "1,2",
 }
 
-# flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
-# and which of the seven tagged items survive the loot filter.
 # Forever's own raids, Hyjal Summit and The Barrow Deeps: listed, and reachable by
 # kill detection, on Forever and nowhere else.
 FOREVER_RAIDS_ABSENT = {
     "foreverRaidsListed": "",
     "foreverRaidsClient": "",
     "foreverRaidResolves": 0,
+    "badEncounterTags": "",
 }
 
 FOREVER_RAIDS_PRESENT = {
     "foreverRaidsListed": "Hyjal Summit,The Barrow Deeps",
     "foreverRaidsClient": "Hyjal Summit,The Barrow Deeps",
     "foreverRaidResolves": 1,
+    "badEncounterTags": "",
 }
 
+# flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
+# and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
         **FOREVER_RAIDS_ABSENT,
