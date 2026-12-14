@@ -32,6 +32,7 @@ import argparse
 import csv
 import datetime
 import difflib
+import hashlib
 import html
 import json
 import os
@@ -441,6 +442,16 @@ def http_get(url, tries=5):
     raise RuntimeError(f"{url}: {err}")
 
 
+def build_key(version):
+    """Sort key for '1.60.1.71346': its numbers, so 71346 beats 9999."""
+    return tuple(int(n) for n in re.findall(r"\d+", version))
+
+
+def newest_build(entries):
+    """The highest version in a product's build list, whatever order it came in."""
+    return max((e["version"] for e in entries), key=build_key)
+
+
 def write_atomic(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".part"
@@ -458,11 +469,15 @@ def read_json(path):
 
 
 class Cache:
-    def __init__(self, root=CACHE, online=False, jobs=3):
+    def __init__(self, root=CACHE, online=False, jobs=3, delay=0.2, max_failures=25):
         self.root = root
         self.online = online
         self.jobs = jobs
+        self.delay = delay                  # seconds each worker waits between requests
+        self.max_failures = max_failures    # consecutive failures before the fetch aborts
         self.failures = []
+        self.streak = 0
+        self.aborted = False
 
     def path(self, *parts):
         return os.path.join(self.root, *parts)
@@ -477,7 +492,7 @@ class Cache:
         data = read_json(p)
         if not data:
             sys.exit(f"no builds.json in {self.root}; run `fetch` first")
-        return {prod: data[prod][0]["version"] for prod in (FOREVER, ERA)}
+        return {prod: newest_build(data[prod]) for prod in (FOREVER, ERA)}
 
     # db2 -------------------------------------------------------------------
     def table(self, product, build, name):
@@ -497,12 +512,25 @@ class Cache:
 
     # wowhead ----------------------------------------------------------------
     def _fetch_json(self, url, path):
+        if self.aborted:
+            return
         try:
+            if self.delay:
+                time.sleep(self.delay)
             status, body = http_get(url)
             json.loads(body)
             write_atomic(path, body)
+            with _print_lock:
+                self.streak = 0
         except Exception as e:                      # one bad id must not stop the run
-            self.failures.append((url, str(e)))
+            with _print_lock:
+                self.failures.append((url, str(e)))
+                self.streak += 1
+                if self.max_failures and self.streak >= self.max_failures and not self.aborted:
+                    self.aborted = True
+                    print(f"aborting: {self.streak} fetches in a row failed (last: {e}). "
+                          "The site is down or is refusing us; rerun `fetch` later "
+                          "(finished downloads are kept).", flush=True)
 
     def fetch_all(self, jobs, label):
         """jobs: [(url, path)]; fetch with at most self.jobs in flight."""
@@ -547,7 +575,10 @@ class Cache:
         return out
 
     def npc_search_path(self, name):
-        return self.path("search", "npc", re.sub(r"[^a-z0-9]+", "_", name.lower()) + ".json")
+        # The slug alone collides ("Mr. Smite" / "Mr Smite!"), so add a hash of the real name.
+        slug = re.sub(r"[^a-z0-9]+", "_", name.lower())
+        digest = hashlib.sha1(name.encode("utf-8")).hexdigest()[:8]
+        return self.path("search", "npc", f"{slug}-{digest}.json")
 
     def npc_path(self, nid):
         return self.path("tooltip", "npc", f"{nid}.json")
@@ -974,7 +1005,7 @@ def instance_report(inst, res, rec):
 # ----------------------------------------------------------------------- main
 
 def cmd_fetch(args):
-    cache = Cache(online=True, jobs=args.jobs)
+    cache = Cache(online=True, jobs=args.jobs, delay=args.delay, max_failures=args.max_failures)
     model = load_model(cache, refresh=args.refresh)
     cache.fetch_items(model["new_gear"] | our_item_ids(model), refetch_missing=args.refetch_missing)
     fetch_npcs(cache, model)
@@ -1011,6 +1042,10 @@ def main(argv=None):
         p.add_argument("--refetch-missing", action="store_true",
                        help="refetch cached tooltips that name no dropper")
         p.add_argument("--jobs", type=int, default=3, help="parallel requests (default 3)")
+        p.add_argument("--delay", type=float, default=0.2,
+                       help="seconds each worker waits before a request (default 0.2)")
+        p.add_argument("--max-failures", type=int, default=25,
+                       help="abort fetching after this many failures in a row (default 25, 0 = never)")
         if name == "run":
             p.add_argument("--out", help="output directory (default: the cache's out/)")
     p = sub.add_parser("report", help="write report.txt and additions.json from the cache")

@@ -277,5 +277,60 @@ class Achievements(unittest.TestCase):
         self.assertEqual(bosses[1]["npcs"], [259867])
 
 
+class Politeness(unittest.TestCase):
+    def test_aborts_after_consecutive_failures(self):
+        def boom(url, tries=5):
+            raise RuntimeError("down")
+        calls = []
+        real = flt.http_get
+        flt.http_get = lambda url, tries=5: (calls.append(url), boom(url))[1]
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                c = flt.Cache(root=d, online=True, jobs=1, delay=0, max_failures=3)
+                c.fetch_all([(f"u{i}", os.path.join(d, f"{i}.json")) for i in range(50)], "x")
+        finally:
+            flt.http_get = real
+        self.assertTrue(c.aborted)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(c.failures), 3)
+
+    def test_success_resets_the_streak(self):
+        real = flt.http_get
+        n = [0]
+
+        def get(url, tries=5):
+            n[0] += 1
+            if n[0] % 3:
+                raise RuntimeError("blip")
+            return 200, b"{}"
+        flt.http_get = get
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                c = flt.Cache(root=d, online=True, jobs=1, delay=0, max_failures=3)
+                c.fetch_all([(f"u{i}", os.path.join(d, f"{i}.json")) for i in range(12)], "x")
+        finally:
+            flt.http_get = real
+        self.assertFalse(c.aborted)
+        self.assertEqual(n[0], 12)
+
+    def test_newest_build_ignores_list_order(self):
+        entries = [{"version": "1.60.1.9999"}, {"version": "1.60.1.71346"},
+                   {"version": "1.60.0.80000"}]
+        self.assertEqual(flt.newest_build(entries), "1.60.1.71346")
+
+    def test_builds_reads_newest(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "builds.json"), "w") as f:
+                f.write('{"wowf": [{"version": "1.60.1.100"}, {"version": "1.60.1.200"}],'
+                        ' "wow_classic_era": [{"version": "1.15.9.5"}]}')
+            got = flt.Cache(root=d).builds()
+        self.assertEqual(got, {"wowf": "1.60.1.200", "wow_classic_era": "1.15.9.5"})
+
+    def test_npc_search_path_does_not_collide(self):
+        c = flt.Cache(root="/x")
+        self.assertNotEqual(c.npc_search_path("Mr. Smite"), c.npc_search_path("Mr Smite!"))
+        self.assertEqual(c.npc_search_path("Mr. Smite"), c.npc_search_path("Mr. Smite"))
+
+
 if __name__ == "__main__":
     unittest.main()

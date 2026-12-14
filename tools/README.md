@@ -71,8 +71,13 @@ type for the ones we lack), `oursNotInForever` and `suspects`.
 
 Everything downloaded is cached under `tools/.cache/forever_loot/` (gitignored), so a
 rerun makes no requests and produces the same output. Point `FOREVER_LOOT_CACHE` at
-another directory to keep it elsewhere. Requests go at most three at a time, with
-retries and backoff; Wowhead's DNS blips are routine.
+another directory to keep it elsewhere. Requests go at most three at a time (`--jobs`),
+each worker waiting 0.2 s before a request (`--delay`), with retries and backoff;
+Wowhead's DNS blips are routine. After 25 failures in a row (`--max-failures`, 0 to
+disable) the fetch stops with a message instead of recording thousands; rerun `fetch`
+once the site is back, and what was already downloaded is kept. The build used is the
+highest version in the build list, and NPC search files are named with a short hash of
+the name (an older cache's search files are simply fetched again).
 
 ### Where the data comes from
 
