@@ -208,6 +208,27 @@ PROBE = """
     out.raids = #InstanceService.GetRaids()
     out.instances = #InstanceService.GetAllInstances()
 
+    --[[
+        Forever's own raids, by name, in each list that matters: the journal's raid
+        list, and the client list that kill detection and the tracker read. Both
+        must name them on Forever and on nothing else -- "forever" is an unknown tag
+        to the Era-side filter, which shows unknown tags, so the order of the checks
+        in ShouldIncludeInstance is all that keeps them off Era, SoD and BCC.
+    ]]
+    local FOREVER_RAIDS = { "Hyjal Summit", "The Barrow Deeps" }
+    local function NamesIn(list)
+        local present, found = { }, { }
+        for _, instance in ipairs(list) do present[instance.name] = true end
+        for _, name in ipairs(FOREVER_RAIDS) do
+            if present[name] then found[#found + 1] = name end
+        end
+        return table.concat(found, ",")
+    end
+    out.foreverRaidsListed = NamesIn(InstanceService.GetRaids())
+    out.foreverRaidsClient = NamesIn(InstanceService.GetClientRaids())
+    local hyjal, hyjalIsRaid = InstanceService.FindClientInstance("Hyjal Summit")
+    out.foreverRaidResolves = (hyjal and hyjalIsRaid) and 1 or 0
+
     -- Listed dungeons with a quest the stub's Alliance player can take. A quest file
     -- registered under a name no instance carries would not be counted.
     out.questDungeons = 0
@@ -1450,7 +1471,7 @@ PROBE = """
                 and run.startedAt == 30000 and run.endedAt == 30100) and 1 or 0
             go(OUTSIDE)
         else
-            -- Forever lists no raids.
+            -- No listed raid has a boss to clear.
             out.trackerFreshNotForRaid = -1
         end
 
@@ -2157,10 +2178,9 @@ PROBE = """
         With nothing left to unlock the character is at the cap, where the raids are
         the content they have not run.
 
-        Forever takes the -1 branch, and should: its two raids are placeholders
-        carrying no encounters, so neither is ever ranked and there is no raid for
-        the pane to fall back to. On that client the companion stays the runner-up,
-        which is the honest answer while the data says nothing.
+        The -1 branch is for a client whose listed raids carry no encounters, so
+        none is ever ranked and there is no raid for the pane to fall back to.
+        Forever took it until its own two raids had bosses; no client takes it now.
     ]]
     alpha.minLevel, beta.minLevel = nil, nil
     local raidNames = {}
@@ -2230,7 +2250,7 @@ PROBE = """
         { "era", 19, 6, "1,2,4,7" },
         { "sod", 18, 10, "1,3,4" },
         { "tbc", 19, 6, "1,5,7" },
-        { "forever", 28, 0, "1,2,4,6,7" },
+        { "forever", 28, 2, "1,2,4,6,7" },
     }
     local LOOT_PROBE = { { id = 1, filter = "all" }, { id = 2, filter = "era" },
         { id = 3, filter = "sod" }, { id = 4, filter = "classic" },
@@ -2562,8 +2582,23 @@ ENCOUNTER_TAGS_FOREVER = {
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
+# Forever's own raids, Hyjal Summit and The Barrow Deeps: listed, and reachable by
+# kill detection, on Forever and nowhere else.
+FOREVER_RAIDS_ABSENT = {
+    "foreverRaidsListed": "",
+    "foreverRaidsClient": "",
+    "foreverRaidResolves": 0,
+}
+
+FOREVER_RAIDS_PRESENT = {
+    "foreverRaidsListed": "Hyjal Summit,The Barrow Deeps",
+    "foreverRaidsClient": "Hyjal Summit,The Barrow Deeps",
+    "foreverRaidResolves": 1,
+}
+
 EXPECTED = {
     "era": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -2695,6 +2730,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
     },
     "sod": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -2826,6 +2862,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
     },
     "tbc": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
@@ -2973,14 +3010,15 @@ EXPECTED = {
     # wherever it shares an instance -- so loot tagged era or classic belongs on it
     # and only tbc loot does not. The 28 dungeons are Era's 19 plus Forever's 9:
     # with the journal cold, ForeverContentService falls back to ABSENT_ON_FOREVER
-    # and unknown beats hidden. Forever lists no raids because its only two were
-    # names with no data behind them and are unregistered in data/Data.xml.
+    # and unknown beats hidden. The 2 raids are Forever's own, Hyjal Summit and The
+    # Barrow Deeps; Onyxia's Lair, its third, is unregistered in data/Data.xml.
     "forever": {
+        **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
-        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 0, "questDungeons": 26,
+        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3031,7 +3069,7 @@ EXPECTED = {
         "unlockIsAboveThePlayer": 1,
         "unlockIsTheNearestDoor": 1,
         "companionIsTheNextUnlock": 1,
-        "companionFallsBackToARaid": -1,
+        "companionFallsBackToARaid": 1,
         "uiRunsPostInit": 1,
         "uiPostInitWaitsForEveryInit": 1,
         "wishlistGroups": 2,
@@ -3104,17 +3142,16 @@ EXPECTED = {
         **TRACKER_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
-        # Forever's filtered lists carry no raid to re-enter.
-        "trackerFreshNotForRaid": -1,
         "trackerWishlistFiltered": "872",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
+        **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
-        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 0, "questDungeons": 26,
+        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3165,7 +3202,7 @@ EXPECTED = {
         "unlockIsAboveThePlayer": 1,
         "unlockIsTheNearestDoor": 1,
         "companionIsTheNextUnlock": 1,
-        "companionFallsBackToARaid": -1,
+        "companionFallsBackToARaid": 1,
         "uiRunsPostInit": 1,
         "uiPostInitWaitsForEveryInit": 1,
         "wishlistGroups": 2,
@@ -3238,8 +3275,6 @@ EXPECTED = {
         **TRACKER_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
-        # Forever's filtered lists carry no raid to re-enter.
-        "trackerFreshNotForRaid": -1,
         "trackerWishlistFiltered": "872",
     },
 }
