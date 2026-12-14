@@ -6,7 +6,9 @@ select(2, ...).SetupGlobalFacade()
 
 	GENERATED FILE -- written by tools/gen_portrait_guides.py from a wago.tools
 	model match. Do not hand-edit except to add or override an entry; a regenerate
-	rewrites every entry the match covers and keeps the rest.
+	rewrites every entry the match covers and keeps the rest as written. To keep
+	a hand entry for an encounter the match does cover, end its line with a
+	comment containing "override", e.g. -- Bjork, override: frames him better.
 
 	file   the retail portrait's file id
 	boss   the retail boss that shares the model

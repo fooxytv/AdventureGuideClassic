@@ -17,9 +17,12 @@ is kept, by kind of match (MATCH_RANK); between two of one kind, the one the
 run listed first.
 
 Entries already in the output for encounters the matches do not cover are
-kept, comment and all. Plunder is why: he already has a portrait, so the
-matching run leaves him out, and his guide is a seed added by hand. The rest
-is rewritten every time, so running it twice on one input changes nothing.
+kept verbatim, comment and all. Plunder is why: he already has a portrait, so
+the matching run leaves him out, and his guide is a seed added by hand. An
+entry whose trailing comment contains "override" is kept verbatim too, even
+where the matches cover its encounter: that is how a hand-picked guide
+outlasts a regenerate. The rest is rewritten every time, so running it twice
+on one input changes nothing.
 """
 import argparse
 import json
@@ -65,7 +68,9 @@ HEADER = """select(2, ...).SetupGlobalFacade()
 
 \tGENERATED FILE -- written by tools/gen_portrait_guides.py from a wago.tools
 \tmodel match. Do not hand-edit except to add or override an entry; a regenerate
-\trewrites every entry the match covers and keeps the rest.
+\trewrites every entry the match covers and keeps the rest as written. To keep
+\ta hand entry for an encounter the match does cover, end its line with a
+\tcomment containing "override", e.g. -- Bjork, override: frames him better.
 
 \tfile   the retail portrait's file id
 \tboss   the retail boss that shares the model
@@ -125,31 +130,53 @@ def record_boss(record):
 
 
 def from_matches(matches):
-    """{encounterID: (guide, comment)} for every boss the matches give one."""
+    """{encounterID: (guide, comment, None)} for every boss the matches give
+    one; None because the line is written fresh (see `existing`)."""
     found = {}
     for key, record in matches.items():
         if not key.isdigit():
             continue          # "noEncounterID:<boss>": nothing to key it on
         guide = best_guide(record)
         if guide:
-            found[int(key)] = (guide, "%s (%s)" % (record_boss(record), record["instance"]))
+            found[int(key)] = (guide, "%s (%s)" % (record_boss(record), record["instance"]),
+                               None)
     return found
 
 
 def existing(path):
-    """{encounterID: (guide, comment)} already in the output; {} when none."""
+    """{encounterID: (guide, comment, line)} already in the output; {} when
+    none. `line` is the entry's own line as written, kept verbatim on output;
+    None for an entry spread over several lines."""
     if not os.path.exists(path):
         return {}
     guides = read_portrait_guides(path)
-    comments = {int(m.group(1)): m.group(2) or "" for m in ENTRY_RE.finditer(read_text(path))}
-    return {eid: (guide, comments.get(eid, "")) for eid, guide in guides.items()}
+    found = {int(m.group(1)): (m.group(2) or "", m.group(0).rstrip(" \t\r"))
+             for m in ENTRY_RE.finditer(read_text(path))}
+    return {eid: (guide,) + found.get(eid, ("", None)) for eid, guide in guides.items()}
+
+
+def is_override(entry):
+    """Whether an existing entry is a hand override: "override" in its comment."""
+    return "override" in (entry[1] or "").lower()
 
 
 def render(entries):
-    """The whole file, CRLF, one entry per line in encounterID order."""
+    """The whole file, CRLF, one entry per line in encounterID order.
+
+    An entry carrying its own line (one kept from before) is written as that
+    line, so a hand entry survives exactly as typed, even one missing a field.
+    """
     lines = []
     for eid in sorted(entries):
-        guide, comment = entries[eid]
+        guide, comment, kept = entries[eid]
+        if kept:
+            lines.append(kept)
+            continue
+        missing = [k for k in ("file", "boss", "name", "match") if k not in guide]
+        if missing:
+            sys.exit("the guide for encounter %d has no %s and is not on one line "
+                     "to keep as written -- complete it or put it on one line"
+                     % (eid, ", ".join(missing)))
         line = "\t[%d] = { file = %d, boss = %s, name = %s, match = %s }," % (
             eid, guide["file"], lua_string(guide["boss"]), lua_string(guide["name"]),
             lua_string(guide["match"]))
@@ -163,7 +190,8 @@ def generate(matches_path, out_path):
     with open(matches_path, encoding="utf-8") as fh:
         matches = json.load(fh)
     entries = existing(out_path)
-    fresh = from_matches(matches)
+    fresh = {eid: entry for eid, entry in from_matches(matches).items()
+             if not (eid in entries and is_override(entries[eid]))}
     kept = len(set(entries) - set(fresh))
     entries.update(fresh)
     text = render(entries)

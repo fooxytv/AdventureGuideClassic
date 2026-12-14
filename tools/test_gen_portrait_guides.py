@@ -165,6 +165,32 @@ class GenerateTest(unittest.TestCase):
         self.assertNotIn("an older header", self.text())
         self.assertFalse(self.generate())
 
+    def seed(self, *lines):
+        with open(self.out, "w", newline="", encoding="utf-8") as fh:
+            fh.write(SEED[:SEED.rindex("}\r\n")] + "".join(lines) + "}\r\n")
+
+    def test_a_hand_entry_missing_fields_is_kept_verbatim(self):
+        line = '\t[3500] = { file = 1, boss = "Half Done" }, -- hand, no match yet\r\n'
+        self.seed(line)
+        self.generate()
+        self.assertIn(line, self.text())
+        self.assertFalse(self.generate())
+
+    def test_an_override_survives_even_when_the_matches_cover_it(self):
+        # Bjork is in MATCHES; marked as an override, the hand entry stays.
+        line = ('\t[3412] = { file = 9, boss = "Old", name = "UI-EJ-BOSS-Old", '
+                'match = "model" }, -- Bjork, override: frames him better\r\n')
+        with open(self.out, "w", newline="", encoding="utf-8") as fh:
+            fh.write(SEED.replace(SEED.splitlines(True)[6], line))
+        self.generate()
+        self.assertEqual(mb.read_portrait_guides(self.out)[3412]["boss"], "Old")
+        self.assertIn(line, self.text())
+        self.assertFalse(self.generate())
+
+    def test_the_header_says_how_to_override(self):
+        self.generate()
+        self.assertIn('"override"', self.text()[:self.text().index("PortraitGuides =")])
+
     def test_the_portrait_name_keeps_retails_capitals(self):
         self.assertEqual(gen.portrait_name("interface/encounterjournal/ui-ej-boss-skycapn kragg.blp",
                                            "Skycap'n Kragg"), "UI-EJ-BOSS-Skycapn Kragg")
