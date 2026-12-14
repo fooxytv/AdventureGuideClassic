@@ -128,55 +128,13 @@ local function ItemDisplay(entry)
 	}
 end
 
-local function FindEncounter(instance, bossName)
-	for _, encounter in ipairs(instance) do
-		if encounter.name == bossName then return encounter end
-	end
-	return nil
-end
-
 --[[
 	Land on the boss the item came from with its loot open, which is the same place the
-	search results go. The wishlist only ever stored names, so the instance and the boss
-	are resolved back to their tables here.
+	search results go. The wishlist only ever stored names; UI.ShowEncounter (in
+	ui/EncounterJournal.lua) resolves the instance and the boss back to their tables.
 ]]
 local function GoTo(instanceName, bossName)
-	local instance = InstanceService.GetInstanceByName(instanceName)
-	if not instance then return end
-	PlaySound(SOUNDKIT.IG_SPELLBOOK_OPEN)
-	AdventureGuideNavigationService.Reset()
-	--[[
-		Clicking through leaves the journal showing a dungeon or a raid, so the lit
-		tab has to agree with that rather than still claiming the wishlist, and the
-		instance list behind it has to be the one Home will draw. The nav bar works
-		dungeon-or-raid out from the selection itself, so this only has to match it.
-	]]
-	local isRaid = false
-	for _, raid in ipairs(InstanceService.GetRaids() or { }) do
-		if raid.name == instance.name then
-			isRaid = true
-			break
-		end
-	end
-	AdventureGuideNavigationService.SetInstances(
-			isRaid and InstanceService.GetRaids() or InstanceService.GetDungeons())
-	components.InstanceSelect.SetTitle(isRaid and RAIDS or DUNGEONS)
-	components.EncounterJournalTabs.SelectTab(
-			isRaid and EncounterJournal.raidsTab or EncounterJournal.dungeonsTab)
-	AdventureGuideNavigationService.SetInstance(instance)
-	local encounter = bossName and FindEncounter(instance, bossName)
-	if encounter then
-		AdventureGuideNavigationService.SetEncounter(encounter)
-	end
-	components.EncounterFrame.ShowInstanceInfo(instance)
-	components.NavBar.SetInstance(instance)
-	if encounter then
-		components.NavBar.SetEncounter(encounter.encounterID)
-		components.NavBar.Refresh(AdventureGuideNavigationService.GetEncounterName())
-		if components.Loot and components.Loot.Show then
-			components.Loot.Show()
-		end
-	end
+	UI.ShowEncounter(instanceName, bossName)
 end
 
 --[[

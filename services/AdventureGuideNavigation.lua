@@ -76,10 +76,25 @@ end
 	selected encounter; pass one explicitly to read another boss's table, which is how
 	the pinned-loot filter gathers a whole instance's picks without navigating to each
 	boss in turn.
+
+	The discovery gate asks about the journal's selected instance unless
+	forInstanceName names the one the encounter belongs to. A caller reading a boss
+	outside the journal -- the tracker -- passes it, or a boss already met would read
+	as empty whenever the journal happens to be open on another instance.
 ]]
-function AdventureGuideNavigationService.GetEncounterLoot(forEncounter)
+--[[
+	forDifficulty ("normal"/"heroic") overrides the journal's selected difficulty,
+	for a caller that knows which one the player is actually in.
+]]
+function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInstanceName, forDifficulty)
 	local target = forEncounter or encounter
-	if not AdventureGuideNavigationService.IsEncounterDiscovered(target) then
+	local discovered
+	if forInstanceName then
+		discovered = DiscoveryService.IsDiscovered(forInstanceName, target)
+	else
+		discovered = AdventureGuideNavigationService.IsEncounterDiscovered(target)
+	end
+	if not discovered then
 		return { loot = { }, sharedLoot = { }, rareLoot = { },
 			veryRareLoot = { }, extremelyRareLoot = { } }
 	end
@@ -89,7 +104,9 @@ function AdventureGuideNavigationService.GetEncounterLoot(forEncounter)
 	local isSoD = Compat.IsSoD()
 	local isEra = isClassicClient and not isSoD
 	local isForever = Compat.isForever
-	local difficulty = InstanceService.GetDifficulty and InstanceService.GetDifficulty() or "normal"
+	local difficulty = forDifficulty
+		or (InstanceService.GetDifficulty and InstanceService.GetDifficulty())
+		or "normal"
 	local function ShouldIncludeLootItem(item)
 		if not item.id then
 			return false

@@ -56,6 +56,11 @@ function DiscoveryService.SetEnabled(value)
 	enabled = value and true or false
 	Store()
 	_G.AdventureGuideClassic_UI_Encounters_Refresh = true
+	-- DiscoveryService loads before DungeonTrackerService, so guard a call made
+	-- during load; at runtime it is always there.
+	if DungeonTrackerService then
+		DungeonTrackerService.NotifyChanged()
+	end
 	return enabled
 end
 

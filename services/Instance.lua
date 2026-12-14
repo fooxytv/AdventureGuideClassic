@@ -25,6 +25,8 @@ end
 
 function InstanceService.SetExpansionFilter(filter)
 	SavedVariables.ExpansionFilter = filter
+	-- The filter decides which instances the tracker can find, so redraw it.
+	DungeonTrackerService.NotifyChanged()
 end
 
 function InstanceService.GetDifficulty()
@@ -61,7 +63,12 @@ local function ShouldIncludeOnForever(instance, filterType)
 	return ForeverContentService.HasInstance(instance)
 end
 
-local function ShouldIncludeInstance(instance)
+--[[
+	ignoreUserFilter leaves out the journal's expansion browse filter and keeps only
+	what the client and season allow: what the player can be standing in, as
+	opposed to what the journal is currently browsing.
+]]
+local function ShouldIncludeInstance(instance, ignoreUserFilter)
 	local filterType = instance.seasonFilter or "all"
 
 	--[[
@@ -79,7 +86,7 @@ local function ShouldIncludeInstance(instance)
 
 	local activeSeason = Compat.GetActiveSeason()
 	local isTBC = Compat.isTBC
-	local userFilter = InstanceService.GetExpansionFilter()
+	local userFilter = not ignoreUserFilter and InstanceService.GetExpansionFilter() or nil
 
 	if filterType == "tbc" and not isTBC then
 		return false
@@ -135,6 +142,81 @@ function InstanceService.GetRaids()
 	end
 	table.sort(filteredRaids, ByDisplayName)
 	return filteredRaids
+end
+
+--[[
+	The instance this client shows under that name, and whether it is a raid. Only
+	the filtered lists: on SoD, Blackfathom Deeps, Gnomeregan and The Temple of
+	Atal'hakkar exist both as an Era dungeon and as a SoD raid, and only one of each
+	pair belongs to the client.
+]]
+function InstanceService.FindFilteredInstance(name)
+	if not name then return nil end
+	for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+		if dungeon.name == name then return dungeon, false end
+	end
+	for _, raid in ipairs(InstanceService.GetRaids()) do
+		if raid.name == name then return raid, true end
+	end
+	return nil
+end
+
+--[[
+	GetDungeons and GetRaids without the journal's expansion browse filter: what
+	this client and season have, for kill detection and resets, which are about
+	where the player is rather than what the journal is browsing.
+]]
+local function ClientList(list)
+	local out = { }
+	for _, instance in ipairs(list) do
+		if ShouldIncludeInstance(instance, true) then
+			table.insert(out, instance)
+		end
+	end
+	table.sort(out, ByDisplayName)
+	return out
+end
+
+function InstanceService.GetClientDungeons()
+	return ClientList(dungeons)
+end
+
+function InstanceService.GetClientRaids()
+	return ClientList(raids)
+end
+
+--[[
+	FindFilteredInstance without the journal's expansion browse filter: the instance
+	this client and season have under that name, and whether it is a raid. For
+	where the player is standing, which a TBC player browsing only TBC content is
+	still free to be in The Deadmines. The SoD twins resolve as they do above, since
+	that is the season's rule, not the browse filter's.
+]]
+function InstanceService.FindClientInstance(name)
+	if not name then return nil end
+	for _, dungeon in ipairs(InstanceService.GetClientDungeons()) do
+		if dungeon.name == name then return dungeon, false end
+	end
+	for _, raid in ipairs(InstanceService.GetClientRaids()) do
+		if raid.name == name then return raid, true end
+	end
+	return nil
+end
+
+--[[
+	FindFilteredInstance, falling back to every registered instance for a name the
+	filters hide. The second value says which list it came from.
+]]
+function InstanceService.ResolveInstance(name)
+	local instance, isRaid = InstanceService.FindFilteredInstance(name)
+	if instance then return instance, isRaid end
+	for _, dungeon in ipairs(dungeons) do
+		if dungeon.name == name then return dungeon, false end
+	end
+	for _, raid in ipairs(raids) do
+		if raid.name == name then return raid, true end
+	end
+	return nil
 end
 
 function InstanceService.GetInstanceByName(name)

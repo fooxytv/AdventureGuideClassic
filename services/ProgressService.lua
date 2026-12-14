@@ -189,6 +189,7 @@ function ProgressService.Hydrate()
 	end
 	hydrated = true
 	_G.AdventureGuideClassic_UI_Encounters_Refresh = true
+	DungeonTrackerService.NotifyChanged()
 	return true, count
 end
 

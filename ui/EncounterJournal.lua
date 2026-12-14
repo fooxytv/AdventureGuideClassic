@@ -122,11 +122,15 @@ UI.Add(component)
 
 local initialized = false
 
-function UI.ToggleEncounterJournal()
+local function EnsureInitialized()
     if (not initialized) then
         UI.Init()
         initialized = true
     end
+end
+
+function UI.ToggleEncounterJournal()
+    EnsureInitialized()
 
     local wasHidden = not EncounterJournal:IsShown()
     EncounterJournal:SetShown(not EncounterJournal:IsShown())
@@ -145,6 +149,67 @@ function UI.ToggleEncounterJournal()
                 and (AdventureGuideNavigationService.GetEncounter()
                     or AdventureGuideNavigationService.GetInstance()) then
             components.InfoTabs.ShowSelectedView()
+        end
+    end
+end
+
+local function FindEncounter(instance, bossName)
+    for _, encounter in ipairs(instance) do
+        if encounter.name == bossName then return encounter end
+    end
+    return nil
+end
+
+--[[
+    Land on a boss with its loot open, which is the same place the search results go.
+    Callers only hold names, so the instance and the boss are resolved back to their
+    tables here. A boss name that matches nothing leaves the instance's page showing.
+
+    Safe to call before the journal has ever been opened: it initialises the UI first,
+    and it shows the journal if hidden but never hides it. It does not run the
+    auto-navigate that ToggleEncounterJournal does on open, because that would pick the
+    current instance over the boss asked for.
+
+    Forever bosses carry no encounterID, so the nav bar is given nil for it, exactly as
+    the search results do; the boss is matched by name.
+]]
+function UI.ShowEncounter(instanceName, bossName)
+    -- The filtered lists first: on SoD a name can be both an Era dungeon and a SoD
+    -- raid, and the one this client shows is the one meant.
+    local instance, isRaid = InstanceService.ResolveInstance(instanceName)
+    if not instance then return end
+    EnsureInitialized()
+    -- Showing the journal plays its own open sound in OnShow, so the page-turn
+    -- sound is only for a journal that was already open.
+    if EncounterJournal:IsShown() then
+        PlaySound(SOUNDKIT.IG_SPELLBOOK_OPEN)
+    else
+        EncounterJournal:Show()
+    end
+    AdventureGuideNavigationService.Reset()
+    --[[
+        Clicking through leaves the journal showing a dungeon or a raid, so the lit
+        tab has to agree with that rather than still claiming the wishlist, and the
+        instance list behind it has to be the one Home will draw. The nav bar works
+        dungeon-or-raid out from the selection itself, so this only has to match it.
+    ]]
+    AdventureGuideNavigationService.SetInstances(
+            isRaid and InstanceService.GetRaids() or InstanceService.GetDungeons())
+    components.InstanceSelect.SetTitle(isRaid and RAIDS or DUNGEONS)
+    components.EncounterJournalTabs.SelectTab(
+            isRaid and EncounterJournal.raidsTab or EncounterJournal.dungeonsTab)
+    AdventureGuideNavigationService.SetInstance(instance)
+    local encounter = bossName and FindEncounter(instance, bossName)
+    if encounter then
+        AdventureGuideNavigationService.SetEncounter(encounter)
+    end
+    components.EncounterFrame.ShowInstanceInfo(instance)
+    components.NavBar.SetInstance(instance)
+    if encounter then
+        components.NavBar.SetEncounter(encounter.encounterID)
+        components.NavBar.Refresh(AdventureGuideNavigationService.GetEncounterName())
+        if components.Loot and components.Loot.Show then
+            components.Loot.Show()
         end
     end
 end

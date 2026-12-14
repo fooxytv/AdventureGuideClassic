@@ -758,6 +758,962 @@ PROBE = """
     end
 
     --[[
+        The dungeon tracker's service: which instance the player is in, its bosses in
+        journal order, and the change notification the frame redraws on.
+
+        The Deadmines is used on every client: it is tagged "all", so every filtered
+        list carries it, and its seven bosses are the same everywhere. Defeats go
+        through AGC_MarkDefeated and AGC_ResetInstance, which reach the same
+        EncounterObjectives functions a real kill and a real reset do -- those are the
+        hook points the notification has to fire from.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local trackerChanges = 0
+        DungeonTrackerService.RegisterListener(function()
+            trackerChanges = trackerChanges + 1
+        end)
+        ProgressService.ClearAll()
+
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        out.trackerOutsideIsNil = DungeonTrackerService.GetCurrentInstance() == nil and 1 or 0
+
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        local current = DungeonTrackerService.GetCurrentInstance()
+        out.trackerFindsDeadmines = (current and current.name == "The Deadmines") and 1 or 0
+
+        if current then
+            local before = trackerChanges
+            _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+            out.trackerNotifiesOnKill = trackerChanges > before and 1 or 0
+
+            local rows, defeatedCount, total = DungeonTrackerService.GetRows(current)
+            out.trackerTotal = total
+            out.trackerDefeated = defeatedCount
+            local inOrder = #rows == total and total > 0
+            for i, row in ipairs(rows) do
+                if row.encounter ~= current[i] or row.name ~= current[i].name then
+                    inOrder = false
+                end
+            end
+            out.trackerRowsInOrder = inOrder and 1 or 0
+            out.trackerFirstDefeated = (rows[1] and rows[1].defeated == true) and 1 or 0
+            out.trackerSecondAlive = (rows[2] and rows[2].defeated == false) and 1 or 0
+
+            --[[
+                A listener runs inside the kill handlers, so one that errors must
+                not take the rest of the kill with it, nor the listeners after it.
+                The error still has to reach the client's handler, not vanish.
+            ]]
+            local explode, afterBoom = false, 0
+            DungeonTrackerService.RegisterListener(function()
+                if explode then error("listener blew up") end
+            end)
+            DungeonTrackerService.RegisterListener(function()
+                afterBoom = afterBoom + 1
+            end)
+            local gilnid
+            for _, encounter in ipairs(current) do
+                if encounter.name == "Gilnid" then gilnid = encounter end
+            end
+            explode = true
+            local errorsBefore = #_G.AGC_TEST_ERRORS
+            local killOk = pcall(_G.AGC_MarkDefeated, "The Deadmines", "Gilnid")
+            explode = false
+            out.trackerListenerErrorContained = (killOk and afterBoom == 1
+                and gilnid and gilnid.defeated == 1
+                and ProgressService.IsDefeated("The Deadmines", gilnid)) and 1 or 0
+            out.trackerListenerErrorReported = #_G.AGC_TEST_ERRORS > errorsBefore and 1 or 0
+
+            before = trackerChanges
+            _G.AGC_ResetInstance("The Deadmines")
+            out.trackerNotifiesOnReset = trackerChanges > before and 1 or 0
+            local _, afterReset = DungeonTrackerService.GetRows(current)
+            out.trackerResetClears = afterReset == 0 and 1 or 0
+
+            before = trackerChanges
+            _G.AGC_ResetAllEncounters()
+            out.trackerNotifiesOnResetAll = trackerChanges > before and 1 or 0
+
+            --[[
+                Discovery on, nothing met: the row must hide the boss exactly as the
+                journal list does, while still carrying the real encounter for the
+                click-through. Toggling the mode has to redraw the tracker too.
+            ]]
+            before = trackerChanges
+            DiscoveryService.SetEnabled(true)
+            out.trackerNotifiesOnDiscovery = trackerChanges > before and 1 or 0
+            local hidden = DungeonTrackerService.GetRows(current)[1]
+            out.trackerHidesUndiscovered = (hidden and hidden.name == "???"
+                and hidden.portrait == "Interface/EncounterJournal/UI-EJ-BOSS-Default"
+                and hidden.discovered == false
+                and hidden.encounter.name == "Rhahk'Zor") and 1 or 0
+            DiscoveryService.SetEnabled(false)
+
+            before = trackerChanges
+            ProgressService.Hydrate()
+            out.trackerNotifiesOnHydrate = trackerChanges > before and 1 or 0
+        end
+
+        -- Preview overrides the client's answer, and nil hands it back.
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        local previewed = DungeonTrackerService.GetCurrentInstance()
+        out.trackerPreview = (previewed and previewed.name == "The Deadmines") and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+        out.trackerPreviewCleared = DungeonTrackerService.GetCurrentInstance() == nil and 1 or 0
+
+        -- A mistyped preview must not leave the tracker blind to the real instance.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        local typoFound = DungeonTrackerService.SetPreviewInstance("The Deadmine")
+        local afterTypo = DungeonTrackerService.GetCurrentInstance()
+        out.trackerPreviewTypoClears = (typoFound == false and afterTypo
+            and afterTypo.name == "The Deadmines") and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+
+        -- The expansion filter decides what the tracker can find, so it redraws.
+        local filterWas = SavedVariables.ExpansionFilter
+        local beforeFilter = trackerChanges
+        InstanceService.SetExpansionFilter(InstanceService.GetExpansionFilter())
+        out.trackerNotifiesOnFilter = trackerChanges > beforeFilter and 1 or 0
+        SavedVariables.ExpansionFilter = filterWas
+
+        --[[
+            On SoD, Blackfathom Deeps is both an Era dungeon (restricted) and a SoD
+            raid (exclusive). The journal click-through has to land on the one this
+            client shows: the raid on SoD, the dungeon everywhere else.
+        ]]
+        local bfd, bfdIsRaid = InstanceService.ResolveInstance("Blackfathom Deeps")
+        out.resolveBlackfathom = bfd and (bfdIsRaid and "raid" or "dungeon") or "none"
+
+        -- A Forever-only dungeon: five bosses there, unknown everywhere else.
+        _G.AGC_TEST_INSTANCE = { name = "Alcaz Prison", type = "party" }
+        local alcaz = DungeonTrackerService.GetCurrentInstance()
+        if alcaz then
+            local _, _, alcazTotal = DungeonTrackerService.GetRows(alcaz)
+            out.trackerForeverTotal = alcazTotal
+        else
+            out.trackerForeverTotal = -1
+        end
+
+        out.trackerDefaultsOn = SettingsService.GetDungeonTrackerEnabled() and 1 or 0
+        SettingsService.SetDungeonTrackerPosition({ anchor = "RIGHT", relativeAnchor = "RIGHT", x = -40, y = 10 })
+        local pos = SettingsService.GetDungeonTrackerPosition()
+        out.trackerPositionRoundTrips = (pos and pos.anchor == "RIGHT" and pos.relativeAnchor == "RIGHT"
+            and pos.x == -40 and pos.y == 10) and 1 or 0
+        SettingsService.SetDungeonTrackerPosition(nil)
+        out.trackerPositionClears = SettingsService.GetDungeonTrackerPosition() == nil and 1 or 0
+
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
+        The tracker's run clock: started by the first pull inside the tracked
+        instance, a split recorded per kill, stopped on the last boss, cleared by a
+        reset. The clock is wall-clock seconds, so the stub's GetServerTime is driven
+        by AGC_TEST_NOW and every time below is exact.
+
+        Kills and resets go through AGC_MarkDefeated, AGC_MarkInstanceDefeated,
+        AGC_ResetInstance and AGC_ResetAllEncounters, which reach the same
+        EncounterObjectives functions a real kill and a real reset do.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local savedWas = SavedVariables
+        local charKey = UnitName("player") .. "-" .. GetRealmName()
+        local runChanges = 0
+        DungeonTrackerService.RegisterListener(function()
+            runChanges = runChanges + 1
+        end)
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        out.trackerRunNoneAtFirst = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        -- A pull in the open world starts nothing.
+        _G.AGC_TEST_NOW = 1000
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        out.trackerRunNotInOpenWorld = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        -- Nor does one while previewing: the preview is not where the player is.
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        out.trackerRunNotInPreview = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+
+        -- The first pull inside starts the clock, and redraws.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party" }
+        local before = runChanges
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        local run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStartsOnPull = (run and run.instanceName == "The Deadmines"
+            and run.startedAt == 1000 and run.endedAt == nil
+            and type(run.splits) == "table" and next(run.splits) == nil) and 1 or 0
+        out.trackerRunStartNotifies = runChanges > before and 1 or 0
+
+        -- Every later pull is the same run.
+        _G.AGC_TEST_NOW = 1050
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        local again = DungeonTrackerService.StartRun(deadmines)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStartIdempotent = (run and again == run and run.startedAt == 1000) and 1 or 0
+
+        -- A kill records the time since the pull.
+        _G.AGC_TEST_NOW = 1075
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKillSplit = (run and run.splits["Rhahk'Zor"] == 75) and 1 or 0
+        out.trackerRunLiveAfterFirstKill = (run and run.endedAt == nil) and 1 or 0
+        out.trackerRunElapsed = run and DungeonTrackerService.GetElapsed(run, 1100) or -1
+        out.trackerRunElapsedNoRun = DungeonTrackerService.GetElapsed(nil, 1100)
+
+        --[[
+            /reload: the client hands back what it saved, as a fresh table. Swapping
+            SavedVariables for a deep copy is exactly that, and the run has to carry
+            on from the saved start, not from the reload.
+        ]]
+        local function deepcopy(value)
+            if type(value) ~= "table" then return value end
+            local copy = {}
+            for k, v in pairs(value) do copy[k] = deepcopy(v) end
+            return copy
+        end
+        out.trackerRunPersisted = (SavedVariables.TrackerRuns
+            and SavedVariables.TrackerRuns[charKey]
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"]
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"].startedAt == 1000) and 1 or 0
+        SavedVariables = deepcopy(SavedVariables)
+        local reloaded = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunSurvivesReload = (reloaded and reloaded ~= run
+            and reloaded.startedAt == 1000 and reloaded.endedAt == nil
+            and reloaded.splits["Rhahk'Zor"] == 75) and 1 or 0
+        _G.AGC_TEST_NOW = 1200
+        _G.AGC_MarkDefeated("The Deadmines", "Sneed's Shredder")
+        out.trackerRunKillAfterReload = (SavedVariables.TrackerRuns[charKey]["The Deadmines"]
+            .splits["Sneed's Shredder"] == 200) and 1 or 0
+
+        -- The last boss stops the clock; a boss killed twice keeps its first time.
+        _G.AGC_TEST_NOW = 1600
+        _G.AGC_MarkInstanceDefeated("The Deadmines")
+        run = DungeonTrackerService.GetRun(deadmines)
+        local splitCount = 0
+        for _ in pairs(run and run.splits or {}) do splitCount = splitCount + 1 end
+        out.trackerRunEndsOnLastKill = (run and run.endedAt == 1600) and 1 or 0
+        out.trackerRunSplitCount = splitCount
+        out.trackerRunSplitKept = (run and run.splits["Rhahk'Zor"] == 75) and 1 or 0
+        out.trackerRunElapsedFrozen = run and DungeonTrackerService.GetElapsed(run, 5000) or -1
+
+        -- A pull after the end is not a new run.
+        _G.AGC_TEST_NOW = 1700
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunEndedStays = (run and run.startedAt == 1000 and run.endedAt == 1600) and 1 or 0
+
+        --[[
+            The instance was reset without the reset hook seeing it (the leader reset
+            it while the player was outside): every tick is gone but the old run is
+            still saved. A fresh pull is a new run, not the old one carrying on.
+        ]]
+        for _, encounter in ipairs(deadmines) do
+            if type(encounter) == "table" then encounter.defeated = 0 end
+        end
+        _G.AGC_TEST_NOW = 1800
+        before = runChanges
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStaleRestarts = (run and run.startedAt == 1800 and run.endedAt == nil
+            and next(run.splits) == nil and runChanges > before) and 1 or 0
+
+        -- A live run with a split, ticks cleared the same way: also stale.
+        _G.AGC_TEST_NOW = 1850
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        for _, encounter in ipairs(deadmines) do
+            if type(encounter) == "table" then encounter.defeated = 0 end
+        end
+        _G.AGC_TEST_NOW = 1900
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunStaleLiveRestarts = (run and run.startedAt == 1900
+            and next(run.splits) == nil) and 1 or 0
+
+        -- Resetting the instance clears the run, in memory and saved, and redraws.
+        before = runChanges
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerRunResetClears = (DungeonTrackerService.GetRun(deadmines) == nil
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == nil) and 1 or 0
+        out.trackerRunResetNotifies = runChanges > before and 1 or 0
+
+        -- A pull with no kill yet, then a reset: still cleared.
+        _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        before = runChanges
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerRunResetClearsUnkilled = (DungeonTrackerService.GetRun(deadmines) == nil
+            and runChanges > before) and 1 or 0
+
+        -- A kill with no pull before it (a one-shot) starts the run at the kill.
+        _G.AGC_TEST_NOW = 2000
+        local killOk = pcall(_G.AGC_MarkDefeated, "The Deadmines", "Gilnid")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKillBeforeStart = (killOk and run and run.startedAt == 2000
+            and run.splits["Gilnid"] == 0 and run.endedAt == nil) and 1 or 0
+
+        -- A run in another instance replaces this one.
+        local other
+        for _, candidate in ipairs(InstanceService.GetDungeons()) do
+            if candidate.name ~= "The Deadmines" and candidate[1] then
+                other = candidate
+                break
+            end
+        end
+        if other then
+            DungeonTrackerService.StartRun(other)
+            out.trackerRunOtherDiscards = (DungeonTrackerService.GetRun(deadmines) == nil
+                and DungeonTrackerService.GetRun(other) ~= nil
+                and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == nil) and 1 or 0
+            _G.AGC_ResetAllEncounters()
+            out.trackerRunResetAllClears = DungeonTrackerService.GetRun(other) == nil and 1 or 0
+        else
+            out.trackerRunOtherDiscards = 0
+            out.trackerRunResetAllClears = 0
+        end
+
+        DungeonTrackerService.StartRun(deadmines)
+        DungeonTrackerService.ClearRun(nil)
+        out.trackerRunClearAll = DungeonTrackerService.GetRun(deadmines) == nil and 1 or 0
+
+        --[[
+            A run begun before SavedVariables is bound must survive the binding,
+            not be replaced by whatever was saved last session.
+        ]]
+        local bound = deepcopy(SavedVariables)
+        bound.TrackerRuns = { [charKey] = { ["Stale Place"] = { startedAt = 1, splits = {} } } }
+        SavedVariables = nil
+        _G.AGC_TEST_NOW = 2500
+        DungeonTrackerService.StartRun(deadmines)
+        SavedVariables = bound
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunKeptAcrossBind = (run and run.startedAt == 2500
+            and DungeonTrackerService.GetRun("Stale Place") == nil
+            and SavedVariables.TrackerRuns[charKey]["The Deadmines"] == run) and 1 or 0
+        DungeonTrackerService.ClearRun(nil)
+
+        -- The /run helper starts the clock for the previewed instance, no pull.
+        _G.AGC_TEST_INSTANCE = { name = "Elwynn Forest", type = "none" }
+        _G.AGC_TEST_NOW = 3000
+        local outsideOk = pcall(_G.AGC_StartTrackerRun)
+        out.trackerRunHelperOutsideSafe = (outsideOk
+            and DungeonTrackerService.GetRun(deadmines) == nil) and 1 or 0
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        _G.AGC_StartTrackerRun()
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunHelperStarts = (run and run.startedAt == 3000) and 1 or 0
+        DungeonTrackerService.SetPreviewInstance(nil)
+        DungeonTrackerService.ClearRun(nil)
+
+        out.trackerFormat0 = DungeonTrackerService.FormatTime(0)
+        out.trackerFormat75 = DungeonTrackerService.FormatTime(75)
+        out.trackerFormat3725 = DungeonTrackerService.FormatTime(3725)
+        out.trackerFormatNegative = DungeonTrackerService.FormatTime(-5)
+        out.trackerFormatFraction = DungeonTrackerService.FormatTime(59.9)
+
+        out.trackerTimerDefaultsOn = SettingsService.GetDungeonTrackerTimerEnabled() and 1 or 0
+        SettingsService.SetDungeonTrackerTimerEnabled(false)
+        local timerOff = SettingsService.GetDungeonTrackerTimerEnabled()
+        SettingsService.SetDungeonTrackerTimerEnabled("yes")
+        local timerOn = SettingsService.GetDungeonTrackerTimerEnabled()
+        out.trackerTimerSettingCoerces = (timerOff == false and timerOn == true) and 1 or 0
+        SettingsService.SetDungeonTrackerTimerEnabled(true)
+
+        -- Style: a known value round-trips, anything else reads as journal.
+        local styles = { SettingsService.GetDungeonTrackerStyle() }
+        for _, value in ipairs({ "quest", "window", "fancy", 7, "journal" }) do
+            SettingsService.SetDungeonTrackerStyle(value)
+            styles[#styles + 1] = SettingsService.GetDungeonTrackerStyle()
+        end
+        SavedVariables.Settings.DungeonTrackerStyle = { }
+        styles[#styles + 1] = SettingsService.GetDungeonTrackerStyle()
+        out.trackerStyleSetting = table.concat(styles, ",")
+        SettingsService.SetDungeonTrackerStyle("journal")
+
+        --[[
+            AGC_SimulateKill runs a real kill's whole sequence. The toast manager is
+            ui/ and not loaded here, so a recording stand-in takes its place; the
+            stub's GetTime never moves, so a second kill of the same boss is inside
+            the debounce window, and must still be recorded while not toasted.
+        ]]
+        local toasts = { }
+        _G.AdventureGuideClassicEventToastManager = {
+            ShowEncounterDefeatedToast = function(_, name) toasts[#toasts + 1] = name end,
+        }
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = 4000
+        DungeonTrackerService.StartRun(deadmines)
+        local sneed
+        for _, encounter in ipairs(deadmines) do
+            if encounter.name == "Sneed's Shredder" then sneed = encounter end
+        end
+        _G.AGC_TEST_NOW = 4030
+        _G.AdventureGuideClassic_UI_Encounters_Refresh = nil
+        before = runChanges
+        local simOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Sneed's Shredder")
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerSimulateKillRecords = (simOk and sneed and sneed.defeated == 1
+            and ProgressService.IsDefeated("The Deadmines", sneed)
+            and run and run.splits["Sneed's Shredder"] == 30
+            and runChanges > before
+            and _G.AdventureGuideClassic_UI_Encounters_Refresh == true) and 1 or 0
+        out.trackerSimulateKillToasts = table.concat(toasts, ",")
+
+        _G.AGC_ResetInstance("The Deadmines")
+        local againOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Sneed's Shredder")
+        out.trackerSimulateKillDebounced = (againOk and #toasts == 1
+            and sneed.defeated == 1) and 1 or 0
+
+        local usageOk = pcall(_G.AGC_SimulateKill, "The Deadmines")
+        local unknownOk = pcall(_G.AGC_SimulateKill, "The Deadmines", "Nobody")
+        local _, defeatedAfter = DungeonTrackerService.GetRows(deadmines)
+        out.trackerSimulateKillBadArgs = (usageOk and unknownOk and #toasts == 1
+            and defeatedAfter == 1) and 1 or 0
+        _G.AdventureGuideClassicEventToastManager = nil
+        ProgressService.ClearAll()
+        _G.AGC_ResetAllEncounters()
+
+        --[[
+            The tracker tooltip's wishlist items: the boss's filtered loot joined
+            with the wishlist on item ID. Rhahk'Zor drops 872 (tagged classic) and
+            5187 (tagged tbc), so which one shows is the client's loot filter at
+            work. The sourceBoss given here is deliberately wrong: the join is on
+            the ID. The stub's GetItemInfo knows nothing, so names come from the
+            stored entry, then the stored link, then the ID.
+        ]]
+        local bossNamed = { }
+        for _, encounter in ipairs(deadmines) do bossNamed[encounter.name] = encounter end
+        local function wishIds(items)
+            local ids = { }
+            for _, item in ipairs(items) do ids[#ids + 1] = tostring(item.itemID) end
+            return table.concat(ids, ",")
+        end
+        WishlistService.ClearAll()
+        WishlistService.AddItem(872, "link872", "Item 872", "Unknown", "The Deadmines")
+        WishlistService.AddItem(5187, "link5187", "Item 5187", "Unknown", "The Deadmines")
+        WishlistService.AddItem(5194, "link5194", "Item 5194", "Cookie", "The Deadmines")
+        WishlistService.AddItem(5199, nil, nil, "Gilnid", "The Deadmines")
+        WishlistService.AddItem(1156, "|cff0070dd|Hitem:1156::::|h[Lavishly Jeweled Ring]|h|r",
+            "Unknown", "Gilnid", "The Deadmines")
+        WishlistService.AddItem(5201, "link5201", "Item 5201", "Captain Greenskin", "Elsewhere")
+
+        out.trackerWishlistFiltered = wishIds(
+            DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Rhahk'Zor"]))
+        local sneedItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Sneed's Shredder"])
+        local first = sneedItems[1]
+        out.trackerWishlistOneBoss = (#sneedItems == 1 and first and first.itemID == 5194
+            and first.name == "Item 5194" and first.link == "link5194"
+            and first.quality == nil and first.obtained == false) and 1 or 0
+        local gilnidItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Gilnid"])
+        out.trackerWishlistNames = (gilnidItems[1] and gilnidItems[1].name or "nil")
+            .. "|" .. (gilnidItems[2] and gilnidItems[2].name or "nil")
+        out.trackerWishlistByName = #DungeonTrackerService.GetWishlistItems("The Deadmines",
+            bossNamed["Captain Greenskin"])
+        out.trackerWishlistNoneForBoss = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Edwin VanCleef"])
+        WishlistService.GetWishlist()[5194].obtainedDate = 1
+        sneedItems = DungeonTrackerService.GetWishlistItems(deadmines, bossNamed["Sneed's Shredder"])
+        out.trackerWishlistObtained = (#sneedItems == 1 and sneedItems[1].obtained == true) and 1 or 0
+
+        --[[
+            Discovery on: nothing for a boss not yet met. Once met, the items show
+            even with the journal open on another instance, whose discovery state
+            GetEncounterLoot would otherwise have asked about.
+        ]]
+        local navWas = AdventureGuideNavigationService.GetInstance()
+        DiscoveryService.SetEnabled(true)
+        ProgressService.ClearAll()
+        out.trackerWishlistHidesUndiscovered = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Sneed's Shredder"])
+        ProgressService.MarkDefeated("The Deadmines", bossNamed["Sneed's Shredder"])
+        for _, candidate in ipairs(InstanceService.GetDungeons()) do
+            if candidate.name ~= "The Deadmines" then
+                AdventureGuideNavigationService.SetInstance(candidate)
+                break
+            end
+        end
+        out.trackerWishlistIgnoresJournalInstance = #DungeonTrackerService.GetWishlistItems(deadmines,
+            bossNamed["Sneed's Shredder"])
+        AdventureGuideNavigationService.SetInstance(navWas)
+        DiscoveryService.SetEnabled(false)
+        ProgressService.ClearAll()
+        WishlistService.ClearAll()
+
+        --[[
+            The kill signal the tracker's defeat animation reads. It must fire for a
+            boss that has just died, once per death however many detection events
+            report it, and never for marks that are not a death happening now: the
+            bulk helper and the login hydrate.
+        ]]
+        _G.AGC_ResetAllEncounters()
+        local function killId()
+            local kill = DungeonTrackerService.GetLastKill()
+            return kill and kill.id or 0
+        end
+        local id0 = killId()
+        _G.AGC_SimulateKill("The Deadmines", "Gilnid")
+        local kill = DungeonTrackerService.GetLastKill()
+        out.trackerKillSignalFires = (kill and kill.id == id0 + 1
+            and kill.instanceName == "The Deadmines" and kill.bossName == "Gilnid"
+            and kill.at == GetTime()) and 1 or 0
+        _G.AGC_SimulateKill("The Deadmines", "Gilnid")
+        out.trackerKillSignalOncePerDeath = (killId() == id0 + 1) and 1 or 0
+        _G.AGC_MarkDefeated("The Deadmines", "Cookie")
+        out.trackerKillSignalSingleMark = (killId() == id0 + 2) and 1 or 0
+        _G.AGC_ResetInstance("The Deadmines")
+        _G.AGC_MarkInstanceDefeated("The Deadmines")
+        local _, bulkDefeated = DungeonTrackerService.GetRows(deadmines)
+        out.trackerKillSignalNotBulk = (bulkDefeated == 7 and killId() == id0 + 2) and 1 or 0
+        for _, encounter in ipairs(deadmines) do encounter.defeated = 0 end
+        ProgressService.Hydrate()
+        local _, hydrated = DungeonTrackerService.GetRows(deadmines)
+        out.trackerKillSignalNotHydrate = (hydrated == 7 and killId() == id0 + 2) and 1 or 0
+        _G.AGC_ResetAllEncounters()
+
+        SavedVariables = savedWas
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
+        Walking back into a dungeon you have fully cleared is a new run: the first
+        pull clears the ticks and restarts the clock. Only on entering from
+        outside -- a /reload inside is the same run -- and never for a raid, whose
+        ticks follow the real lockout, nor a partial clear, nor a preview.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local OUTSIDE = { name = "Elwynn Forest", type = "none" }
+        local DM = { name = "The Deadmines", type = "party" }
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        local function go(where, initialLogin, reloading)
+            _G.AGC_TEST_INSTANCE = where
+            _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
+        end
+        local function pull(now)
+            _G.AGC_TEST_NOW = now
+            _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        end
+        local function ticks(instance)
+            local n = 0
+            for _, encounter in ipairs(instance) do
+                if type(encounter) == "table" and encounter.defeated == 1 then n = n + 1 end
+            end
+            return n
+        end
+        local function clearAll(instance, now)
+            _G.AGC_TEST_NOW = now
+            for _, encounter in ipairs(instance) do
+                if type(encounter) == "table" and encounter.name then
+                    _G.AGC_MarkDefeated(instance.name, encounter.name)
+                end
+            end
+        end
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+        go(OUTSIDE, true)
+
+        -- Enter, clear it all, leave, come back, pull: a fresh run.
+        go(DM)
+        pull(10000)
+        clearAll(deadmines, 10100)
+        local run = DungeonTrackerService.GetRun(deadmines)
+        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == 7
+        go(OUTSIDE)
+        go(DM)
+        local kill = DungeonTrackerService.GetLastKill()
+        local killId = kill and kill.id
+        pull(20000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        kill = DungeonTrackerService.GetLastKill()
+        out.trackerFreshOnReentry = (setUp and ticks(deadmines) == 0
+            and not ProgressService.IsDefeated("The Deadmines", deadmines[1])
+            and run and run.startedAt == 20000 and run.endedAt == nil
+            and next(run.splits) == nil) and 1 or 0
+        out.trackerFreshAnnouncesNoKill = ((kill and kill.id) == killId) and 1 or 0
+
+        -- The pulls after that are the same new run.
+        _G.AGC_TEST_NOW = 20060
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        pull(20070)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshRunContinues = (run and run.startedAt == 20000
+            and run.splits["Rhahk'Zor"] == 60 and ticks(deadmines) == 1) and 1 or 0
+
+        --[[
+            A /reload inside a cleared dungeon is not entering it, whatever was
+            remembered before: a real reload forgets the previous location, so the
+            remembered "outside" here stands in for the worst case.
+        ]]
+        clearAll(deadmines, 20100)
+        go(OUTSIDE)
+        go(DM, false, true)
+        pull(21000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnReload = (ticks(deadmines) == 7 and run
+            and run.startedAt == 20000 and run.endedAt == 20100) and 1 or 0
+
+        -- Logging in inside one is.
+        go(DM, true, false)
+        pull(22000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshOnLogin = (ticks(deadmines) == 0 and run
+            and run.startedAt == 22000) and 1 or 0
+
+        -- A partial clear is a run to come back to, not a new one.
+        _G.AGC_TEST_NOW = 22050
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        go(DM)
+        pull(23000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnPartial = (ticks(deadmines) == 1 and run
+            and run.startedAt == 22000 and run.splits["Rhahk'Zor"] == 50) and 1 or 0
+
+        -- Previewing is never where the player is.
+        clearAll(deadmines, 23100)
+        go(OUTSIDE)
+        go(DM)
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        pull(24000)
+        DungeonTrackerService.SetPreviewInstance(nil)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotInPreview = (ticks(deadmines) == 7 and run
+            and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
+        go(OUTSIDE)
+
+        -- An ended run with a boss no longer ticked is not a full clear.
+        deadmines[7].defeated = 0
+        go(DM)
+        pull(25000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == 6 and run
+            and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
+        go(OUTSIDE)
+
+        -- Every boss ticked but the run still live, or no run at all: left alone.
+        deadmines[7].defeated = 1
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_TEST_NOW = 26000
+        DungeonTrackerService.StartRun(deadmines)
+        go(DM)
+        pull(26100)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotForLiveRun = (ticks(deadmines) == 7 and run
+            and run.startedAt == 26000 and run.endedAt == nil) and 1 or 0
+        go(OUTSIDE)
+        DungeonTrackerService.ClearRun(nil)
+        go(DM)
+        pull(27000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotWithoutRun = (ticks(deadmines) == 7 and run
+            and run.startedAt == 27000) and 1 or 0
+        go(OUTSIDE)
+
+        -- A raid's ticks are the real lockout: re-entering a cleared one changes nothing.
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            local found = InstanceService.FindFilteredInstance(candidate.name)
+            if found == candidate and candidate[1] then
+                raid = candidate
+                break
+            end
+        end
+        if raid then
+            local RAID = { name = raid.name, type = "raid" }
+            go(RAID)
+            pull(30000)
+            clearAll(raid, 30100)
+            go(OUTSIDE)
+            go(RAID)
+            pull(31000)
+            run = DungeonTrackerService.GetRun(raid)
+            local raidTotal = 0
+            for _, encounter in ipairs(raid) do
+                if type(encounter) == "table" and encounter.name then raidTotal = raidTotal + 1 end
+            end
+            out.trackerFreshNotForRaid = (raidTotal > 0 and ticks(raid) == raidTotal and run
+                and run.startedAt == 30000 and run.endedAt == 30100) and 1 or 0
+            go(OUTSIDE)
+        else
+            -- Forever lists no raids.
+            out.trackerFreshNotForRaid = -1
+        end
+
+        -- Nor anything the client calls a raid, whichever list it came from.
+        local DM_AS_RAID = { name = "The Deadmines", type = "raid" }
+        go(DM_AS_RAID)
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetInstance("The Deadmines")
+        pull(40000)
+        clearAll(deadmines, 40100)
+        go(OUTSIDE)
+        go(DM_AS_RAID)
+        pull(41000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotForRaidType = (ticks(deadmines) == 7 and run
+            and run.startedAt == 40000 and run.endedAt == 40100) and 1 or 0
+        go(OUTSIDE)
+
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetAllEncounters()
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
+        Review round: rare spawns do not hold a run open, a run left overnight is
+        dropped on the way back in, a corpse run is not a fresh entry, the tracker
+        ignores the journal's expansion browse filter, and the wishlist tooltip
+        uses the difficulty the player is actually in.
+    ]]
+    do
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        local nowWas = _G.AGC_TEST_NOW
+        local filterWas = SavedVariables.ExpansionFilter
+        local difficultyWas = SavedVariables.Difficulty
+        local OUTSIDE = { name = "Elwynn Forest", type = "none" }
+        local DM = { name = "The Deadmines", type = "party" }
+        local DM_AS_RAID = { name = "The Deadmines", type = "raid" }
+        local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        local runChanges = 0
+        DungeonTrackerService.RegisterListener(function() runChanges = runChanges + 1 end)
+        local function go(where, initialLogin, reloading)
+            _G.AGC_TEST_INSTANCE = where
+            _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
+        end
+        local function pull(now)
+            _G.AGC_TEST_NOW = now
+            _G.__FireEvent("PLAYER_REGEN_DISABLED")
+        end
+        local function ticks()
+            local n = 0
+            for _, encounter in ipairs(deadmines) do
+                if type(encounter) == "table" and encounter.defeated == 1 then n = n + 1 end
+            end
+            return n
+        end
+        local function fresh()
+            DungeonTrackerService.ClearRun(nil)
+            _G.AGC_ResetInstance("The Deadmines")
+            go(OUTSIDE, true)
+        end
+        DiscoveryService.SetEnabled(false)
+        ProgressService.ClearAll()
+
+        --[[
+            A rare spawn is not required: Cookie made "Rare Elite", the six others
+            down ends the run, and re-entering then counts as a full clear.
+        ]]
+        local cookie = deadmines[7]
+        local cookieClass = cookie.classification
+        cookie.classification = "Rare Elite"
+        fresh()
+        go(DM)
+        pull(50000)
+        _G.AGC_TEST_NOW = 50100
+        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        local run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRunEndsWithoutRares = (cookie.defeated ~= 1 and run
+            and run.endedAt == 50100) and 1 or 0
+        go(OUTSIDE)
+        go(DM)
+        pull(51000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshWithoutRares = (ticks() == 0 and run and run.startedAt == 51000) and 1 or 0
+        -- Spelled any case, and a missing classification is required.
+        cookie.classification = nil
+        fresh()
+        go(DM)
+        pull(52000)
+        _G.AGC_TEST_NOW = 52100
+        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        run = DungeonTrackerService.GetRun(deadmines)
+        local unclassifiedRequired = run and run.endedAt == nil
+        cookie.classification = "rare elite"
+        _G.AGC_MarkDefeated("The Deadmines", deadmines[1].name)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerRareMatchRules = (unclassifiedRequired and run
+            and run.endedAt == 52100) and 1 or 0
+        cookie.classification = cookieClass
+
+        --[[
+            A run left live overnight: on the way back in the run goes, the ticks
+            stay, and the next pull starts a fresh clock. Under four hours, kept.
+        ]]
+        local HOURS4 = 4 * 3600
+        fresh()
+        go(DM)
+        pull(60000)
+        _G.AGC_TEST_NOW = 60100
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 60000 + HOURS4 - 10
+        go(DM)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleKeepsRecent = (run and run.startedAt == 60000) and 1 or 0
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 60000 + HOURS4 + 1
+        local before = runChanges
+        go(DM)
+        out.trackerStaleDropsRun = (DungeonTrackerService.GetRun(deadmines) == nil
+            and ticks() == 1 and runChanges > before) and 1 or 0
+        pull(80000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleNextPullFresh = (run and run.startedAt == 80000 and ticks() == 1) and 1 or 0
+
+        -- Dungeons only: a raid night runs long, and its run is kept across re-entry.
+        fresh()
+        go(DM_AS_RAID)
+        pull(90000)
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 90000 + HOURS4 + 1
+        go(DM_AS_RAID)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleKeepsRaidRun = (run and run.startedAt == 90000) and 1 or 0
+        go(OUTSIDE)
+
+        -- An old full clear is still the fresh-run reset's to handle on the pull.
+        fresh()
+        go(DM)
+        pull(100000)
+        _G.AGC_TEST_NOW = 100100
+        for _, encounter in ipairs(deadmines) do _G.AGC_MarkDefeated("The Deadmines", encounter.name) end
+        go(OUTSIDE)
+        _G.AGC_TEST_NOW = 100000 + HOURS4 + 1
+        go(DM)
+        pull(120000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleLeavesFreshReset = (ticks() == 0 and run
+            and run.startedAt == 120000) and 1 or 0
+
+        --[[
+            A corpse run is not a fresh entry: walking back in as a ghost neither
+            clears a full clear's ticks nor drops an old clock.
+        ]]
+        fresh()
+        go(DM)
+        pull(130000)
+        _G.AGC_TEST_NOW = 130100
+        for _, encounter in ipairs(deadmines) do _G.AGC_MarkDefeated("The Deadmines", encounter.name) end
+        go(OUTSIDE)
+        _G.AGC_TEST_DEAD = true
+        _G.AGC_TEST_NOW = 130000 + HOURS4 + 1
+        go(DM)
+        local runAfterGhost = DungeonTrackerService.GetRun(deadmines)
+        _G.AGC_TEST_DEAD = false
+        pull(150000)
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerFreshNotOnCorpseRun = (ticks() == 7 and run and run.startedAt == 130000
+            and runAfterGhost and runAfterGhost.startedAt == 130000) and 1 or 0
+        go(OUTSIDE)
+        -- A long partial run, died, ran back: still the same clock.
+        fresh()
+        go(DM)
+        pull(160000)
+        _G.AGC_TEST_NOW = 160100
+        _G.AGC_MarkDefeated("The Deadmines", "Rhahk'Zor")
+        go(OUTSIDE)
+        _G.AGC_TEST_DEAD = true
+        _G.AGC_TEST_NOW = 160000 + HOURS4 + 1
+        go(DM)
+        _G.AGC_TEST_DEAD = false
+        run = DungeonTrackerService.GetRun(deadmines)
+        out.trackerStaleNotOnCorpseRun = (run and run.startedAt == 160000) and 1 or 0
+        go(OUTSIDE)
+
+        -- The journal's expansion browse filter does not hide where the player is.
+        fresh()
+        SavedVariables.ExpansionFilter = "tbc"
+        _G.AGC_TEST_INSTANCE = DM
+        local found = DungeonTrackerService.GetCurrentInstance()
+        out.trackerIgnoresBrowseFilter = (found and found.name == "The Deadmines") and 1 or 0
+        --[[
+            Nor does it hide the kills: ENCOUNTER_END (through the NPC lookup) and
+            the helper both tick and record a split, and a reset clears the ticks.
+        ]]
+        pull(170000)
+        _G.AGC_TEST_NOW = 170030
+        _G.__FireEvent("ENCOUNTER_END", 0, "Rhahk'Zor", 1, 5, 1)
+        _G.AGC_TEST_NOW = 170045
+        _G.AGC_MarkDefeated("The Deadmines", "Gilnid")
+        run = DungeonTrackerService.GetRun(deadmines)
+        local rhahkTicked, gilnidTicked
+        for _, encounter in ipairs(deadmines) do
+            if encounter.name == "Rhahk'Zor" then rhahkTicked = encounter.defeated == 1 end
+            if encounter.name == "Gilnid" then gilnidTicked = encounter.defeated == 1 end
+        end
+        out.trackerKillsIgnoreBrowseFilter = (rhahkTicked and gilnidTicked and run
+            and run.splits["Rhahk'Zor"] == 30 and run.splits["Gilnid"] == 45) and 1 or 0
+        deadmines[1].defeated = 1 -- so the reset has something to clear either way
+        _G.AGC_ResetInstance("The Deadmines")
+        out.trackerResetIgnoresBrowseFilter = (ticks() == 0
+            and DungeonTrackerService.GetRun(deadmines) == nil) and 1 or 0
+        SavedVariables.ExpansionFilter = filterWas
+        out.trackerClientLookupMatchesFiltered = (InstanceService.FindClientInstance("Blackfathom Deeps")
+            == InstanceService.FindFilteredInstance("Blackfathom Deeps")) and 1 or 0
+
+        --[[
+            The tooltip's wishlist: inside, the client's difficulty decides the TBC
+            heroic/normal items; previewing, the journal's. Rhahk'Zor's loot is
+            doctored with one of each and put back.
+        ]]
+        local rhahk = deadmines[1]
+        local lootWas = rhahk.loot
+        local doctored = { }
+        for _, item in ipairs(lootWas or { }) do doctored[#doctored + 1] = item end
+        doctored[#doctored + 1] = { id = 90001, filter = "tbc", difficulty = "heroic" }
+        doctored[#doctored + 1] = { id = 90002, filter = "tbc", difficulty = "normal" }
+        rhahk.loot = doctored
+        WishlistService.ClearAll()
+        WishlistService.AddItem(90001, "link90001", "Item 90001", "Rhahk'Zor", "The Deadmines")
+        WishlistService.AddItem(90002, "link90002", "Item 90002", "Rhahk'Zor", "The Deadmines")
+        local function wishIds()
+            local ids = { }
+            for _, item in ipairs(DungeonTrackerService.GetWishlistItems(deadmines, rhahk)) do
+                ids[#ids + 1] = tostring(item.itemID)
+            end
+            return table.concat(ids, ",")
+        end
+        SavedVariables.Difficulty = "normal"
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 2 }
+        out.trackerWishlistRealHeroic = wishIds()
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 1 }
+        SavedVariables.Difficulty = "heroic"
+        out.trackerWishlistRealNormal = wishIds()
+        -- Previewing while really in a heroic: the journal's normal still wins.
+        _G.AGC_TEST_INSTANCE = { name = "The Deadmines", type = "party", difficultyID = 2 }
+        SavedVariables.Difficulty = "normal"
+        DungeonTrackerService.SetPreviewInstance("The Deadmines")
+        out.trackerWishlistPreviewJournal = wishIds()
+        DungeonTrackerService.SetPreviewInstance(nil)
+        rhahk.loot = lootWas
+        WishlistService.ClearAll()
+
+        SavedVariables.Difficulty = difficultyWas
+        DungeonTrackerService.ClearRun(nil)
+        _G.AGC_ResetAllEncounters()
+        _G.AGC_TEST_NOW = nowWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
+
+    --[[
         The suggestion ranking.
 
         Two real instances are doctored and put back, rather than named, because
@@ -1357,10 +2313,124 @@ PROBE = """
 
 """
 
+# The dungeon tracker reads The Deadmines on every client, so its verdicts are the
+# same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
+# set per client below.
+TRACKER_EXPECTED = {
+    "trackerOutsideIsNil": 1,
+    "trackerFindsDeadmines": 1,
+    "trackerNotifiesOnKill": 1,
+    "trackerTotal": 7,
+    "trackerDefeated": 1,
+    "trackerRowsInOrder": 1,
+    "trackerFirstDefeated": 1,
+    "trackerSecondAlive": 1,
+    "trackerListenerErrorContained": 1,
+    "trackerListenerErrorReported": 1,
+    "trackerNotifiesOnDiscovery": 1,
+    "trackerHidesUndiscovered": 1,
+    "trackerNotifiesOnReset": 1,
+    "trackerResetClears": 1,
+    "trackerNotifiesOnResetAll": 1,
+    "trackerNotifiesOnHydrate": 1,
+    "trackerPreview": 1,
+    "trackerPreviewCleared": 1,
+    "trackerPreviewTypoClears": 1,
+    "trackerNotifiesOnFilter": 1,
+    "trackerDefaultsOn": 1,
+    "trackerPositionRoundTrips": 1,
+    "trackerPositionClears": 1,
+    "trackerRunNoneAtFirst": 1,
+    "trackerRunNotInOpenWorld": 1,
+    "trackerRunNotInPreview": 1,
+    "trackerRunStartsOnPull": 1,
+    "trackerRunStartNotifies": 1,
+    "trackerRunStartIdempotent": 1,
+    "trackerRunKillSplit": 1,
+    "trackerRunLiveAfterFirstKill": 1,
+    "trackerRunElapsed": 100,
+    "trackerRunElapsedNoRun": 0,
+    "trackerRunPersisted": 1,
+    "trackerRunSurvivesReload": 1,
+    "trackerRunKillAfterReload": 1,
+    "trackerRunEndsOnLastKill": 1,
+    "trackerRunSplitCount": 7,
+    "trackerRunSplitKept": 1,
+    "trackerRunElapsedFrozen": 600,
+    "trackerRunEndedStays": 1,
+    "trackerRunStaleRestarts": 1,
+    "trackerRunStaleLiveRestarts": 1,
+    "trackerRunKeptAcrossBind": 1,
+    "trackerRunResetClears": 1,
+    "trackerRunResetNotifies": 1,
+    "trackerRunResetClearsUnkilled": 1,
+    "trackerRunKillBeforeStart": 1,
+    "trackerRunOtherDiscards": 1,
+    "trackerRunResetAllClears": 1,
+    "trackerRunClearAll": 1,
+    "trackerRunHelperOutsideSafe": 1,
+    "trackerRunHelperStarts": 1,
+    "trackerFormat0": "0:00",
+    "trackerFormat75": "1:15",
+    "trackerFormat3725": "1:02:05",
+    "trackerFormatNegative": "0:00",
+    "trackerFormatFraction": "0:59",
+    "trackerTimerDefaultsOn": 1,
+    "trackerTimerSettingCoerces": 1,
+    "trackerFreshOnReentry": 1,
+    "trackerFreshAnnouncesNoKill": 1,
+    "trackerFreshRunContinues": 1,
+    "trackerFreshNotOnReload": 1,
+    "trackerFreshOnLogin": 1,
+    "trackerFreshNotOnPartial": 1,
+    "trackerFreshNotInPreview": 1,
+    "trackerFreshNotForRaid": 1,
+    "trackerFreshNotForRaidType": 1,
+    "trackerFreshNeedsEveryTick": 1,
+    "trackerFreshNotForLiveRun": 1,
+    "trackerFreshNotWithoutRun": 1,
+    "trackerRunEndsWithoutRares": 1,
+    "trackerFreshWithoutRares": 1,
+    "trackerRareMatchRules": 1,
+    "trackerStaleKeepsRecent": 1,
+    "trackerStaleDropsRun": 1,
+    "trackerStaleNextPullFresh": 1,
+    "trackerStaleKeepsRaidRun": 1,
+    "trackerKillsIgnoreBrowseFilter": 1,
+    "trackerResetIgnoresBrowseFilter": 1,
+    "trackerStaleLeavesFreshReset": 1,
+    "trackerFreshNotOnCorpseRun": 1,
+    "trackerStaleNotOnCorpseRun": 1,
+    "trackerIgnoresBrowseFilter": 1,
+    "trackerClientLookupMatchesFiltered": 1,
+    # TBC-tagged test items, so only the TBC client shows any (overridden there).
+    "trackerWishlistRealHeroic": "",
+    "trackerWishlistRealNormal": "",
+    "trackerWishlistPreviewJournal": "",
+    "trackerStyleSetting": "journal,quest,window,journal,journal,journal,journal",
+    "trackerSimulateKillRecords": 1,
+    "trackerSimulateKillToasts": "Sneed's Shredder",
+    "trackerSimulateKillDebounced": 1,
+    "trackerSimulateKillBadArgs": 1,
+    "trackerWishlistOneBoss": 1,
+    "trackerWishlistNames": "Item 5199|Lavishly Jeweled Ring",
+    "trackerWishlistByName": 1,
+    "trackerWishlistNoneForBoss": 0,
+    "trackerWishlistObtained": 1,
+    "trackerWishlistHidesUndiscovered": 0,
+    "trackerWishlistIgnoresJournalInstance": 1,
+    "trackerKillSignalFires": 1,
+    "trackerKillSignalOncePerDeath": 1,
+    "trackerKillSignalSingleMark": 1,
+    "trackerKillSignalNotBulk": 1,
+    "trackerKillSignalNotHydrate": 1,
+}
+
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 1, "combatLogAvailable": 1,
@@ -1485,8 +2555,12 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "872",
     },
     "sod": {
+        "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 1, "isEra": 0, "combatLogAvailable": 1,
@@ -1611,8 +2685,12 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "872",
     },
     "tbc": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
         "isVanillaLoot": 0, "isSoD": 0, "isEra": 0, "combatLogAvailable": 1,
@@ -1737,6 +2815,13 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": -1,
+        "trackerWishlistFiltered": "5187",
+        # Inside: the client's difficulty. Previewing: the journal's (normal then).
+        "trackerWishlistRealHeroic": "90001",
+        "trackerWishlistRealNormal": "90002",
+        "trackerWishlistPreviewJournal": "90002",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -1754,6 +2839,7 @@ EXPECTED = {
     # and unknown beats hidden. Forever lists no raids because its only two were
     # names with no data behind them and are unregistered in data/Data.xml.
     "forever": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
@@ -1878,9 +2964,15 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": 5,
+        # Forever's filtered lists carry no raid to re-enter.
+        "trackerFreshNotForRaid": -1,
+        "trackerWishlistFiltered": "872",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
+        "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
@@ -2005,6 +3097,11 @@ EXPECTED = {
         "discoverySurvivesReset": 1,
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
+        **TRACKER_EXPECTED,
+        "trackerForeverTotal": 5,
+        # Forever's filtered lists carry no raid to re-enter.
+        "trackerFreshNotForRaid": -1,
+        "trackerWishlistFiltered": "872",
     },
 }
 
