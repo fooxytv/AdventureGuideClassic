@@ -218,10 +218,6 @@ end
 
 -- Returns whether it stored anything, so the readout can say "saved" only when
 -- that is true: with no display loaded there is no key to file the pose under.
---
--- `turned` says a Turn button was pressed on this display. The facing is saved
--- either way, but without the flag it is only the turn carried over from the
--- last boss, and Shoot all must not take it for this one's.
 local function SavePose()
 	local store = PoseStore()
 	if not (store and studio and studio.loadedDisplay) then return false end
@@ -230,18 +226,17 @@ local function SavePose()
 		facing = studio.facing,
 		height = studio.height,
 		side = studio.side,
-		turned = studio.turned or nil,
 	}
 	return true
 end
 
 -- Nothing saved leaves the current pose alone, which is what carries a tuned
--- framing on to the next boss -- the behaviour that was there before this. A
--- pose saved before `turned` existed reads as not turned.
+-- framing on to the next boss -- the behaviour that was there before this.
+-- Shoot all reads the same carried turn, so a run shoots what browsing showed.
+-- A `turned` key left in older saved poses is ignored.
 local function LoadPose(displayId)
 	local store = PoseStore()
 	local saved = store and store[displayId]
-	studio.turned = saved and saved.turned == true or false
 	if not saved then return false end
 	studio.zoom = saved.zoom or studio.zoom
 	studio.facing = saved.facing or studio.facing
@@ -292,7 +287,7 @@ end
 	the neutral one, so they still need an eye on them.
 
 	During Shoot all the pose is set aside for a fixed one: WIDE_ZOOM, no lift, no
-	pan, and the turn saved for that display if Turn was pressed on it, else 0.
+	pan, and the same turn browsing shows for that boss.
 	That is done here rather than by the run, because the model reframes itself
 	through this when it finishes loading: a framing set anywhere else would be
 	undone a frame later.
@@ -308,15 +303,15 @@ Frame = function()
 		facing = studio.facing,
 	}
 	if studio.run then
-		-- A boss whose models rest facing the wrong way is turned once by hand; the
-		-- Turn buttons save that per display, and the run keeps it. Every other boss
-		-- keeps its own resting turn (facing 0): carrying the studio's current turn
-		-- onto them turned Varrox Bleakhoof away. A saved pose is not enough to go
-		-- on, since Zoom or Lift on a boss saves the turn carried over from the last
-		-- one; only `turned` says Turn was pressed on this display. Zoom, lift and
-		-- pan stay fixed so the offline crop always sees the whole creature.
-		local facing = studio.turned and studio.facing or 0
-		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = facing }
+		-- The turn is the one browsing shows: a boss's saved pose, else the turn
+		-- carried over from the boss before it, as LoadPose leaves it. The run once
+		-- kept only turns pressed on that very display and faced the rest at the
+		-- camera, so bosses that looked right while browsing were shot facing
+		-- forward. One angle usually suits a whole dungeon; a boss that wants
+		-- another (Varrox Bleakhoof) is turned by hand, and that is saved for him.
+		-- Zoom, lift and pan stay fixed so the offline crop always sees the whole
+		-- creature.
+		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = studio.facing }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
 	studio.modelHeight = height
@@ -1139,7 +1134,6 @@ local function Nudge(field, delta)
 			studio.zoom + 0.1 * delta * step))
 	elseif field == "facing" then
 		studio.facing = studio.facing + 0.1 * delta * step
-		studio.turned = true
 	elseif field == "side" then
 		studio.side = studio.side + 0.1 * delta * step
 	else
