@@ -365,7 +365,8 @@ def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
 
 def cmd_build(args):
     out, note = build(args.source, args.tolerance, args.height, args.centre_x,
-                      args.erode, not args.no_shadow, parse_crop(args.crop))
+                      args.erode, not args.no_shadow, parse_crop(args.crop),
+                      args.like)
     name = args.name
     for prefix in ("I.UIEJBoss", "UIEJBoss"):
         if name.startswith(prefix):
@@ -850,6 +851,10 @@ def tokenize_lua(text):
             pos = match.end()
             if word in ("true", "false", "nil"):
                 tokens.append(("lit", {"true": True, "false": False, "nil": None}[word]))
+            elif re.match(r"[A-Za-z_]\w*$", word):
+                # A bare field name, `file = 1`: WoW never writes one, but the
+                # addon's own data files do (read_portrait_guides).
+                tokens.append(("name", word))
             else:
                 try:
                     tokens.append(("lit", int(word)))
@@ -874,6 +879,10 @@ def parse_lua_value(tokens, i):
             key, i = parse_lua_value(tokens, i + 1)
             value, i = parse_lua_value(tokens, i + 2)    # past `]` and `=`
             keyed[key] = value
+        elif tokens[i][0] == "name" and tokens[i + 1] == "=":
+            value, next_i = parse_lua_value(tokens, i + 2)
+            keyed[tokens[i][1]] = value
+            i = next_i
         else:
             value, i = parse_lua_value(tokens, i)
             items.append(value)
@@ -1641,6 +1650,52 @@ def like_crop(alpha, guide):
     return frame(found)
 
 
+# Which retail portrait guides which boss: data/PortraitGuides.lua, written by
+# tools/gen_portrait_guides.py and read by the studio's guide overlay too.
+#   PortraitGuides = {
+#       [3494] = { file = 607538, boss = "Ancient Stone Keeper",
+#                  name = "UI-EJ-BOSS-Ancient Stone Keeper", match = "model" }, ...
+#   }
+GUIDES_PATH = os.path.join(AG_ROOT, "data", "PortraitGuides.lua")
+
+# The guide's portrait is looked for under its `name` in these formats: the
+# NAS copy of retail's art is BLP, and a PNG made from one with blp2png works.
+GUIDE_FORMATS = (".blp", ".png")
+
+
+def read_portrait_guides(path=GUIDES_PATH):
+    """{encounterID: {file, boss, name, match}} from data/PortraitGuides.lua.
+
+    Read with the SavedVariables tokenizer, no Lua run: the table is all
+    literals. {} when there is no file -- it is generated, and a branch can
+    predate it -- or no table in it.
+    """
+    if not os.path.exists(path):
+        return {}
+    text = read_text(path)
+    start = re.search(r"^PortraitGuides\s*=", text, re.M)
+    if not start:
+        return {}
+    end = re.search(r"^\}", text[start.end():], re.M)
+    body = text[start.end():start.end() + end.end()] if end else text[start.end():]
+    try:
+        guides, _ = parse_lua_value(tokenize_lua(body), 0)
+    except (IndexError, ValueError, TypeError, KeyError):
+        sys.exit("cannot read PortraitGuides from %s -- regenerate it with "
+                 "tools/gen_portrait_guides.py" % path)
+    return guides if isinstance(guides, dict) else {}
+
+
+def find_guide_image(folder, guide):
+    """The path of `guide`'s portrait in `folder`, matched on its `name` in any
+    case, or None."""
+    wanted = {(guide["name"] + ext).lower() for ext in GUIDE_FORMATS}
+    for name in sorted(os.listdir(folder)):
+        if name.lower() in wanted:
+            return os.path.join(folder, name)
+    return None
+
+
 # Picking, the contact sheet and wiring.
 #
 # Nothing is wired that has not been on the sheet first. `run_auto` cuts the
@@ -1649,9 +1704,15 @@ def like_crop(alpha, guide):
 # lists, and refuses if one has changed since -- so what reaches images/ is what
 # the maintainer looked at.
 
-# The order a pick is tried in: the medium bust is the template's own framing,
-# a tighter one is the next-best likeness, and the whole creature is last.
-PICK_ORDER = ("medium", "tight", "loose")
+# The candidate framed like a boss's retail guide, when it has one, and the
+# sheet cell that shows the guide itself beside it (never a candidate).
+LIKE = "like"
+RETAIL = "retail"
+
+# The order a pick is tried in: retail's own framing of the same model when
+# there is a guide, then the medium bust, the template's own framing; a
+# tighter one is the next-best likeness, and the whole creature is last.
+PICK_ORDER = (LIKE, "medium", "tight", "loose")
 
 # The sheet: one row per boss, three candidates at 3x so the edges can be judged.
 SHEET_BACKGROUND = (40, 34, 28)
@@ -1699,15 +1760,18 @@ def sheet_font():
 
 def draw_sheet(rows, path):
     """Write the contact sheet for `rows`,
-    [(title, pick, [(variant, image, failed, warnings)])].
+    [(title, pick, [(variant, image, failed, warnings[, label])])].
 
     Failed rules are in red beside the variant's name, and warnings -- a flat
     top that may be a cut -- in amber on the line below, so a candidate the
-    pick passed still shows what was doubtful about it.
+    pick passed still shows what was doubtful about it. `label`, when given,
+    is drawn in place of the variant's name: the like candidate and the retail
+    portrait beside it are labelled with the retail boss.
     """
     cell_w, cell_h = WIDTH * SHEET_SCALE, HEIGHT * SHEET_SCALE
     row_h = SHEET_TITLE + cell_h + SHEET_LABEL + SHEET_GAP
-    width = len(VARIANTS) * (cell_w + SHEET_GAP) + SHEET_GAP
+    columns = max([len(VARIANTS)] + [len(shown) for _, _, shown in rows])
+    width = columns * (cell_w + SHEET_GAP) + SHEET_GAP
     sheet = Image.new("RGB", (width, SHEET_GAP + row_h * max(1, len(rows))),
                       SHEET_BACKGROUND)
     draw = ImageDraw.Draw(sheet)
@@ -1715,7 +1779,9 @@ def draw_sheet(rows, path):
     for n, (title, pick, shown) in enumerate(rows):
         top = SHEET_GAP + n * row_h
         draw.text((SHEET_GAP, top), title, fill=SHEET_TEXT, font=font)
-        for i, (variant, im, failed, warnings) in enumerate(shown):
+        for i, cell in enumerate(shown):
+            variant, im, failed, warnings = cell[:4]
+            label = cell[4] if len(cell) > 4 else variant
             left = SHEET_GAP + i * (cell_w + SHEET_GAP)
             y = top + SHEET_TITLE
             big = im.resize((cell_w, cell_h), Image.NEAREST)
@@ -1723,9 +1789,10 @@ def draw_sheet(rows, path):
             if variant == pick:
                 draw.rectangle((left - 2, y - 2, left + cell_w + 1, y + cell_h + 1),
                                outline=SHEET_GOLD, width=3)
-            draw.text((left, y + cell_h + 4), variant, fill=SHEET_TEXT, font=font)
+            draw.text((left, y + cell_h + 4), label, fill=SHEET_TEXT, font=font)
             if failed:
-                draw.text((left + 70, y + cell_h + 4), ", ".join(failed),
+                after = max(70, int(draw.textlength(label, font=font)) + 12)
+                draw.text((left + after, y + cell_h + 4), ", ".join(failed),
                           fill=SHEET_RED, font=font)
             if warnings:
                 draw.text((left + 70, y + cell_h + 4 + SHEET_LINE),
@@ -1733,11 +1800,16 @@ def draw_sheet(rows, path):
     sheet.save(path)
 
 
-def run_auto(shots_dir, sv_path, picks, work_dir):
+def run_auto(shots_dir, sv_path, picks, work_dir, guides_dir=None,
+             guides_path=GUIDES_PATH):
     """Cut candidates for every shot boss; write the sheet and manifest, return the sheet.
 
     `picks` maps a boss name to a variant or "none", overriding `choose`.
+    With `guides_dir`, a folder of retail portraits, a boss with an entry in
+    `guides_path` (data/PortraitGuides.lua) also gets a LIKE candidate framed
+    by like_crop on its guide, and the guide is drawn beside the candidates.
     """
+    guides = read_portrait_guides(guides_path) if guides_dir else {}
     records = read_portrait_shots(sv_path)
     files = glob.glob(os.path.join(shots_dir, "*"))
     try:
@@ -1804,9 +1876,9 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         if not hit:
             sys.exit("--pick names %s, which is not among the shot bosses: %s"
                      % (name, ", ".join(sorted(boss for _, boss in bosses))))
-        if variant != "none" and variant not in VARIANTS:
-            sys.exit("--pick %s=%s: the variant is tight, medium, loose or none"
-                     % (name, variant))
+        if variant != "none" and variant not in VARIANTS + (LIKE,):
+            sys.exit("--pick %s=%s: the variant is tight, medium, loose, %s or none"
+                     % (name, variant, LIKE))
         for b in hit:
             forced[b] = variant
 
@@ -1822,7 +1894,18 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         else:
             rgba, note = matte(*plates)
         on_head = bool(rgba) and framed_on_head(rgba.getchannel("A"))
-        for variant, im in (candidates(rgba) if rgba else {}).items():
+        cut = candidates(rgba) if rgba else {}
+        guide, guide_im, labels = guides.get(encounter_id), None, {}
+        if guide:
+            found = find_guide_image(guides_dir, guide)
+            guide = dict(guide, image=os.path.basename(found) if found else None)
+            if found:
+                guide_im = open_any(found)
+                crop = like_crop(rgba.getchannel("A"), guide_im) if cut else None
+                if crop:
+                    cut[LIKE] = render_candidate(rgba, crop)
+                    labels[LIKE] = "like %s" % guide["boss"]
+        for variant, im in cut.items():
             file = "%s-%d-%s.png" % (key, encounter_id, variant)
             im.save(os.path.join(work_dir, file))
             failures, warned = judge(measure(im), on_head)
@@ -1832,7 +1915,11 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
             info[variant] = {
                 "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
                 "failed": failed, "warnings": warnings}
-            shown.append((variant, im, failed, warnings))
+            shown.append((variant, im, failed, warnings)
+                         + ((labels[variant],) if variant in labels else ()))
+        if guide_im is not None:
+            shown.append((RETAIL, guide_im, [], [], "retail %s (%s)" % (
+                guide["boss"], guide["match"])))
         override = forced.get((encounter_id, boss))
         if override not in (None, "none") and override not in info:
             sys.exit("--pick %s=%s: %s" % (boss, override, (
@@ -1846,7 +1933,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                         "forced": (encounter_id, boss) in forced,
                         "framed_on_head": on_head,
                         "matte": note, "touches_edge": edge, "clipped": clipped,
-                        "candidates": info})
+                        "guide": guide, "candidates": info})
         # A plain hyphen: Pillow's default font draws an em dash as a box.
         if rgba is None:
             title = "%s (%s) - needs the studio (shot failed)" % (boss, group["instance"])
@@ -1855,6 +1942,8 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 boss, group["instance"], note, ", touches edge" if edge else "",
                 ", clipped (%s)" % ", ".join(clipped) if clipped else "",
                 ", needs the studio" if pick is None else "")
+        if guide and not guide["image"]:
+            title += ", guide %s not in %s" % (guide["name"], guides_dir)
         rows.append((title, pick, shown))
 
     sheet = os.path.join(work_dir, "sheet.png")
@@ -1983,7 +2072,10 @@ def cmd_auto(args):
         print("\ndata files updated; check the result in game or with `check --all`.")
         return
 
-    sheet = run_auto(args.shots, args.sv, picks, work)
+    if args.guides and not os.path.exists(args.guides_file):
+        print("  no %s, so no guides: every boss gets the usual three"
+              % args.guides_file)
+    sheet = run_auto(args.shots, args.sv, picks, work, args.guides, args.guides_file)
     with open(os.path.join(work, "manifest.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
     needs = 0
@@ -2018,6 +2110,10 @@ def main():
                         "the backdrop's colour survives (default: one output pixel)")
     b.add_argument("--no-shadow", action="store_true",
                    help="skip the drop shadow the shipped portraits all carry")
+    b.add_argument("--like", metavar="PORTRAIT",
+                   help="a retail UI-EJ-BOSS portrait (BLP or PNG) of the same "
+                        "model: frame the cut as it is framed, instead of "
+                        "--height and --centre-x")
     b.add_argument("--out", help="write here instead of images/")
     b.add_argument("--dry-run", action="store_true")
     b.set_defaults(func=cmd_build)
@@ -2054,13 +2150,21 @@ def main():
     a.add_argument("shots", help="the Screenshots folder")
     a.add_argument("sv", help="the SavedVariables file, AdventureGuideClassic.lua")
     a.add_argument("--pick", action="append", default=[], metavar="NAME=VARIANT",
-                   help="override one boss: tight, medium, loose or none; "
+                   help="override one boss: tight, medium, loose, like (with "
+                        "--guides) or none; "
                         "naming a boss also replaces a portrait that already passes")
     a.add_argument("--work", metavar="DIR",
                    help="where the candidates, sheet and manifest go "
                         "(default <shots>/agc-auto)")
     a.add_argument("--wire", action="store_true",
                    help="wire exactly what the latest sheet showed; no --pick")
+    a.add_argument("--guides", metavar="DIR",
+                   help="folder of retail UI-EJ-BOSS portraits: a boss with an "
+                        "entry in data/PortraitGuides.lua also gets a candidate "
+                        "framed like its guide, shown beside the guide")
+    a.add_argument("--guides-file", metavar="LUA", default=GUIDES_PATH,
+                   help="read the guides from here instead of "
+                        "data/PortraitGuides.lua")
     a.set_defaults(func=cmd_auto)
 
     args = ap.parse_args()

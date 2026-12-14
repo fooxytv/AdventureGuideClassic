@@ -1070,9 +1070,13 @@ class AutoTest(unittest.TestCase):
                                            "WoWScrnShot_120626_2130%02d.tga" % seq))
 
     def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True,
-             image=None):
+             image=None, guides=None):
+        """`guides` is (guides_dir, guides_path) to pass run_auto, or None."""
         self.shoot(bosses, creature, image)
-        sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work)
+        extra = {}
+        if guides:
+            extra = {"guides_dir": guides[0], "guides_path": guides[1]}
+        sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work, **extra)
         with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
             return sheet, json.load(fh)
 
@@ -1385,6 +1389,143 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(self.wire(), ["Tidemistress Ca'zass: needs the studio, left alone"])
         self.assertEqual(os.listdir(self.images), [])
         self.assertEqual(mb.read_text(self.data_file), DATA)
+
+    # Retail guides: data/PortraitGuides.lua names the portrait, a folder of
+    # retail art holds it.
+
+    def guides(self, guides_text=None, image=True, name="UI-EJ-BOSS-Ancient Stone Keeper.png"):
+        """(guides_dir, guides_path) with GUIDES_LUA for 3410 and its portrait."""
+        root = os.path.dirname(self.shots)
+        folder = os.path.join(root, "retail")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(root, "PortraitGuides.lua")
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            fh.write(GUIDES_LUA if guides_text is None else guides_text)
+        if image:
+            guide_from(figure(), figure_crop(500)).save(os.path.join(folder, name))
+        return folder, path
+
+    def test_a_guide_adds_a_like_candidate_and_the_retail_portrait(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.auto(guides=self.guides())
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS + (mb.LIKE,)))
+        self.assertEqual(entry["guide"]["boss"], "Ancient Stone Keeper")
+        self.assertEqual(entry["guide"]["image"], "UI-EJ-BOSS-Ancient Stone Keeper.png")
+        self.assertEqual(entry["candidates"][mb.LIKE]["file"],
+                         "TidemistressCaZass-3410-like.png")
+        # the framing retail chose is the one to wire, when it meets the standard
+        self.assertEqual(entry["pick"], mb.LIKE)
+        _, _, shown = drawn[0]
+        cells = {cell[0]: cell for cell in shown}
+        self.assertEqual(cells[mb.LIKE][4], "like Ancient Stone Keeper")
+        retail = [cell for cell in shown if cell[0] == mb.RETAIL]
+        self.assertEqual(len(retail), 1)
+        self.assertEqual(retail[0][4], "retail Ancient Stone Keeper (model)")
+        self.assertEqual(retail[0][1].size, (mb.WIDTH, mb.HEIGHT))
+
+    def test_the_sheet_is_wide_enough_for_the_guide_columns(self):
+        sheet, _ = self.auto(guides=self.guides())
+        with Image.open(sheet) as im:
+            self.assertGreaterEqual(im.width, 5 * mb.WIDTH * mb.SHEET_SCALE)
+
+    def test_like_is_matched_to_the_guide(self):
+        _, manifest = self.auto(guides=self.guides())
+        with Image.open(os.path.join(self.work, manifest["bosses"][0]["candidates"]
+                                     [mb.LIKE]["file"])) as im:
+            got = mb.guide_metrics(im.convert("RGBA"))
+        want = mb.guide_metrics(guide_from(figure(), figure_crop(500)))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+
+    def test_a_guide_for_another_boss_changes_nothing(self):
+        other = GUIDES_LUA.replace("[3410]", "[9999]")
+        _, manifest = self.auto(guides=self.guides(other))
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertIsNone(entry["guide"])
+        self.assertEqual(entry["pick"], "medium")
+
+    def test_a_guide_whose_portrait_is_not_in_the_folder_is_said_so(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.auto(guides=self.guides(image=False))
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertEqual(entry["guide"]["image"], None)
+        self.assertIn("UI-EJ-BOSS-Ancient Stone Keeper not in", drawn[0][0])
+
+    def test_no_guides_file_is_no_guides(self):
+        folder, path = self.guides()
+        os.remove(path)
+        _, manifest = self.auto(guides=(folder, path))
+        self.assertEqual(sorted(manifest["bosses"][0]["candidates"]), sorted(mb.VARIANTS))
+
+    def test_the_guide_image_is_found_whatever_its_case_or_format(self):
+        folder, path = self.guides(name="ui-ej-boss-ancient stone keeper.blp.png")
+        self.assertIsNone(mb.find_guide_image(folder, {"name": "UI-EJ-BOSS-Ancient Stone Keeper"}))
+        os.rename(os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp.png"),
+                  os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp"))
+        self.assertEqual(mb.find_guide_image(folder, {"name": "UI-EJ-BOSS-Ancient Stone Keeper"}),
+                         os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp"))
+
+    def test_like_can_be_picked_and_wired(self):
+        self.auto(picks={"Tidemistress Ca'zass": mb.LIKE}, guides=self.guides())
+        self.assertEqual(self.wire(), ["Tidemistress Ca'zass -> UIEJBossTidemistressCaZass.png "
+                                       "(like)"])
+        self.assertEqual(self.read_picks()[0]["variant"], mb.LIKE)
+
+    def test_picking_like_without_a_guide_refuses(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(picks={"Tidemistress Ca'zass": mb.LIKE})
+        self.assertIn("available", str(caught.exception))
+
+
+# data/PortraitGuides.lua as the design fixes it: CRLF, the facade line, a
+# header comment, one entry per line.
+GUIDES_LUA = (
+    'select(2, ...).SetupGlobalFacade()\n'
+    '\n'
+    '--[[\n'
+    '\tRetail portraits to line a new cut up against, per encounterID.\n'
+    '\tPortraitGuides = { ... } in a comment does not count.\n'
+    ']]\n'
+    'PortraitGuides = {\n'
+    '\t[3410] = { file = 607538, boss = "Ancient Stone Keeper", '
+    'name = "UI-EJ-BOSS-Ancient Stone Keeper", match = "model" }, '
+    '-- Tidemistress Ca\'zass (Maw of Souls)\n'
+    '\t[3412] = { file = 1, boss = "Skycap\'n \\"Kragg\\"", name = "UI-EJ-BOSS-Skycapn Kragg", '
+    'match = "skin" }, -- Bjork (Scarlet Monastery)\n'
+    '}\n').replace("\n", "\r\n")
+
+
+class ReadGuidesTest(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "PortraitGuides.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(text)
+            return mb.read_portrait_guides(path)
+
+    def test_reads_the_designs_format(self):
+        guides = self.read(GUIDES_LUA)
+        self.assertEqual(sorted(guides), [3410, 3412])
+        self.assertEqual(guides[3410], {"file": 607538, "boss": "Ancient Stone Keeper",
+                                        "name": "UI-EJ-BOSS-Ancient Stone Keeper",
+                                        "match": "model"})
+        self.assertEqual(guides[3412]["boss"], 'Skycap\'n "Kragg"')
+
+    def test_an_empty_table_is_no_guides(self):
+        self.assertEqual(self.read("select(2, ...).SetupGlobalFacade()\r\n"
+                                   "PortraitGuides = {\r\n}\r\n"), {})
+
+    def test_a_missing_file_is_no_guides(self):
+        self.assertEqual(mb.read_portrait_guides("/nonexistent/PortraitGuides.lua"), {})
+
+    def test_a_damaged_file_exits_with_a_message(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.read("PortraitGuides = {\r\n\t[3410] = { file = 1, boss = \r\n}\r\n")
+        self.assertIn("PortraitGuides", str(caught.exception))
 
 
 if __name__ == "__main__":
