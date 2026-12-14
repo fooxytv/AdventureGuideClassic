@@ -62,6 +62,10 @@ globals = {
     -- ui/MinimapButton.lua, read from SlashCommands and Settings
     "MinimapButton",
 
+    -- ui/PortraitGuide.lua's retail-guide overlay, read guarded from
+    -- ui/PortraitStudio.lua so the studio works without it
+    "PortraitGuide",
+
     -- The embedded libraries' registry. LibDataBroker and LibDBIcon are reached
     -- through it rather than by name, so it is the only one declared here.
     "LibStub",
@@ -84,7 +88,7 @@ globals = {
     "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke", "AGC_PortraitGuide",
-    "PortraitGuide", "PortraitGuides",
+    "PortraitGuides",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
