@@ -398,6 +398,19 @@ def plate(backdrop, colour=(255, 128, 0), shift=0, size=64, glass=(0, 255, 255),
                                  layer)
 
 
+def tinted(im):
+    """`im` through the colour grade the Hall of Thanes shots came back with.
+
+    Fitted from the same boss shot with and without it (Dec 7, 11:10 and
+    11:16): desaturated, blacks lifted to (45, 38, 25), magenta to (138, 86,
+    146) and green to (118, 146, 89). It covers the creature as well as the
+    backdrop, so the plates still differ by (1-a) times the backdrop gap.
+    """
+    return im.convert("RGB").convert("RGB", (0.409, 0.290, -0.045, 44.5,
+                                             0.266, 0.425, -0.075, 38.0,
+                                             0.126, 0.251, 0.351, 24.9))
+
+
 class MatteTest(unittest.TestCase):
     def test_difference_matte_recovers_alpha(self):
         out = mb.difference_matte(plate(mb.MAGENTA), plate(mb.GREEN))
@@ -461,6 +474,35 @@ class MatteTest(unittest.TestCase):
         _, note = mb.matte(plate(mb.MAGENTA, purple, glass=purple),
                            plate(mb.GREEN, purple, shift=3, glass=purple))
         self.assertEqual(note, "green only")
+
+    def test_tinted_plates_agree_and_matte_from_both(self):
+        # Hall of Thanes: a full-screen colour grade put the backdrops at
+        # (138, 86, 146) and (119, 146, 88), out of reach of keys taken to be
+        # MAGENTA and GREEN, so the whole frame read as creature, the plates
+        # as disagreeing, and the magenta keyer kept everything.
+        on_magenta, on_green = tinted(plate(mb.MAGENTA)), tinted(plate(mb.GREEN))
+        self.assertTrue(mb.plates_agree(on_magenta, on_green))
+        self.assertFalse(mb.plates_agree(on_magenta, tinted(plate(mb.GREEN, shift=3))))
+        out, note = mb.matte(on_magenta, on_green)
+        self.assertTrue(note.startswith("two plates"))
+        self.assertLessEqual(out.getpixel((2, 2))[3], round(mb.ALPHA_FLOOR * 255) + 1)
+        self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
+        self.assertTrue(120 <= out.getpixel((45, 27))[3] <= 135)
+
+    def test_tinted_plate_keyed_alone_clears_its_backdrop(self):
+        out, note = mb.matte(tinted(plate(mb.MAGENTA)),
+                             tinted(plate(mb.GREEN, shift=3)))
+        self.assertTrue(note.startswith("magenta only"))
+        self.assertEqual(out.getpixel((2, 2))[3], 0)
+        self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
+
+    def test_a_tinted_backdrop_is_reported(self):
+        # The matte holds under the grade, but the creature's colours are
+        # graded too, so the sheet has to say the shots want retaking.
+        _, note = mb.matte(tinted(plate(mb.MAGENTA)), tinted(plate(mb.GREEN)))
+        self.assertIn("backdrop tinted", note)
+        _, note = mb.matte(plate((242, 0, 242)), plate((0, 242, 0)))
+        self.assertEqual(note, "two plates")
 
     def test_matte_with_one_plate(self):
         _, note = mb.matte(plate(mb.MAGENTA), None)

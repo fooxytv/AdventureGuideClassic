@@ -1019,7 +1019,8 @@ _math = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
 def off_backdrop(im, key, tolerance=PLATE_TOLERANCE):
     """Mask (255 where set) of the pixels further from `key` than the keyer's reach."""
     rgb = im.convert("RGB")
-    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
+    key = tuple(int(round(c)) for c in key[:3])
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key)).split()
     off = ImageChops.add(ImageChops.add(r, g), b)
     return off.point(lambda v: 255 if v > tolerance * 3 else 0)
 
@@ -1105,21 +1106,32 @@ def plates_agree(on_magenta, on_green, tolerance=24):
     Where they do not, something other than the creature changed. Only pixels
     that are solid on at least one plate are judged, so faint halos and bare
     backdrop never count.
+
+    "The same amount" is in proportion to the gap in each channel, read off the
+    plates as difference_matte does: a colour grade over the whole screen left
+    the Hall of Thanes backdrops 19 apart in red and about 60 in green and blue,
+    so equal shifts called every pixel of the frame a mismatch. What is judged
+    is how far a pixel's shift strays from the line of the gap.
     """
     if on_magenta.size != on_green.size:
         return False
-    solid = ImageChops.lighter(off_backdrop(on_magenta, MAGENTA, tolerance),
-                               off_backdrop(on_green, GREEN, tolerance))
+    mag_key, grn_key = backdrop_colour(on_magenta), backdrop_colour(on_green)
+    solid = ImageChops.lighter(off_backdrop(on_magenta, mag_key, tolerance),
+                               off_backdrop(on_green, grn_key, tolerance))
     union = solid.histogram()[255]
     if not union:
         return True
-    m = on_magenta.convert("RGB").split()
-    g = on_green.convert("RGB").split()
-    shifts = (ImageChops.subtract(m[0], g[0]), ImageChops.subtract(g[1], m[1]),
-              ImageChops.subtract(m[2], g[2]))
-    high = ImageChops.lighter(ImageChops.lighter(shifts[0], shifts[1]), shifts[2])
-    low = ImageChops.darker(ImageChops.darker(shifts[0], shifts[1]), shifts[2])
-    odd = ImageChops.subtract(high, low).point(lambda v: 255 if v > tolerance else 0)
+    mag = [band.convert("F") for band in on_magenta.convert("RGB").split()]
+    grn = [band.convert("F") for band in on_green.convert("RGB").split()]
+    gap = [m - g for m, g in zip(mag_key, grn_key)]
+    shifts = [_math("m - g", m=m, g=g) for m, g in zip(mag, grn)]
+    along = _math("(s0 * d0 + s1 * d1 + s2 * d2) / dd", s0=shifts[0], s1=shifts[1],
+                  s2=shifts[2], d0=gap[0], d1=gap[1], d2=gap[2],
+                  dd=max(1.0, sum(d * d for d in gap)))
+    stray = _math("(s0 - t * d0) ** 2 + (s1 - t * d1) ** 2 + (s2 - t * d2) ** 2",
+                  s0=shifts[0], s1=shifts[1], s2=shifts[2], t=along,
+                  d0=gap[0], d1=gap[1], d2=gap[2])
+    odd = _math("convert((s > k) * 255, 'L')", s=stray, k=float(tolerance ** 2))
     differ = ImageChops.multiply(odd, solid).histogram()[255]
     return differ <= union * AGREE_SHARE
 
@@ -1131,25 +1143,44 @@ def matte(on_magenta, on_green):
     alone -- the magenta one, unless the creature is purple enough that magenta
     has bled into it, or magenta ate it altogether, then the green. Each plate
     is keyed at most once.
+
+    Each plate is keyed on its own backdrop as read off its corners, not on
+    MAGENTA and GREEN, for the reason difference_matte gives. A backdrop out
+    of the keyer's reach of the studio's colour means something graded the
+    whole screen, creature included, so the note says so: the cut-out is the
+    right shape but its colours are not the model's.
     """
     if on_magenta is None and on_green is None:
         sys.exit("no plate to matte")
+    mag_key = backdrop_colour(on_magenta) if on_magenta is not None else MAGENTA
+    grn_key = backdrop_colour(on_green) if on_green is not None else GREEN
+    out, note = _matte(on_magenta, on_green, mag_key, grn_key)
+    tinted = [name for name, key, studio in (("magenta", mag_key, MAGENTA),
+                                             ("green", grn_key, GREEN))
+              if sum(abs(k - s) for k, s in zip(key, studio)) > PLATE_TOLERANCE * 3]
+    if tinted:
+        note += ", backdrop tinted (%s) - reshoot" % " and ".join(tinted)
+    return out, note
+
+
+def _matte(on_magenta, on_green, mag_key, grn_key):
+    """matte's choice of method, with the backdrops already read."""
     if on_magenta is not None and on_green is not None:
-        if (creature_box(on_magenta, MAGENTA) is None
-                and creature_box(on_green, GREEN) is None):
+        if (creature_box(on_magenta, mag_key) is None
+                and creature_box(on_green, grn_key) is None):
             return Image.new("RGBA", on_magenta.size, (0, 0, 0, 0)), "no creature"
         if plates_agree(on_magenta, on_green):
             return difference_matte(on_magenta, on_green), "two plates"
     if on_magenta is None:
-        return single_plate(on_green, GREEN), "green only"
-    keyed = single_plate(on_magenta, MAGENTA)
+        return single_plate(on_green, grn_key), "green only"
+    keyed = single_plate(on_magenta, mag_key)
     if on_green is not None:
         mask = keyed.split()[3].point(lambda v: 255 if v > SOLID_ALPHA else 0)
         if mask.histogram()[255] < MIN_CREATURE:
-            return single_plate(on_green, GREEN), "green only"
+            return single_plate(on_green, grn_key), "green only"
         r, g, b = ImageStat.Stat(keyed.convert("RGB"), mask).mean
         if r > BLEED_RED and b > BLEED_BLUE and g < BLEED_GREEN:
-            return single_plate(on_green, GREEN), "green only"
+            return single_plate(on_green, grn_key), "green only"
     return keyed, "magenta only"
 
 
