@@ -83,7 +83,11 @@ WIDGET_FILES = (
 # two Init passes run in is not something an in-game look checks cheaply. Getting it
 # wrong took the whole journal out -- the landing tab's click reached a component
 # registered after it, before that component had built anything.
-REGISTRY_FILES = ("ui/UI.lua",)
+#
+# ui/PortraitGuide.lua rides along for the same reason: it is a plain module (its
+# frame work is guarded behind Attach, which is never called here), and its
+# settings clamping and lookup are worth asserting on.
+REGISTRY_FILES = ("ui/UI.lua", "ui/PortraitGuide.lua")
 
 
 def check(name, actual, expected):
@@ -2720,9 +2724,74 @@ PROBE = """
         ProgressService.ClearAll()
     end
 
+    --[[
+        Portrait guides: the retail portrait each boss is lined up against in the
+        studio. The table is generated, so it is checked for shape rather than
+        content, and every key must be an encounter we actually have -- a stale
+        or mistyped id would be a guide that never shows.
+    ]]
+    do
+        local known = {}
+        for _, instance in ipairs(InstanceService.GetAllInstances()) do
+            for _, encounter in ipairs(instance) do
+                if encounter.encounterID then known[encounter.encounterID] = true end
+            end
+        end
+        local matches = { display = true, skin = true, model = true }
+        local entries, malformed, unknown = 0, 0, 0
+        for id, entry in pairs(PortraitGuides or {}) do
+            entries = entries + 1
+            if type(id) ~= "number" or type(entry) ~= "table"
+                or type(entry.file) ~= "number" or type(entry.boss) ~= "string"
+                or type(entry.name) ~= "string" or not matches[entry.match] then
+                malformed = malformed + 1
+            end
+            if not known[id] then unknown = unknown + 1 end
+        end
+        out.guidesLoaded = (entries > 0) and 1 or 0
+        out.guidesMalformed = malformed
+        out.guidesUnknownEncounter = unknown
+
+        local seed = PortraitGuide.Get(3494)
+        out.guideSeed = (seed and seed.file == 607538 and seed.boss == "Ancient Stone Keeper") and 1 or 0
+        out.guideMissingIsNil = (PortraitGuide.Get(-1) == nil) and 1 or 0
+        -- Nothing may error before Attach, or with no entry.
+        out.guideSetBeforeAttach = (PortraitGuide.SetEncounter(3494) ~= nil
+            and PortraitGuide.SetEncounter(-1) == nil) and 1 or 0
+
+        local savedWas = SavedVariables.PortraitGuide
+        SavedVariables.PortraitGuide = nil
+        out.guideDefaultAlpha = PortraitGuide.GetAlpha()
+        out.guideDefaultEnabled = PortraitGuide.IsEnabled() and 1 or 0
+        PortraitGuide.SetAlpha(7)
+        local high = PortraitGuide.GetAlpha()
+        PortraitGuide.SetAlpha(-3)
+        local low = PortraitGuide.GetAlpha()
+        PortraitGuide.SetAlpha(0.25)
+        out.guideAlphaClamps = high .. "," .. low .. "," .. PortraitGuide.GetAlpha()
+        PortraitGuide.SetEnabled(false)
+        out.guideEnabledPersists = (SavedVariables.PortraitGuide.enabled == false
+            and not PortraitGuide.IsEnabled()) and 1 or 0
+        SavedVariables.PortraitGuide = savedWas
+    end
+
     return out
 
 """
+
+# Portrait guide data and settings are client-independent.
+GUIDE_EXPECTED = {
+    "guidesLoaded": 1,
+    "guidesMalformed": 0,
+    "guidesUnknownEncounter": 0,
+    "guideSeed": 1,
+    "guideMissingIsNil": 1,
+    "guideSetBeforeAttach": 1,
+    "guideDefaultAlpha": 0.5,
+    "guideDefaultEnabled": 1,
+    "guideAlphaClamps": "1,0,0.25",
+    "guideEnabledPersists": 1,
+}
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
 # same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
@@ -2891,6 +2960,7 @@ FOREVER_RAIDS_PRESENT = {
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
+        **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
@@ -3029,6 +3099,7 @@ EXPECTED = {
         "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "sod": {
+        **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "raid",
         "pretendFailures": "",
@@ -3167,6 +3238,7 @@ EXPECTED = {
         "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "tbc": {
+        **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
@@ -3324,6 +3396,7 @@ EXPECTED = {
     # and unknown beats hidden. The 2 raids are Forever's own, Hyjal Summit and The
     # Barrow Deeps; Onyxia's Lair, its third, is unregistered in data/Data.xml.
     "forever": {
+        **GUIDE_EXPECTED,
         **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
@@ -3466,6 +3539,7 @@ EXPECTED = {
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
+        **GUIDE_EXPECTED,
         **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",

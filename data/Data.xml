@@ -146,6 +146,9 @@
     <Script file="data/CreatureModels.lua" />
     <Script file="data/CreatureModelPresets.lua" />
 
+    <!-- Retail portrait per encounter, the portrait studio's guide overlay -->
+    <Script file="data/PortraitGuides.lua" />
+
     <!-- Tier-set token -> per-class set piece, for the loot preview -->
     <Script file="data/TierTokens.lua" />
 
