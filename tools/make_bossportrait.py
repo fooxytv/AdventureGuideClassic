@@ -912,6 +912,26 @@ def read_portrait_shots(sv_path):
     return shots if isinstance(shots, list) else []
 
 
+def read_portrait_guide_picks(sv_path):
+    """{encounterID: file id} the studio's guide picker stored in a SavedVariables
+    file (PortraitGuidePicks); {} if none."""
+    text = read_text(sv_path)
+    marker = '["PortraitGuidePicks"]'
+    at = text.find(marker)
+    if at < 0:
+        return {}
+    try:
+        tokens = tokenize_lua(text[at + len(marker):])
+        if not tokens or tokens[0] != "=":
+            return {}
+        picks, _ = parse_lua_value(tokens, 1)
+    except (IndexError, ValueError, TypeError):
+        sys.exit("cannot read PortraitGuidePicks from %s -- the file looks truncated "
+                 "or damaged" % sv_path)
+    return {int(k): int(v) for k, v in picks.items()
+            if isinstance(k, int) and isinstance(v, int)} if isinstance(picks, dict) else {}
+
+
 def screenshot_stamp(filename):
     """`MMDDYY_HHMMSS` from a WoWScrnShot_ name, or None for any other file."""
     match = re.match(r"WoWScrnShot_(\d{6}_\d{6})", os.path.basename(filename))
@@ -1672,27 +1692,52 @@ GUIDES_PATH = os.path.join(AG_ROOT, "data", "PortraitGuides.lua")
 GUIDE_FORMATS = (".blp", ".png")
 
 
-def read_portrait_guides(path=GUIDES_PATH):
-    """{encounterID: {file, boss, name, match}} from data/PortraitGuides.lua.
+def read_lua_table(path, name):
+    """The table a data file assigns to the global `name`, or None.
 
     Read with the SavedVariables tokenizer, no Lua run: the table is all
-    literals. {} when there is no file -- it is generated, and a branch can
-    predate it -- or no table in it.
+    literals. None when there is no file -- it is generated, and a branch can
+    predate it -- or no such table in it.
     """
     if not os.path.exists(path):
-        return {}
+        return None
     text = read_text(path)
-    start = re.search(r"^PortraitGuides\s*=", text, re.M)
+    start = re.search(r"^%s\s*=" % re.escape(name), text, re.M)
     if not start:
-        return {}
+        return None
     end = re.search(r"^\}", text[start.end():], re.M)
     body = text[start.end():start.end() + end.end()] if end else text[start.end():]
     try:
-        guides, _ = parse_lua_value(tokenize_lua(body), 0)
+        table, _ = parse_lua_value(tokenize_lua(body), 0)
     except (IndexError, ValueError, TypeError, KeyError):
-        sys.exit("cannot read PortraitGuides from %s -- regenerate it with "
-                 "tools/gen_portrait_guides.py" % path)
+        sys.exit("cannot read %s from %s -- regenerate it with "
+                 "tools/gen_portrait_guides.py" % (name, path))
+    return table
+
+
+def read_portrait_guides(path=GUIDES_PATH):
+    """{encounterID: {file, boss, name, match}} from data/PortraitGuides.lua;
+    {} when there is none."""
+    guides = read_lua_table(path, "PortraitGuides")
     return guides if isinstance(guides, dict) else {}
+
+
+# Every retail portrait a guide can be picked from in game: data/PortraitGuideCatalog.lua,
+# written by tools/gen_portrait_guides.py --catalog. The studio stores a pick as
+# SavedVariables.PortraitGuidePicks[encounterID] = file id.
+CATALOG_PATH = os.path.join(AG_ROOT, "data", "PortraitGuideCatalog.lua")
+
+# What a pick is recorded as in a guide's `match`: the maintainer chose it, so
+# its like candidate is trusted (LIKE_TRUSTED) whatever model it shows.
+PICK_MATCH = "pick"
+
+
+def read_portrait_catalog(path=CATALOG_PATH):
+    """{file id: {file, name, boss}} from the catalog; {} when there is none."""
+    entries = read_lua_table(path, "PortraitGuideCatalog")
+    if isinstance(entries, dict):
+        entries = list(entries.values())
+    return {e["file"]: e for e in entries or [] if isinstance(e, dict) and "file" in e}
 
 
 def find_guide_image(folder, guide):
@@ -1727,7 +1772,7 @@ PICK_ORDER = (LIKE, "medium", "tight", "loose")
 # or at least the same boss by name. A guide matched only by race body or
 # creature family frames another creature, so its like candidate is still on
 # the sheet but comes after the usual order.
-LIKE_TRUSTED = ("display", "skin", "model", "name")
+LIKE_TRUSTED = ("display", "skin", "model", "name", PICK_MATCH)
 
 
 def like_trusted(guide):
@@ -1824,15 +1869,28 @@ def draw_sheet(rows, path):
 
 
 def run_auto(shots_dir, sv_path, picks, work_dir, guides_dir=None,
-             guides_path=GUIDES_PATH):
+             guides_path=GUIDES_PATH, catalog_path=CATALOG_PATH):
     """Cut candidates for every shot boss; write the sheet and manifest, return the sheet.
 
     `picks` maps a boss name to a variant or "none", overriding `choose`.
     With `guides_dir`, a folder of retail portraits, a boss with an entry in
     `guides_path` (data/PortraitGuides.lua) also gets a LIKE candidate framed
     by like_crop on its guide, and the guide is drawn beside the candidates.
+    A portrait picked in game (PortraitGuidePicks in `sv_path`, a catalog file
+    id per encounter) replaces the generated guide for that boss and counts as
+    trusted; one the catalog does not know is reported and the generated guide
+    stands.
     """
     guides = read_portrait_guides(guides_path) if guides_dir else {}
+    guide_picks = read_portrait_guide_picks(sv_path) if guides_dir else {}
+    catalog = read_portrait_catalog(catalog_path) if guide_picks else {}
+    unknown_picks = {}
+    for encounter_id, file_id in guide_picks.items():
+        if file_id in catalog:
+            guides[encounter_id] = {"file": file_id, "boss": catalog[file_id]["boss"],
+                                    "name": catalog[file_id]["name"], "match": PICK_MATCH}
+        else:
+            unknown_picks[encounter_id] = file_id
     records = read_portrait_shots(sv_path)
     files = glob.glob(os.path.join(shots_dir, "*"))
     try:
@@ -1967,6 +2025,8 @@ def run_auto(shots_dir, sv_path, picks, work_dir, guides_dir=None,
                 ", needs the studio" if pick is None else "")
         if guide and not guide["image"]:
             title += ", guide %s not in %s" % (guide["name"], guides_dir)
+        if encounter_id in unknown_picks:
+            title += ", pick %d not in the catalog" % unknown_picks[encounter_id]
         rows.append((title, pick, shown))
 
     sheet = os.path.join(work_dir, "sheet.png")
@@ -2098,7 +2158,8 @@ def cmd_auto(args):
     if args.guides and not os.path.exists(args.guides_file):
         print("  no %s, so no guides: every boss gets the usual three"
               % args.guides_file)
-    sheet = run_auto(args.shots, args.sv, picks, work, args.guides, args.guides_file)
+    sheet = run_auto(args.shots, args.sv, picks, work, args.guides, args.guides_file,
+                     args.catalog_file)
     with open(os.path.join(work, "manifest.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
     needs = 0
@@ -2188,6 +2249,10 @@ def main():
     a.add_argument("--guides-file", metavar="LUA", default=GUIDES_PATH,
                    help="read the guides from here instead of "
                         "data/PortraitGuides.lua")
+    a.add_argument("--catalog-file", metavar="LUA", default=CATALOG_PATH,
+                   help="read the picker's catalog from here instead of "
+                        "data/PortraitGuideCatalog.lua (needed to honour "
+                        "PortraitGuidePicks in the SavedVariables file)")
     a.set_defaults(func=cmd_auto)
 
     args = ap.parse_args()

@@ -211,5 +211,134 @@ class GenerateTest(unittest.TestCase):
         self.assertIn("-- Plunder (The Hall of Thanes)", self.text())
 
 
+LISTFILE = (
+    "521744;interface/encounterjournal/ui-ej-boss-default.blp\n"
+    "607761;interface/encounterjournal/ui-ej-boss-rotgrip.blp\n"
+    "522230;interface/encounterjournal/ui-ej-boss-grilek.blp\n"
+    "607664;interface/encounterjournal/ui-ej-boss-gonks-aspect.blp\n"
+    "5875512;interface/encounterjournal/ui-ej-boss-sneed.blp\n"
+    "607900;interface/encounterjournal/ui-ej-boss-skycapn kragg.blp\n"
+    "607901;interface/encounterjournal/ui-ej-boss-skycapn kragg.png\n"
+    "607902;interface/encounterjournal/ui-ej-bosstextures/other.blp\n")
+
+NAMES = (
+    "Name_lang,Description_lang,ID,JournalEncounterID,CreatureDisplayInfoID,FileDataID,"
+    "OrderIndex,UiModelSceneID\n"
+    "Rotgrip,,1,1,1,607761,0,9\n"
+    "\"Gri'lek\",,2,2,1,522230,0,9\n"
+    "\"Skycap'n Kragg\",,3,3,1,607900,0,9\n"
+    "Second Creature,,4,4,1,607761,1,9\n"
+    "Nobody,,5,5,1,0,0,9\n")
+
+
+class CatalogTest(unittest.TestCase):
+    def build(self, **kwargs):
+        return gen.catalog_entries(LISTFILE.splitlines(), NAMES.splitlines(), **kwargs)
+
+    def test_the_rule_is_a_named_constant(self):
+        self.assertEqual(gen.CATALOG_MAX_FILE_ID, 1000000)
+
+    def test_keeps_only_boss_portraits_below_the_threshold_without_the_placeholder(self):
+        files = [e["file"] for e in self.build()]
+        self.assertEqual(sorted(files), [522230, 607664, 607761, 607900])
+
+    def test_a_higher_threshold_lets_newer_art_in(self):
+        self.assertIn(5875512, [e["file"] for e in self.build(max_file_id=10 ** 8)])
+
+    def test_the_default_art_is_never_in_it(self):
+        self.assertNotIn(521744, [e["file"] for e in self.build(max_file_id=10 ** 8)])
+
+    def test_names_come_from_the_journal_and_fall_back_to_the_file_name(self):
+        by_file = {e["file"]: e for e in self.build()}
+        self.assertEqual(by_file[607761], {"file": 607761, "name": "UI-EJ-BOSS-Rotgrip",
+                                           "boss": "Rotgrip"})
+        self.assertEqual(by_file[522230]["boss"], "Gri'lek")
+        self.assertEqual(by_file[607900]["name"], "UI-EJ-BOSS-Skycapn Kragg")
+        # no journal row: derived from the file name
+        self.assertEqual(by_file[607664]["boss"], "Gonks Aspect")
+        self.assertEqual(by_file[607664]["name"], "UI-EJ-BOSS-gonks-aspect")
+
+    def test_sorted_by_boss(self):
+        bosses = [e["boss"] for e in self.build()]
+        self.assertEqual(bosses, sorted(bosses, key=str.lower))
+
+    def test_renders_crlf_and_reads_back_with_the_cutters_reader(self):
+        text = gen.render_catalog(self.build())
+        self.assertTrue(text.startswith("select(2, ...).SetupGlobalFacade()\r\n"))
+        self.assertIn("\r\nPortraitGuideCatalog = {\r\n", text)
+        self.assertIn("1000000", text)
+        self.assertNotIn("\n", text.replace("\r\n", ""))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "PortraitGuideCatalog.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(text)
+            read = mb.read_portrait_catalog(path)
+        self.assertEqual(sorted(read), [522230, 607664, 607761, 607900])
+        self.assertEqual(read[522230]["boss"], "Gri'lek")
+
+    def test_a_name_with_quotes_survives(self):
+        text = gen.render_catalog([{"file": 1, "name": "UI-EJ-BOSS-X", "boss": 'A "B" \\C'}])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "c.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(text)
+            self.assertEqual(mb.read_portrait_catalog(path)[1]["boss"], 'A "B" \\C')
+
+    def test_writing_twice_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lf, names, out = (os.path.join(tmp, n) for n in ("l.csv", "n.csv", "c.lua"))
+            for path, text in ((lf, LISTFILE), (names, NAMES)):
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            self.assertTrue(gen.generate_catalog(lf, names, out))
+            self.assertFalse(gen.generate_catalog(lf, names, out))
+
+
+def silhouette(left, right, top=8, bottom=64, soft=0):
+    """A 128x64 portrait with an opaque box (`soft` alpha if given)."""
+    from PIL import Image
+    im = Image.new("RGBA", (128, 64), (0, 0, 0, 0))
+    im.paste((200, 100, 50, soft or 255), (left, top, right, bottom))
+    return im
+
+
+class AverageTest(unittest.TestCase):
+    def folder(self, tmp, shots):
+        """A folder of portraits named as the catalog says; returns the catalog."""
+        catalog = []
+        for i, (name, im) in enumerate(shots):
+            im.save(os.path.join(tmp, name + ".png"))
+            catalog.append({"file": i + 1, "name": name, "boss": name})
+        return catalog
+
+    def test_the_average_is_white_with_the_mean_alpha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = self.folder(tmp, [("UI-EJ-BOSS-A", silhouette(0, 64)),
+                                        ("UI-EJ-BOSS-B", silhouette(32, 96))])
+            im, used = gen.average_portrait(tmp, catalog)
+        self.assertEqual((used, im.size), (2, (128, 64)))
+        px = im.load()
+        self.assertEqual(px[10, 30], (255, 255, 255, 128))   # in one of two
+        self.assertEqual(px[50, 30], (255, 255, 255, 255))   # in both
+        self.assertEqual(px[120, 30][3], 0)                  # in neither
+        self.assertEqual(px[50, 2][3], 0)                    # above both heads
+
+    def test_a_larger_two_to_one_portrait_is_resized_and_others_are_skipped(self):
+        from PIL import Image
+        big = silhouette(0, 64).resize((256, 128))
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = self.folder(tmp, [("UI-EJ-BOSS-A", big),
+                                        ("UI-EJ-BOSS-Square", Image.new("RGBA", (64, 64)))])
+            catalog.append({"file": 99, "name": "UI-EJ-BOSS-Missing", "boss": "Missing"})
+            im, used = gen.average_portrait(tmp, catalog)
+        self.assertEqual(used, 1)
+        self.assertEqual(im.size, (128, 64))
+
+    def test_an_empty_folder_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                gen.average_portrait(tmp, [{"file": 1, "name": "UI-EJ-BOSS-A", "boss": "A"}])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2759,6 +2759,20 @@ PROBE = """
         out.guidesMalformed = malformed
         out.guidesUnknownEncounter = unknown
 
+        -- The picker's catalog: every retail portrait offered for any boss.
+        -- Generated, so shape only: a numeric file id and a UI-EJ-BOSS name.
+        local catalog, catalogMalformed = 0, 0
+        for _, entry in ipairs(PortraitGuideCatalog or {}) do
+            catalog = catalog + 1
+            if type(entry) ~= "table" or type(entry.file) ~= "number"
+                or type(entry.name) ~= "string" or type(entry.boss) ~= "string"
+                or not entry.name:find("^UI%-EJ%-BOSS%-") then
+                catalogMalformed = catalogMalformed + 1
+            end
+        end
+        out.guideCatalogLoaded = (catalog > 0) and 1 or 0
+        out.guideCatalogMalformed = catalogMalformed
+
         local seed = PortraitGuide.Get(3494)
         out.guideSeed = (seed and seed.file == 607538 and seed.boss == "Ancient Stone Keeper") and 1 or 0
         out.guideMissingIsNil = (PortraitGuide.Get(-1) == nil) and 1 or 0
@@ -3011,6 +3025,8 @@ GUIDE_EXPECTED = {
     "guidesLoaded": 1,
     "guidesMalformed": 0,
     "guidesUnknownEncounter": 0,
+    "guideCatalogLoaded": 1,
+    "guideCatalogMalformed": 0,
     "guideSeed": 1,
     "guideMissingIsNil": 1,
     "guideSetBeforeAttach": 1,
