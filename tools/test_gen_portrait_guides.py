@@ -311,17 +311,40 @@ class AverageTest(unittest.TestCase):
             catalog.append({"file": i + 1, "name": name, "boss": name})
         return catalog
 
-    def test_the_average_is_white_with_the_mean_alpha(self):
+    def staggered(self, tmp):
+        """Ten portraits whose left edge steps 4px apart, so coverage climbs
+        from 10% at x=8 to 100% at x=44 and stays there to x=100."""
+        return self.folder(tmp, [("UI-EJ-BOSS-%d" % i, silhouette(8 + 4 * i, 100))
+                                 for i in range(10)])
+
+    def test_the_guide_is_white_contour_lines_at_four_times_the_size(self):
         with tempfile.TemporaryDirectory() as tmp:
-            catalog = self.folder(tmp, [("UI-EJ-BOSS-A", silhouette(0, 64)),
-                                        ("UI-EJ-BOSS-B", silhouette(32, 96))])
-            im, used = gen.average_portrait(tmp, catalog)
-        self.assertEqual((used, im.size), (2, (128, 64)))
+            im, used = gen.average_portrait(tmp, self.staggered(tmp))
+        s = gen.AVERAGE_SCALE
+        self.assertEqual((used, im.size), (10, (128 * s, 64 * s)))
+        self.assertEqual(s, 4)
         px = im.load()
-        self.assertEqual(px[10, 30], (255, 255, 255, 128))   # in one of two
-        self.assertEqual(px[50, 30], (255, 255, 255, 255))   # in both
-        self.assertEqual(px[120, 30][3], 0)                  # in neither
-        self.assertEqual(px[50, 2][3], 0)                    # above both heads
+        self.assertEqual(px[200, 200][:3], (255, 255, 255))
+        # a typical boss's edge (50%, x about 20) is the crisp line...
+        line50 = max(px[x, 200][3] for x in range(100, 124))
+        self.assertGreaterEqual(line50, 200)
+        # ...the 90% line is fainter, the 10% line fainter still
+        line90 = max(px[x, 200][3] for x in range(160, 190))
+        line10 = max(px[x, 200][3] for x in range(14, 50))
+        self.assertTrue(line50 > line90 > line10 > 0, (line50, line90, line10))
+        # inside the 50% line is a very light fill, not a blob
+        fill = px[300, 200][3]
+        self.assertTrue(0 < fill <= 60, fill)
+        # nothing above every head, nor right of every right edge
+        self.assertEqual(px[200, 4][3], 0)
+        self.assertEqual(px[4 * 126, 200][3], 0)
+
+    def test_the_lines_are_not_the_filled_average(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            im, _ = gen.average_portrait(tmp, self.staggered(tmp))
+        # the old guide was opaque everywhere every portrait was
+        self.assertLess(im.getchannel("A").getextrema()[1], 256)
+        self.assertLessEqual(im.load()[4 * 80, 4 * 40][3], 60)
 
     def test_a_larger_two_to_one_portrait_is_resized_and_others_are_skipped(self):
         from PIL import Image
@@ -332,7 +355,7 @@ class AverageTest(unittest.TestCase):
             catalog.append({"file": 99, "name": "UI-EJ-BOSS-Missing", "boss": "Missing"})
             im, used = gen.average_portrait(tmp, catalog)
         self.assertEqual(used, 1)
-        self.assertEqual(im.size, (128, 64))
+        self.assertEqual(im.size, (128 * gen.AVERAGE_SCALE, 64 * gen.AVERAGE_SCALE))
 
     def test_an_empty_folder_refuses(self):
         with tempfile.TemporaryDirectory() as tmp:

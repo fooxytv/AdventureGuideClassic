@@ -324,16 +324,26 @@ def generate_catalog(listfile_path, names_path, out_path, max_file_id=CATALOG_MA
 
 
 AVERAGE_PATH = os.path.join(AG_ROOT, "images", "PortraitGuideAverage.png")
+# The guide is drawn about 3.6x the 128x64 it is cut from, so it is made at 4x
+# (512x256, still 2:1) to keep its lines crisp rather than stretched.
+AVERAGE_SCALE = 4
+_SUPER = 2                       # the lines are drawn at 8x and averaged down
+# (share of portraits covering, line alpha, line width in 512x256 pixels)
+AVERAGE_LINES = ((0.10, 110, 2), (0.90, 150, 2), (0.50, 255, 3))
+AVERAGE_FILL = 30                # alpha inside the 50% line
 
 
 def average_portrait(folder, catalog):
-    """(image, count): a white 128x64 whose alpha is the mean alpha of every
-    catalog portrait found in `folder` (by name, as the cutter looks one up).
+    """(image, count): a white guide, AVERAGE_SCALE x 128x64, drawn as the
+    contours of how many of the catalog portraits found in `folder` (by name,
+    as the cutter looks one up) cover each pixel.
 
     A portrait is sized to 128x64 the way like_crop does, so long as it is 2:1;
-    one that is not, or is not in the folder, is left out. The result reads as
-    an outline of where a typical boss sits: opaque where every portrait is,
-    clear where none is.
+    one that is not, or is not in the folder, is left out. A crisp line marks
+    where half the portraits reach (a typical boss), a fainter one where 90%
+    do (what every boss fills) and another where 10% do (the outer reach), with
+    a very light fill inside the first so it still reads as a shape. A plain
+    average was too soft a blob to size a boss against.
     """
     total, used = [0] * (WIDTH * HEIGHT), 0
     for entry in catalog:
@@ -349,9 +359,23 @@ def average_portrait(folder, catalog):
         used += 1
     if not used:
         sys.exit("none of the %d catalog portraits is in %s" % (len(catalog), folder))
-    alpha = Image.new("L", (WIDTH, HEIGHT))
-    alpha.frombytes(bytes(int(t / used + 0.5) for t in total))
-    out = Image.new("RGBA", (WIDTH, HEIGHT), (255, 255, 255, 255))
+    coverage = Image.new("L", (WIDTH, HEIGHT))
+    coverage.frombytes(bytes(int(t / used + 0.5) for t in total))
+    # smooth so the lines are not jagged, then up to the drawing size
+    from PIL import ImageChops, ImageFilter
+    big = AVERAGE_SCALE * _SUPER
+    coverage = coverage.filter(ImageFilter.GaussianBlur(1.5))
+    coverage = coverage.resize((WIDTH * big, HEIGHT * big), Image.BICUBIC)
+    alpha = Image.new("L", coverage.size, 0)
+    for share, strength, width in AVERAGE_LINES:
+        mask = coverage.point(lambda v, t=share * 255: 255 if v >= t else 0)
+        k = width * _SUPER + 1
+        edge = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(k | 1)))
+        if share == 0.50:
+            alpha = ImageChops.lighter(alpha, mask.point(lambda v: AVERAGE_FILL if v else 0))
+        alpha = ImageChops.lighter(alpha, edge.point(lambda v, s=strength: s if v else 0))
+    alpha = alpha.resize((WIDTH * AVERAGE_SCALE, HEIGHT * AVERAGE_SCALE), Image.BOX)
+    out = Image.new("RGBA", alpha.size, (255, 255, 255, 255))
     out.putalpha(alpha)
     return out, used
 
