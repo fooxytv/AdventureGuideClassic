@@ -94,8 +94,13 @@ local UPGRADE_CAP = 4
 ]]
 local UPGRADE_NEAR = 3
 
--- Saved to a raid this week: nothing to be had there until it resets, so it sinks as
--- far as a cleared instance does, for the same reason.
+--[[
+	Saved to a raid this week and cleared it: nothing to be had there until it resets,
+	so it sinks as far as a cleared instance does, for the same reason. A lockout with
+	bosses still up is somewhere to go back to, so it takes no penalty; one whose
+	progress the client does not report is treated as cleared, as before progress
+	was read.
+]]
 local SAVED_PENALTY = 25
 
 local function WorthCountingUpgrades(instance, playerLevel)
@@ -266,7 +271,7 @@ function SuggestionService.GetRanked()
 			-- field nor the penalty exists there.
 			local lockout = raids[instance.name] and LockoutService
 				and LockoutService.Get(instance.name)
-			if lockout and lockout.saved then
+			if lockout and lockout.saved and not ((lockout.bossesLeft or 0) > 0) then
 				score = score + SAVED_PENALTY
 			end
 			table.insert(ranked, {
@@ -282,6 +287,7 @@ function SuggestionService.GetRanked()
 				upgradeItem = upgradeItem,
 				saved = lockout and lockout.saved,
 				resetsIn = lockout and lockout.resetsIn,
+				bossesLeft = lockout and lockout.bossesLeft,
 				-- Stations the character can use here. A line on the card, not a
 				-- score term: a station is a reason to visit, not to run the place.
 				stations = ProfessionService and ProfessionService.StationsFor(instance) or { },

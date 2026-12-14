@@ -61,8 +61,15 @@ function LockoutService.IsAvailable()
 	return answered and Compat.GetSavedInstances() ~= nil
 end
 
+-- Bosses still up this lockout, or nil when the client does not say.
+local function BossesLeft(numEncounters, progress)
+	if not (numEncounters and progress) or numEncounters <= 0 then return nil end
+	return math.max(numEncounters - progress, 0)
+end
+
 --[[
-	{ saved = true, resetsIn = seconds } for a raid this character is saved to,
+	{ saved = true, resetsIn = seconds, bossesLeft = n } for a raid this character is
+	saved to (bossesLeft nil when the client does not report progress),
 	{ saved = false } for one it is not, and nil when the client cannot say -- no
 	API, or no answer from the server yet. Read fresh each time: the list is a few
 	entries and the client already holds it.
@@ -74,7 +81,8 @@ function LockoutService.Get(instanceName)
 	if not instanceName then return { saved = false } end
 	for _, entry in ipairs(saved) do
 		if entry.isRaid and entry.locked and Matches(entry.name, instanceName) then
-			return { saved = true, resetsIn = entry.resetsIn }
+			return { saved = true, resetsIn = entry.resetsIn,
+				bossesLeft = BossesLeft(entry.numEncounters, entry.encounterProgress) }
 		end
 	end
 	return { saved = false }

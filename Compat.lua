@@ -264,9 +264,12 @@ end
 
 --[[
 	The instances this character is saved to, as
-	{ { name, locked, resetsIn, isRaid } }: the client's own name for each, whether
-	the lockout still holds (an extended one counts), seconds until it resets, and
-	whether it is a raid. nil when the client has no saved-instance API, which is
+	{ { name, locked, resetsIn, isRaid, numEncounters, encounterProgress } }: the
+	client's own name for each, whether the lockout still holds (an extended one
+	counts), seconds until it resets, whether it is a raid, and how many bosses it
+	has and how many are down this lockout -- GetSavedInstanceInfo's 11th and 12th
+	returns, nil where a client does not give them, which a caller reads as
+	unknown. nil when the client has no saved-instance API, which is
 	not known for Forever -- /agcprobe reports it -- so a caller treats nil as "cannot
 	say", never as "saved to nothing".
 
@@ -278,13 +281,16 @@ function Compat.GetSavedInstances()
 	if not (getCount and getInfo) then return nil end
 	local list = { }
 	for index = 1, getCount() or 0 do
-		local name, _, resetsIn, _, locked, extended, _, isRaid = getInfo(index)
+		local name, _, resetsIn, _, locked, extended, _, isRaid, _, _,
+			numEncounters, encounterProgress = getInfo(index)
 		if name then
 			list[#list + 1] = {
 				name = name,
 				locked = (locked or extended) and true or false,
 				resetsIn = resetsIn or 0,
 				isRaid = isRaid and true or false,
+				numEncounters = type(numEncounters) == "number" and numEncounters or nil,
+				encounterProgress = type(encounterProgress) == "number" and encounterProgress or nil,
 			}
 		end
 	end

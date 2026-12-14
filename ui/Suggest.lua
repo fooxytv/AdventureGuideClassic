@@ -211,8 +211,15 @@ local function WantedLine(count)
 			or ("%d items you are still hunting drop here."):format(count)
 end
 
--- "Saved. Resets in 2 days." -- days while there are some, then hours.
-local function SavedLine(seconds)
+--[[
+	"Saved. 3 bosses left." while some are up this lockout; otherwise "Saved. Resets
+	in 2 days." -- days while there are some, then hours.
+]]
+local function SavedLine(seconds, bossesLeft)
+	if bossesLeft and bossesLeft > 0 then
+		return bossesLeft == 1 and "Saved. 1 boss left."
+			or ("Saved. %d bosses left."):format(bossesLeft)
+	end
 	seconds = seconds or 0
 	local days = math.floor(seconds / 86400)
 	if days >= 2 then return ("Saved. Resets in %d days."):format(days) end
@@ -254,7 +261,7 @@ local function Describe(suggestion)
 	end
 	-- A raid this character is saved to says so, whichever card it is on.
 	if suggestion.saved then
-		lines[#lines + 1] = SavedLine(suggestion.resetsIn)
+		lines[#lines + 1] = SavedLine(suggestion.resetsIn, suggestion.bossesLeft)
 	end
 	local range = suggestion.levelRange
 	if range then

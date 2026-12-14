@@ -588,8 +588,12 @@ _G.GetNumSavedInstances = function() return #_G.AGC_TEST_SAVED end
 _G.GetSavedInstanceInfo = function(index)
 	local saved = _G.AGC_TEST_SAVED[index]
 	if not saved then return nil end
+	-- name, id, reset, difficulty, locked, extended, instanceIDMostSig, isRaid,
+	-- maxPlayers, difficultyName, numEncounters, encounterProgress. The last two are
+	-- nil unless a test sets them, which is a client that does not report progress.
 	return saved.name, index, saved.resetsIn or 0, 9, saved.locked == true,
-		saved.extended == true, 0, saved.isRaid == true, 40
+		saved.extended == true, 0, saved.isRaid == true, 40, "Normal",
+		saved.numEncounters, saved.progress
 end
 _G.RequestRaidInfo = function()
 	_G.AGC_TEST_RAID_INFO_REQUESTS = _G.AGC_TEST_RAID_INFO_REQUESTS + 1

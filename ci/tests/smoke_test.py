@@ -3588,6 +3588,25 @@ PROBE = """
             and savedEntry.resetsIn == 2 * 86400 + 5 and savedRank > otherRank) and 1 or 0
 
         --[[
+            Saved with bosses still up this lockout: there is something to go back
+            for, so no penalty, and the entry says how many are left. Cleared, or
+            a client that does not report progress, keeps the penalty. Progress is
+            GetSavedInstanceInfo's 11th and 12th returns.
+        ]]
+        local function bossesLeft(numEncounters, progress)
+            save({ { name = first.name, locked = true, resetsIn = 100, isRaid = true,
+                numEncounters = numEncounters, progress = progress } })
+            local lockout = LockoutService.Get(first.name)
+            local entry, rank = entryFor(first)
+            local _, other = entryFor(second)
+            return tostring(lockout and lockout.bossesLeft) .. ":"
+                .. tostring(entry and entry.bossesLeft) .. ":"
+                .. (rank > other and "sunk" or "kept")
+        end
+        out.lockoutBossesLeft = table.concat({ bossesLeft(10, 4), bossesLeft(10, 10),
+            bossesLeft(nil, nil) }, ",")
+
+        --[[
             The right-hand card at the cap: the best raid not saved that has a reason
             to go. Saved to it, no reason, no API, or below the cap: no lockout card,
             and the page falls back to what it showed before.
@@ -4120,6 +4139,8 @@ LOCKOUT_EXPECTED = {
     "lockoutAbsentIsNil": 1,
     "lockoutAbsentLeavesRanking": 1,
     "lockoutSavedPenalty": 1,
+    # bosses left (service:entry:rank) with 4 of 10 down | all 10 down | no progress
+    "lockoutBossesLeft": "6:6:kept,0:0:sunk,nil:nil:sunk",
     # with a reason | saved to it | no reason | no API | below the cap
     "lockoutCompanion": "lockout,fallback,fallback,fallback,levelling",
     # requests made by ranking, by Request, listeners told, Request without the API
