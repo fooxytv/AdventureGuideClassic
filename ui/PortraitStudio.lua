@@ -218,6 +218,10 @@ end
 
 -- Returns whether it stored anything, so the readout can say "saved" only when
 -- that is true: with no display loaded there is no key to file the pose under.
+--
+-- `turned` says a Turn button was pressed on this display. The facing is saved
+-- either way, but without the flag it is only the turn carried over from the
+-- last boss, and Shoot all must not take it for this one's.
 local function SavePose()
 	local store = PoseStore()
 	if not (store and studio and studio.loadedDisplay) then return false end
@@ -226,15 +230,18 @@ local function SavePose()
 		facing = studio.facing,
 		height = studio.height,
 		side = studio.side,
+		turned = studio.turned or nil,
 	}
 	return true
 end
 
 -- Nothing saved leaves the current pose alone, which is what carries a tuned
--- framing on to the next boss -- the behaviour that was there before this.
+-- framing on to the next boss -- the behaviour that was there before this. A
+-- pose saved before `turned` existed reads as not turned.
 local function LoadPose(displayId)
 	local store = PoseStore()
 	local saved = store and store[displayId]
+	studio.turned = saved and saved.turned == true or false
 	if not saved then return false end
 	studio.zoom = saved.zoom or studio.zoom
 	studio.facing = saved.facing or studio.facing
@@ -285,9 +292,10 @@ end
 	the neutral one, so they still need an eye on them.
 
 	During Shoot all the pose is set aside for a fixed one: WIDE_ZOOM, no lift, no
-	pan, and the facing the studio had when Shoot all was pressed. That is done here rather than by the run, because the
-	model reframes itself through this when it finishes loading: a framing set
-	anywhere else would be undone a frame later.
+	pan, and the turn saved for that display if Turn was pressed on it, else 0.
+	That is done here rather than by the run, because the model reframes itself
+	through this when it finishes loading: a framing set anywhere else would be
+	undone a frame later.
 ]]
 Frame = function()
 	local model = studio and studio.model
@@ -303,9 +311,11 @@ Frame = function()
 		-- A boss whose models rest facing the wrong way is turned once by hand; the
 		-- Turn buttons save that per display, and the run keeps it. Every other boss
 		-- keeps its own resting turn (facing 0): carrying the studio's current turn
-		-- onto them turned Varrox Bleakhoof away. Zoom, lift and pan stay fixed so
-		-- the offline crop always sees the whole creature.
-		local facing = studio.poseIsSaved and studio.facing or 0
+		-- onto them turned Varrox Bleakhoof away. A saved pose is not enough to go
+		-- on, since Zoom or Lift on a boss saves the turn carried over from the last
+		-- one; only `turned` says Turn was pressed on this display. Zoom, lift and
+		-- pan stay fixed so the offline crop always sees the whole creature.
+		local facing = studio.turned and studio.facing or 0
 		preset = { scale = WIDE_ZOOM, y = 0, z = 0, facing = facing }
 	end
 	local height = CreatureModelService.GetHeight(displayId)
@@ -861,7 +871,9 @@ local function Plate(run, boss, chroma, nextStep)
 			end
 			stamp = date(STAMP_FORMAT)
 			display = studio.loadedDisplay
+			run.inFlight = true
 		end, function(ok, Restore)
+			run.inFlight = false
 			Restore()
 			run.lastSecond = date(STAMP_FORMAT)
 			local log = ShotLog()
@@ -996,9 +1008,19 @@ end
 --[[
 	Closing the studio stops a run as well as putting the screenshot format back:
 	the shots after it would photograph the game world, not a backdrop.
+
+	The run is finished there and then unless a shot is in flight, which has to be
+	waited for and logged. Left to the next timer that checks, a studio reopened
+	in the meantime would still hold the run and its controls stay locked.
+	Whatever timer is still pending then finds the run cancelled, and FinishRun
+	ignores a run that is no longer the studio's.
 ]]
 local function OnStudioHidden()
-	if studio.run then studio.run.cancelled = true end
+	local run = studio.run
+	if run then
+		run.cancelled = true
+		if not run.inFlight then FinishRun(run) end
+	end
 	PopScreenshotFormat()
 end
 
@@ -1117,6 +1139,7 @@ local function Nudge(field, delta)
 			studio.zoom + 0.1 * delta * step))
 	elseif field == "facing" then
 		studio.facing = studio.facing + 0.1 * delta * step
+		studio.turned = true
 	elseif field == "side" then
 		studio.side = studio.side + 0.1 * delta * step
 	else

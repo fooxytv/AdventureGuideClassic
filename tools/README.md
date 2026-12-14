@@ -558,7 +558,8 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
 1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
    Most models settle facing the right way on their own. One that does not is
    turned once with Turn in the studio, which saves that turn for its model; Shoot
-   all then uses each boss's saved turn, and leaves the rest at their own resting
+   all then uses the saved turn of each model Turn was pressed on, and leaves the
+   rest at their own resting turn -- Zoom or Lift alone saves a pose but not a
    turn. Zoom, lift and pan are fixed.
    Shoot all walks the bosses in the studio's current scope, so with "Needs art"
    on it shoots only the bosses still carrying the placeholder.
