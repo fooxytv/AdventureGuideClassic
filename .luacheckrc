@@ -31,6 +31,7 @@ globals = {
     "EncounterObjective",
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
+    "EnchantService",
     "InstanceService", "LeatrixMapsService", "LockoutService", "LootFilterService",
     "ModelPresetService", "NPCService", "ProfessionService",
     "SearchService", "SettingsService", "SpellsByLevelService",
@@ -81,7 +82,8 @@ globals = {
     -- Slash commands and the debug/test entry points driven from todo.md
     "SLASH_ADVENTUREGUIDECLASSIC1", "SLASH_AGCTEST1",
     "AdventureGuideClassic_DebugEvents",
-    "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_DebugUpgrades", "AGC_ResetAllEncounters",
+    "AGC_CheckEquipped", "AGC_DebugEnchants", "AGC_DebugLootFilter", "AGC_DebugUpgrades",
+    "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
@@ -166,6 +168,10 @@ read_globals = {
     -- surfaces without breaking the kill handler that fired it.
     "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
+    -- The equipped item's link, whose second field is its enchant (EnchantService).
+    "GetInventoryItemLink",
+    -- The enchant card's button opens the character pane, out of combat only.
+    "ToggleCharacter", "PaperDollFrame",
     -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
     -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
     -- on every client.

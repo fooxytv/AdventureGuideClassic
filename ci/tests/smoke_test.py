@@ -4048,6 +4048,163 @@ PROBE = """
     end
 
     --[[
+        Missing enchants. The stub writes the enchant into the equipped item's link
+        (AGC_TEST_ENCHANTS), with empty fields on Forever and zeros on the Classic
+        line for a bare item, so each spelling is read on some client. Head, legs,
+        shoulders and rings count on TBC only, rings only with Enchanting 360; the
+        ranged slot never; a held-in-off-hand item never; a two-hander once.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local ITEMS, EQUIPPED, ENCHANTS = _G.AGC_TEST_ITEMS, _G.AGC_TEST_EQUIPPED,
+            _G.AGC_TEST_ENCHANTS
+        local cap = Compat.GetMaxPlayerLevel()
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local function wear(slot, itemID, item, enchant)
+            ITEMS[itemID] = item
+            EQUIPPED[slot] = itemID
+            ENCHANTS[slot] = enchant
+        end
+        local function clear()
+            for key in pairs(EQUIPPED) do EQUIPPED[key] = nil end
+            for key in pairs(ENCHANTS) do ENCHANTS[key] = nil end
+        end
+        local function missing()
+            local names = {}
+            for _, row in ipairs(EnchantService.Missing()) do
+                names[#names + 1] = row.slotName
+                if type(row.slot) ~= "number" or type(row.itemLink) ~= "string" then
+                    names[#names + 1] = "badrow"
+                end
+            end
+            return #names > 0 and table.concat(names, "+") or "none"
+        end
+        local equippedWas = {}
+        for key, value in pairs(EQUIPPED) do equippedWas[key] = value end
+        clear()
+
+        local ARMOR, WEAPON = 4, 2
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        wear(15, 990901, { ilvl = 60, equipLoc = "INVTYPE_CLOAK", classID = ARMOR, subclassID = 1 })
+        wear(9, 990902, { ilvl = 60, equipLoc = "INVTYPE_WRIST", classID = ARMOR, subclassID = 4 }, 1883)
+        wear(5, 990903, { ilvl = 60, equipLoc = "INVTYPE_CHEST", classID = ARMOR, subclassID = 4 })
+        wear(16, 990904, { ilvl = 60, equipLoc = "INVTYPE_2HWEAPON", classID = WEAPON, subclassID = 1 })
+        wear(1, 990905, { ilvl = 60, equipLoc = "INVTYPE_HEAD", classID = ARMOR, subclassID = 4 })
+        wear(18, 990906, { ilvl = 60, equipLoc = "INVTYPE_RANGED", classID = WEAPON, subclassID = 2 })
+        wear(11, 990907, { ilvl = 60, equipLoc = "INVTYPE_FINGER", classID = ARMOR, subclassID = 0 })
+        local results = { missing() }
+        skills({ { name = "Enchanting", rank = 360 } })
+        results[#results + 1] = missing()
+        skills({ { name = "Enchanting", rank = 359 } })
+        results[#results + 1] = missing()
+        skills({})
+
+        -- The off hand: a held-in-off-hand item does not count, a shield does.
+        wear(16, 990908, { ilvl = 60, equipLoc = "INVTYPE_WEAPONMAINHAND", classID = WEAPON, subclassID = 0 })
+        wear(17, 990909, { ilvl = 60, equipLoc = "INVTYPE_HOLDABLE", classID = ARMOR, subclassID = 0 })
+        local held = missing()
+        wear(17, 990910, { ilvl = 60, equipLoc = "INVTYPE_SHIELD", classID = ARMOR, subclassID = 6 })
+        results[#results + 1] = held .. "/" .. missing()
+
+        --[[
+            Below the cap only rare-or-better gear within five levels counts, and an
+            item the client has not cached is skipped rather than nagged about.
+        ]]
+        clear()
+        _G.AGC_TEST_LEVEL = cap - 10
+        wear(15, 990911, { ilvl = 50, minLevel = 48, quality = 2, equipLoc = "INVTYPE_CLOAK", classID = ARMOR, subclassID = 1 })
+        wear(5, 990912, { ilvl = 50, minLevel = cap - 15, quality = 3, equipLoc = "INVTYPE_CHEST", classID = ARMOR, subclassID = 4 })
+        wear(16, 990913, { ilvl = 45, minLevel = cap - 16, quality = 4, equipLoc = "INVTYPE_WEAPON", classID = WEAPON, subclassID = 0 })
+        wear(8, 990914, { ilvl = 50, minLevel = cap - 10, quality = 3, uncached = true, equipLoc = "INVTYPE_FEET", classID = ARMOR, subclassID = 4 })
+        results[#results + 1] = missing()
+
+        -- No inventory-link API at all: nothing, not an error.
+        local linkApi = _G.GetInventoryItemLink
+        _G.GetInventoryItemLink = nil
+        local ok, none = pcall(EnchantService.Missing)
+        _G.GetInventoryItemLink = linkApi
+        results[#results + 1] = (ok and type(none) == "table" and #none == 0) and "noapi" or "error"
+        out.enchantMissing = table.concat(results, ",")
+
+        --[[
+            The reminder: last in the carousel at the cap, worded within the small
+            pane, and no effect on any instance's score.
+        ]]
+        clear()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do names[#names + 1] = entry.name end
+            return table.concat(names, "|")
+        end
+        local bareOrder = order()
+        local bareReminders = SuggestionService.GetReminders(SuggestionService.GetRanked())
+        local hadEnchant = false
+        for _, entry in ipairs(bareReminders) do
+            if entry.kind == "enchant" then hadEnchant = true end
+        end
+        wear(15, 990901, ITEMS[990901])
+        wear(9, 990902, ITEMS[990902])
+        wear(16, 990908, ITEMS[990908])
+        local reminders = SuggestionService.GetReminders(SuggestionService.GetRanked())
+        local last = reminders[#reminders]
+        out.enchantReminder = table.concat({
+            hadEnchant and "bare-had-card" or "bare-none",
+            (last and last.kind == "enchant" and last.title == "Enchants") and "last" or "notlast",
+            #reminders == #bareReminders + 1 and "added" or "count",
+            order() == bareOrder and "unscored" or "moved",
+        }, ",")
+        local function said(entry)
+            local lines, used = SuggestionService.Describe(entry, "small")
+            return table.concat(lines, "|") .. " [" .. used .. "/3]"
+        end
+        out.enchantLine = said(last or {})
+        local function slots(...)
+            local rows = {}
+            for index, name in ipairs({ ... }) do
+                rows[index] = { slot = index, slotName = name, itemLink = "item:1" }
+            end
+            return { kind = "enchant", title = "Enchants", missing = rows }
+        end
+        out.enchantLineOne = said(slots("cloak"))
+        out.enchantLineMany = said(slots("head", "shoulders", "cloak", "chest", "bracers",
+            "gloves", "legs", "boots", "main hand", "off hand"))
+
+        -- Changing gear tells listeners, once per event.
+        local told = 0
+        EnchantService.RegisterChangeListener(function() told = told + 1 end)
+        local fired = _G.__FireEvent("PLAYER_EQUIPMENT_CHANGED", 15, true)
+        out.enchantEvent = told .. ":" .. (fired > 0 and "fired" or "unheard")
+
+        -- /run AGC_DebugEnchants(): a line per slot with its verdict, then the total.
+        ENCHANTS[9] = 1883
+        local printWas, printed = _G.print, {}
+        _G.print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do parts[#parts + 1] = tostring((select(index, ...))) end
+            printed[#printed + 1] = table.concat(parts, " ")
+        end
+        local debugOk = pcall(_G.AGC_DebugEnchants)
+        _G.print = printWas
+        local joined = table.concat(printed, "\\n")
+        out.enchantDebug = (debugOk and joined:find("cloak", 1, true)
+            and joined:find("no enchant", 1, true)
+            and joined:find("enchanted", 1, true)
+            and joined:find("empty", 1, true)) and #printed or 0
+
+        clear()
+        for key, value in pairs(equippedWas) do EQUIPPED[key] = value end
+        skills({})
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -4420,6 +4577,22 @@ PROFESSION_EXPECTED = {
     # stays, follows, follows, clamped, clamped, empty, first, first, last, a card
     # with no instance keys on its kind alone
     "reminderPosition": "2,3,1,2,1,0,1,1,3,enchant:",
+    # Missing enchants, Era-shaped (TBC set below): at the cap | with Enchanting 360
+    # | 359 | held item / shield in the off hand | below the cap, where only the
+    # nearby rare chest counts and the uncached boots are skipped | no link API
+    "enchantMissing": (
+        "cloak+chest+main hand,cloak+chest+main hand,cloak+chest+main hand,"
+        "cloak+chest+main hand/cloak+chest+main hand+off hand,chest,noapi"
+    ),
+    "enchantReminder": "bare-none,last,added,unscored",
+    "enchantLine": "3 slots are missing an enchant: cloak, bracers, main hand. [3/3]",
+    "enchantLineOne": "1 slot is missing an enchant: cloak. [2/3]",
+    "enchantLineMany": (
+        "10 slots are missing an enchant: head, shoulders, cloak, chest and 6 more. [3/3]"
+    ),
+    "enchantEvent": "1:fired",
+    # Twelve slots and the total.
+    "enchantDebug": 13,
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -5239,6 +5412,11 @@ for _client, _expected in EXPECTED.items():
         # The Scholomance lab is tagged "classic", so TBC has no station there.
         _expected["professionStations"] = (
             "none,Blacksmithing+Mining,Mining,none,none,none:nil")
+        # Head counts on TBC, and the ring with Enchanting 360.
+        _expected["enchantMissing"] = (
+            "head+cloak+chest+main hand,head+cloak+chest+main hand+first ring,"
+            "head+cloak+chest+main hand,"
+            "head+cloak+chest+main hand/head+cloak+chest+main hand+off hand,chest,noapi")
 
 
 def main():

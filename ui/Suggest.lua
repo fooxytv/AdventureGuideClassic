@@ -226,6 +226,7 @@ end
 	can.
 ]]
 local function ButtonLabel(suggestion)
+	if suggestion.kind == "enchant" then return "Character" end
 	if suggestion.kind == "locked" then return "Preview" end
 	if suggestion.kind == "cleared" then return "Revisit" end
 	return "Open"
@@ -299,6 +300,51 @@ local function LeftOffCard()
 		description = table.concat(lines, "\n"),
 		icon = LEFT_OFF_ICON,
 		badge = QuestBadge(state),
+	}
+end
+
+--[[
+	The enchant card's portrait: the Enchanting profession's own icon, a plain file
+	path that every client in the line carries (CLAUDE.md, "Artwork": no atlas names).
+]]
+local ENCHANT_ICON = "Interface\\Icons\\Trade_Engraving"
+
+--[[
+	The enchant card's button opens the character pane, where the gear is.
+
+	ToggleCharacter is Blizzard's own call for the C key. Opening a panel from addon
+	code is fine out of combat; in combat lockdown the panel manager is not ours to
+	drive, so the click does nothing then rather than risk a blocked action. A pane
+	already open is left alone rather than toggled shut. No button at all on a client
+	without the function.
+]]
+local function CanOpenCharacterPane()
+	return ToggleCharacter ~= nil
+end
+
+local function OpenCharacterPane()
+	if not CanOpenCharacterPane() or InCombatLockdown() then return end
+	if PaperDollFrame and PaperDollFrame:IsVisible() then return end
+	ToggleCharacter("PaperDollFrame")
+end
+
+--[[
+	The ring on the enchant card's shoulder: the first bare item's icon, and every slot
+	in the tooltip, since the card's own line counts the tail once there are many.
+]]
+local function EnchantBadge(entry)
+	local missing = entry.missing or { }
+	local first = missing[1]
+	if not first then return nil end
+	local lines = { }
+	for index, row in ipairs(missing) do
+		local slotName = row.slotName:gsub("^%l", string.upper)
+		lines[index] = ("%s: %s"):format(slotName, row.itemLink)
+	end
+	return {
+		icon = Compat.GetItemIcon(tonumber(first.itemLink:match("item:(%-?%d+)"))),
+		title = "Missing an enchant",
+		lines = lines,
 	}
 end
 
@@ -402,7 +448,12 @@ local function BuildPane(parent, large)
 
 	pane.button = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
 	pane.button:SetScript("OnClick", function(self)
-		GoTo(self:GetParent().entry)
+		local entry = self:GetParent().entry
+		if entry and entry.kind == "enchant" then
+			OpenCharacterPane()
+			return
+		end
+		GoTo(entry)
 	end)
 
 	BuildReward(pane)
@@ -533,6 +584,17 @@ local function FillPane(pane, entry)
 	end
 	pane:Show()
 
+	-- The enchant reminder: worded by the service like an instance, but about gear.
+	if entry.kind == "enchant" then
+		SetIcon(pane.icon, ENCHANT_ICON)
+		pane.title:SetText(entry.title)
+		pane.description:SetText(Describe(entry, pane.large))
+		pane.button:SetText(ButtonLabel(entry))
+		pane.button:SetShown(CanOpenCharacterPane())
+		ShowBadge(pane, EnchantBadge(entry))
+		return
+	end
+
 	if not entry.instance then
 		SetIcon(pane.icon, entry.icon)
 		pane.title:SetText(entry.title)
@@ -605,7 +667,8 @@ end
 	two's business -- retail's own frame calls it the *primary* offset for that
 	reason, and fills its Suggestion2 and Suggestion3 from elsewhere entirely.
 
-	So: what to do now, what opens up next, and where this character left off.
+	So: what to do now, the reminders (what opens up next, lockouts, stations,
+	enchants -- a carousel of its own), and where this character left off.
 	Each side pane falls back to the ranking when it has nothing of its own to
 	say, because an empty pane is a hole in the artwork rather than a blank space.
 ]]
@@ -738,6 +801,11 @@ function component.Init(components_)
 
 	-- And lockouts, when the server's answer to LockoutService.Request arrives.
 	LockoutService.RegisterChangeListener(function()
+		if suggest:IsShown() then component.Refresh() end
+	end)
+
+	-- And the enchant card, when gear or level changes.
+	EnchantService.RegisterChangeListener(function()
 		if suggest:IsShown() then component.Refresh() end
 	end)
 

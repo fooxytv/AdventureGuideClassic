@@ -569,6 +569,28 @@ _G.geterrorhandler = function()
 	end
 end
 _G.GetInventoryItemID = function(_, slot) return _G.AGC_TEST_EQUIPPED[slot] end
+--[[
+	The equipped item's link, whose second field is its enchant: AGC_TEST_ENCHANTS[slot]
+	= enchantID for an enchanted item, nothing for a bare one. Empty by default.
+
+	Two spellings of "no enchant", because links have carried both: the empty fields
+	of the modern client on Forever, zeros on the Classic line. Like the item-level
+	split this is not a claim about which client writes which -- it is so each
+	spelling is read on some client.
+]]
+_G.AGC_TEST_ENCHANTS = {}
+_G.GetInventoryItemLink = function(_, slot)
+	local itemID = _G.AGC_TEST_EQUIPPED[slot]
+	if not itemID then return nil end
+	local enchant = _G.AGC_TEST_ENCHANTS[slot]
+	local fields
+	if client and client.retailShaped then
+		fields = ("%d:%s::::::::60:::::"):format(itemID, enchant and tostring(enchant) or "")
+	else
+		fields = ("%d:%d:0:0:0:0:0:0:60"):format(itemID, enchant or 0)
+	end
+	return ("|cffa335ee|Hitem:%s|h[Item %d]|h|r"):format(fields, itemID)
+end
 _G.GetItemInfo = ItemInfo
 _G.GetItemInfoInstant = ItemInfoInstant   -- moved to C_Item by __SetClient on Forever
 _G.GetNumLootItems = function() return 0 end

@@ -260,6 +260,19 @@ function Compat.GetItemRequiredLevel(item)
 end
 
 --[[
+	An item's quality (0 poor ... 3 rare, 4 epic): GetItemInfo's third return, C_Item
+	first. nil until the item is cached, like the two above.
+]]
+function Compat.GetItemQuality(item)
+	if not item then return nil end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if not getInfo then return nil end
+	local name, _, quality = getInfo(item)
+	if not name then return nil end
+	return quality
+end
+
+--[[
 	Where an item goes and what kind it is: equipLoc ("INVTYPE_HEAD"), classID and
 	subclassID, from GetItemInfoInstant -- static client data, so it answers for an
 	item the client has never seen. C_Item's first, then the global. nil when neither

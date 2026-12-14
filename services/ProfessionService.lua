@@ -49,6 +49,11 @@ local function SkillIn(ranks, profession)
 	return nil
 end
 
+-- The character's rank in one profession, by its English name; nil without it.
+function ProfessionService.GetRank(profession, ranks)
+	return SkillIn(ranks or Compat.GetProfessions(), profession)
+end
+
 --[[
 	Whether this client has the station, by the same tag rule loot uses: `filter` (or
 	`seasonFilter`) of "all", "era", "classic", "tbc" and the rest. That rule wants

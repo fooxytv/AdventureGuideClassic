@@ -26,6 +26,7 @@
     <Script file="services/UpgradeService.lua" />
     <Script file="services/LockoutService.lua" />
     <Script file="services/ProfessionService.lua" />
+    <Script file="services/EnchantService.lua" />
     <Script file="services/CreatureModelService.lua" />
     <Script file="services/ModelPresetService.lua" />
     <Script file="services/LeatrixMapsService.lua" />

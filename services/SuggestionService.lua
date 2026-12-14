@@ -420,6 +420,18 @@ local function StationCards(ranked)
 end
 
 --[[
+	The enchant card: the equipped slots missing an enchant worth having
+	(EnchantService.Missing). Not about an instance, so it has no name, and it is
+	never part of the ranking.
+]]
+local function EnchantCard()
+	if not EnchantService then return nil end
+	local missing = EnchantService.Missing()
+	if #missing == 0 then return nil end
+	return { kind = "enchant", title = "Enchants", missing = missing }
+end
+
+--[[
 	What a card says, as lines, within what its pane can hold.
 
 	The words used to live in ui/Suggest.lua, beside the frames. They moved here when
@@ -462,6 +474,29 @@ local function LineCost(text, perLine)
 	return math.ceil(length / (perLine - WRAP_SLACK))
 end
 
+--[[
+	"3 slots are missing an enchant: cloak, bracers, main hand." Worded to fit a small
+	pane on its own, since it is the enchant card's only line: when every slot named
+	would not fit, the tail is counted instead -- "head, shoulders and 6 more."
+]]
+local function EnchantLine(missing)
+	local names = { }
+	for index, row in ipairs(missing or { }) do names[index] = row.slotName end
+	local count = #names
+	if count == 0 then return nil end
+	local lead = count == 1 and "1 slot is missing an enchant: "
+		or ("%d slots are missing an enchant: "):format(count)
+	local small = SuggestionService.TEXT_BUDGETS.small
+	local perLine = math.floor(small.width / CHAR_WIDTH)
+	local text = lead .. table.concat(names, ", ") .. "."
+	for shown = count - 1, 1, -1 do
+		if LineCost(text, perLine) <= small.lines then break end
+		text = ("%s%s and %d more."):format(lead, table.concat(names, ", ", 1, shown),
+			count - shown)
+	end
+	return text
+end
+
 local function WantedLine(count)
 	return count == 1 and "A wishlist item drops here."
 		or ("%d wishlist items drop here."):format(count)
@@ -494,6 +529,8 @@ local function Headline(entry)
 	if kind == "lockout" then return "Not saved this week." end
 	-- The right-hand card for a crafter: the station leads, and is not repeated below.
 	if kind == "station" then return entry.station and entry.station.text or nil end
+	-- The enchant card is about gear, not a place, and this is all it says.
+	if kind == "enchant" then return EnchantLine(entry.missing) end
 	-- The door, which is the one thing the other panes never mention: they only ever
 	-- show what can be entered today.
 	if kind == "locked" then return ("Opens at level %d."):format(entry.unlockLevel or 0) end
@@ -613,6 +650,8 @@ end
 	  run -- then the station cards, the unlock if there somehow is one, and the
 	  best-ranked raid unless the lockout card is already that raid. The runner-up
 	  only when there is nothing else.
+	- At any level, last: the enchant card, when equipped gear worth enchanting has
+	  none.
 
 	No two share an instance and kind. Takes the ranked list rather than asking for
 	it again, because the caller has just built one.
@@ -651,6 +690,9 @@ function SuggestionService.GetReminders(ranked)
 		add(unlock or bestRaid or ranked[2])
 		for _, card in ipairs(StationCards(ranked)) do add(card) end
 	end
+
+	-- Last at any level: gear, not somewhere to go, so it never leads.
+	add(EnchantCard())
 
 	return reminders
 end
