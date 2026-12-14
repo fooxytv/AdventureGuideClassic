@@ -19,6 +19,7 @@ UpgradeService = { }
 	  wearing at this level (GetMaxArmor) rather than anything it could put on -- a
 	  Warrior is not told a cloth robe is an upgrade,
 	- the character is high enough level to equip it,
+	- it is not already worn, in any slot, nor a wishlist item marked obtained,
 	- and its item level beats what is worn in that slot. Rings and trinkets are
 	  held against the weaker of the pair; an empty slot is beaten by anything.
 
@@ -246,6 +247,22 @@ local function Worn(slot)
 	return level, (Compat.GetEquipLoc(itemID))
 end
 
+--[[
+	Whether the character already has this very item: worn in any slot, or a wishlist
+	item the wishlist has already marked obtained. A worn ring or trinket would
+	otherwise be held against the weaker of its pair -- itself or its partner -- and
+	be called an upgrade over the partner. Bags are not searched; the wishlist's own
+	mark is the only record of ownership the addon keeps without scanning them.
+]]
+local FIRST_SLOT, LAST_SLOT = 1, 19
+
+local function AlreadyHave(itemID)
+	for slot = FIRST_SLOT, LAST_SLOT do
+		if GetInventoryItemID("player", slot) == itemID then return true end
+	end
+	return WishlistService.IsObtained(itemID) == true
+end
+
 local function CanDualWield(class, level)
 	local from = DUAL_WIELD_LEVEL[class]
 	return from ~= nil and level >= from
@@ -324,6 +341,7 @@ local function Judge(itemID)
 
 	local class, level = PlayerClass(), PlayerLevel()
 	if not CanUse(item, class, level) then return false, "not for this class or level" end
+	if AlreadyHave(itemID) then return false, "already worn or obtained" end
 
 	local itemLevel, required, waiting = ReadItem(itemID)
 	if waiting then return false, "waiting its turn to be asked for" end

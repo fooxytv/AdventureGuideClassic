@@ -2941,6 +2941,33 @@ PROBE = """
             }, ",")
         end
 
+        --[[
+            Something already worn is never its own upgrade. Hand of Justice at 58
+            in one trinket slot and a 40 in the other: the lower of the pair is 40,
+            so without the rule Hand of Justice beats it. Likewise a worn ring, a
+            worn chest piece, and a wishlist item already marked obtained. A second
+            copy-level trinket that is not worn still counts, so the rule is about
+            the item, not the level.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            as("WARRIOR", 60)
+            EQUIPPED[13] = armour(990220, "INVTYPE_TRINKET", 0, 58)
+            EQUIPPED[14] = armour(990221, "INVTYPE_TRINKET", 0, 40)
+            EQUIPPED[11] = armour(990222, "INVTYPE_FINGER", 0, 55)
+            EQUIPPED[5] = armour(990223, "INVTYPE_CHEST", PLATE, 50)
+            local otherTrinket = armour(990224, "INVTYPE_TRINKET", 0, 58)
+            local obtained = armour(990225, "INVTYPE_NECK", 0, 50)
+            WishlistService.AddItem(obtained, "link", "Item", "Boss", "Somewhere")
+            WishlistService.IsOnWishlist(obtained).obtainedDate = 1
+            out.upgradeSkipsWorn = table.concat({
+                verdict(990220), verdict(990222), verdict(990223), verdict(obtained),
+                verdict(otherTrinket),
+            }, ",")
+            WishlistService.ClearAll()
+        end
+
         -- Weapons: a two-hander must beat both hands it replaces, a one-hander does
         -- not count against a worn two-hander, a dual wielder's one-hander is held
         -- against the weaker hand, and a caster's against the main hand alone.
@@ -3926,6 +3953,9 @@ UPGRADE_EXPECTED = {
     # equal, higher, ring over the weaker ring, ring under both, trinket into an
     # empty slot, item above the character's level
     "upgradeItemLevel": "0,1,1,0,1,0",
+    # worn trinket over its weaker pair, worn ring, worn chest, obtained wishlist
+    # item | an unworn trinket of the same level still counts
+    "upgradeSkipsWorn": "0,0,0,0,1",
     # vs a worn 2H: 1H, better 2H, shield | vs 1H + shield: 2H between, 2H above both
     # | dual wielder's 1H vs weaker hand, caster's 1H vs main hand
     "upgradeWeapons": "0,1,0|0,1|1,0",
