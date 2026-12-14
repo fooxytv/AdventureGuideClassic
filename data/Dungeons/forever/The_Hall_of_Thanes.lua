@@ -28,7 +28,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 261306 },
 		overview = {
 			"A dwarf of the Anvilmar line, risen from the tomb he was laid in and walking a slow circuit around it. He is the first thing the incursion disturbed, and the first thing to meet anyone following it in.",
 			{ heading = "Overview" },
@@ -65,7 +65,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 261316 },
 		overview = {
 			"Fire given shape and set loose in the deep hall. The Dark Iron summoner who called it up is still standing nearby, which says something about how much control anyone has over it.",
 			{ heading = "Overview" },
@@ -102,7 +102,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 261311 },
 		overview = {
 			"One of the elemental guardians set to keep the hall, still walking its stretch of corridor long after the thanes it was watching over stopped needing it.",
 			{ heading = "Overview" },
@@ -139,7 +139,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 261319 },
 		overview = {
 			"The dwarf behind the whole incursion, found at the end of the hall with two stone golems pulled off the tombs and a crew of looters working the rooms around him.",
 			{ heading = "Overview" },

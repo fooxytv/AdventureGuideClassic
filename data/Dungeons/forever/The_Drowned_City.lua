@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "The Drowned City",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonTheDrownedCity,
+	icon = I.UIEJDungeonPortraitTheDrownedCity,
+	splash = I.UIEJLoreBGTheDrownedCity,
 	mapID = 2970,
 	seasonFilter = "forever",
 	overview = "I'lalai was a troll city that the sea swallowed long ago, and it has now risen again off the coast of Stranglethorn on Gillijim's Isle. Brinescale naga, Saltseer pirates and trolls who refused to stay dead are all fighting over its flooded streets, and whatever kept its old priests alive is waiting at the bottom of it.",

@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddDungeon({
 	name = "Alcaz Prison",
-	icon = 527422,
-	splash = 527422,
+	thumbnail = I.UIEJDungeonButtonAlcazPrison,
+	icon = I.UIEJDungeonPortraitAlcazPrison,
+	splash = I.UIEJLoreBGAlcazPrison,
 	mapID = 2994,
 	seasonFilter = "forever",
 	overview = "Beneath the old tower on Alcaz Island, off the coast of Dustwallow Marsh, the Defias Brotherhood kept a jail for nobles worth a ransom -- and rumour has long put a king among them. The cells are open now, the Defias jailers are at war with the Strashaz naga who have pushed in from the sea, and both Horde and Alliance have sent people down to learn who was really held there.",
@@ -17,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Overseer Wrex",
 		defeated = 0,
 		encounterID = 3403,
-		portrait = 521744,
+		portrait = I.UIEJBossOverseerWrex,
 		loot = {
 			{ id = 263992, filter = "forever" }, -- Overseer's Keyring
 			{ id = 276732, filter = "forever" }, -- Alcaz Willcrusher
@@ -53,7 +54,7 @@ InstanceService.AddDungeon({
 		name = "Tidemistress Ca'zass",
 		defeated = 0,
 		encounterID = 3410,
-		portrait = 521744,
+		portrait = I.UIEJBossTidemistressCaZass,
 		loot = {
 			{ id = 273883, filter = "forever" }, -- Ca'zass's Head
 			{ id = 276735, filter = "forever" }, -- Tidesong Wand
@@ -89,7 +90,7 @@ InstanceService.AddDungeon({
 		name = "Katerina the Cleaner",
 		defeated = 0,
 		encounterID = 3418,
-		portrait = 521744,
+		portrait = I.UIEJBossKaterinaTheCleaner,
 		loot = {
 			{ id = 276738, filter = "forever" }, -- Katerina's Shanker
 			{ id = 276739, filter = "forever" }, -- Cutthroat Chestguard
@@ -124,7 +125,7 @@ InstanceService.AddDungeon({
 		name = "The Questioner",
 		defeated = 0,
 		encounterID = 3415,
-		portrait = 521744,
+		portrait = I.UIEJBossTheQuestioner,
 		loot = {
 			{ id = 274029, filter = "forever" }, -- Ornate Shackle Key
 			{ id = 276741, filter = "forever" }, -- Defias Enforcer's Shoulderpads
@@ -160,7 +161,7 @@ InstanceService.AddDungeon({
 		name = "Blazeroar",
 		defeated = 0,
 		encounterID = 3409,
-		portrait = 521744,
+		portrait = I.UIEJBossBlazeroar,
 		loot = {
 			{ id = 276744, filter = "forever" }, -- Zarla's Snack Pouch
 			{ id = 276745, filter = "forever" }, -- Beastbond Robe
