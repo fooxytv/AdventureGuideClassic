@@ -96,6 +96,7 @@ globals = {
     "AGC_SetLeftOff",
     "AGC_PreviewTracker", "AGC_StartTrackerRun",
     "AGC_ResetAllDungeons",
+    "AGC_TextDump",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",
     "TestLevelUpToast", "TestLevelUpToastAt",

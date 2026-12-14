@@ -10,46 +10,30 @@ local widgetType = Mixin({
 	name = "Text"
 }, WidgetTypeMixin)
 
---[[
-	Measured before the panel has its width, the string reads as one line, and it
-	does not re-wrap when the width arrives. So re-set the text and size to it then,
-	and let an enclosing section grow with it.
-]]
-local function Measure(frame)
-	local text = frame.text:GetText()
-	frame.text:SetText("")
-	frame.text:SetText(text)
-	frame.measuredWidth = frame:GetWidth()
-	frame:SetHeight(frame.text:GetStringHeight() + 12)
-	if frame:GetParent().widgetType.name ~= "Root" then
-		CollapsibleSectionWidgetTypeMixin:UpdateParentHeights(frame)
-	end
-end
+-- The font string's left and right margins inside the frame.
+local TEXT_LEFT, TEXT_RIGHT = 2, 12
 
 function widgetType:Construct(parent)
 	local frame = WidgetTypeMixin.ConstructDefault(widgetType, "Frame", nil, parent)
 	frame:SetSize(1,1)
-	frame:SetScript("OnSizeChanged", function(self, width)
-		if self.measuredWidth and math.abs(width - self.measuredWidth) > 0.5 then
-			Measure(self)
-		end
-	end)
 	frame.bullet = frame:CreateTexture(nil, "ARTWORK", "UI-PaperOverlay-Bullet")
 	frame.bullet:ClearAllPoints()
 	frame.bullet:SetPoint("TOPLEFT", 2, -8)
 	frame.bullet:Hide()
 	frame.text = frame:CreateFontString(nil, "ARTWORK", "GameFontBlack")
 	frame.text:SetJustifyH("LEFT")
-	frame.text:SetPoint("TOPLEFT", 2, -8)
 	--[[
-		TOPRIGHT, not RIGHT. A RIGHT anchor pins the font string's vertical centre to
-		the frame's, and with TOPLEFT fixing the top that resolves its height from the
-		frame's -- which is 1 above, so the text clipped to a single ellipsised line.
-		GetStringHeight then reported that clipped height and the frame was sized to
-		it. Anchoring both corners to the top constrains the width and leaves the
-		height free, so the string wraps and measures truthfully.
+		One anchor and a width set in SetContents, not a pair of anchors. A font string
+		wraps when its text is set, at the width it has then, and fixes its height to
+		that; a width that arrives later through the anchors re-wraps GetStringHeight
+		but not the box it draws in. So an anchored string set before layout drew one
+		line ending in "..." at the full width -- what AGC_TextDump caught in #179:
+		box 12 high, string 85, seven lines. Blizzard's journal does the same thing for
+		the same reason: SetWidth on the description, then SetText, then read the height.
+
+		Not RIGHT either (03950f1): a RIGHT anchor would tie the height to the frame's.
 	]]
-	frame.text:SetPoint("TOPRIGHT", -12, -8)
+	frame.text:SetPoint("TOPLEFT", TEXT_LEFT, -8)
 	frame.text:SetTextColor(0.25, 0.1484375, 0.02, 1)
 	frame.text:SetWordWrap(true)
 	frame.textBG = frame:CreateTexture(nil, "BACKGROUND", "UI-PaperOverlay-AbilityTextBG")
@@ -110,11 +94,19 @@ function widgetType:SetContents(widget, contents, bulleted)
 		bgWidget.textBG:Show()
 		bgWidget.textBGBottom:Show()
 	end
-	widget.text:SetPoint("TOPLEFT", 2 + offset, -8)
+	widget.text:SetPoint("TOPLEFT", TEXT_LEFT + offset, -8)
 	widget.bullet:SetShown(bulleted)
 	self:SetAnchors(widget)
+	-- The width first, from what the anchors will resolve to, so the text wraps right
+	-- the first time. See Construct.
+	widget.text:SetWidth(widget.layoutWidth - TEXT_LEFT - offset - TEXT_RIGHT)
+	--[[
+		Cleared first. The pool hands a redraw back the very frames that drew the same
+		boss, holding the same strings, and setting a string the font string already
+		has may not wrap it again.
+	]]
+	widget.text:SetText("")
 	widget.text:SetText(TokenizedTextService.ReplaceTokens(contents.text))
-	widget.measuredWidth = widget:GetWidth()
 	widget:SetHeight(widget.text:GetStringHeight() + 12)
 	widget:Show()
 end

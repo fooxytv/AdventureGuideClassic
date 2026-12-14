@@ -2950,6 +2950,58 @@ PROBE = """
         out.studioRowsAll = "no PortraitStudio component"
     end
 
+    --[[
+        Overview text drew as one "..." line: the font string wrapped when its text
+        was set, at whatever width its anchors had resolved to by then -- none on a
+        first draw, a stale one on a redraw from the pool. Text now gives the font
+        string its width explicitly, from the width SetAnchors works out, before
+        setting the text. The stub's frames cannot make a font string, so Text's
+        Construct gets a hand-made region that logs the width and text calls in order.
+        The widths are the panel's: the root is SetSize 320 wide.
+    ]]
+    do
+        local createFrameWas = CreateFrame
+        local function Region()
+            local r = { shown = true, width = 1, log = { }, scripts = { } }
+            return setmetatable(r, { __index = function(_, key)
+                if key == "SetText" then return function(self, s) table.insert(self.log, "text:" .. s) end end
+                if key == "SetWidth" then return function(self, w) table.insert(self.log, "width:" .. w) end end
+                if key == "GetWidth" then return function(self) return self.width end end
+                if key == "GetStringHeight" then return function() return 12 end end
+                if key == "SetScript" then return function(self, name, fn) self.scripts[name] = fn end end
+                if key == "GetParent" then return function(self) return self.parent end end
+                if key == "CreateFontString" or key == "CreateTexture" then
+                    return function() return Region() end
+                end
+                if type(key) == "string" and key:match("^%u") then return function() end end
+            end })
+        end
+        CreateFrame = function() return Region() end
+        local textType = Widgets.GetTypeForContent({ text = "x" })
+        local root = Region(); root.widgetType = { name = "Root" }; root.type = root.widgetType
+        root.widgets = { }; root.width = 320
+        local widget = textType:Construct(root)
+        widget.parent = root
+        root.widgets[1] = widget; widget.idx = 1
+        out.textNoSizeHook = (widget.scripts.OnSizeChanged == nil) and 1 or 0
+        textType:SetContents(widget, { text = "Same words" })
+        -- 320 less the 2 and 12 margins, set before the text, not after.
+        out.textWidthBeforeText = table.concat(widget.text.log, "|")
+        -- Drawn again with the same string: set afresh, not left as it was.
+        widget.text.log = { }
+        textType:SetContents(widget, { text = "Same words" })
+        out.textSameStringRewraps = table.concat(widget.text.log, "|")
+        -- A role row's bulleted line: the section is inset 10, the bullet 18 more.
+        local section = Region(); section.widgetType = { name = "Role" }; section.type = section.widgetType
+        section.parent = root; section.widgets = { }; section.layoutWidth = 320
+        local line = textType:Construct(section)
+        line.parent = section
+        section.widgets[1] = line; line.idx = 1
+        textType:SetContents(line, { text = "Bulleted" }, true)
+        out.textBulletedWidth = line.text.log[1]
+        CreateFrame = createFrameWas
+    end
+
     return out
 
 """
@@ -2977,6 +3029,13 @@ GUIDE_EXPECTED = {
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
 # same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
 # set per client below.
+TEXT_WIDGET_EXPECTED = {
+    "textNoSizeHook": 1,
+    "textWidthBeforeText": "width:306|text:|text:Same words",
+    "textSameStringRewraps": "width:306|text:|text:Same words",
+    "textBulletedWidth": "width:278",
+}
+
 TRACKER_EXPECTED = {
     "trackerOutsideIsNil": 1,
     "trackerFindsDeadmines": 1,
@@ -3293,6 +3352,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3433,6 +3493,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3573,6 +3634,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -3732,6 +3794,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -3876,6 +3939,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **TEXT_WIDGET_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
