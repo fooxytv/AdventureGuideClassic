@@ -288,9 +288,12 @@ end
 --[[
 	A boss a clear has to include. Rare spawns ("Rare Elite": Stratholme's Skul,
 	Hearthsinger Forresten, Timmy the Cruel, Stonespine) are often not up, so they
-	do not hold a run open. Anything else, an unclassified boss included, counts.
+	do not hold a run open. Nor does a boss tagged `optional = true`: one that has
+	to be summoned or sought out (Forever's Jarien and Sothos, Isalien), which a
+	full clear routinely skips. Anything else, an unclassified boss included, counts.
 ]]
 local function IsRequiredBoss(encounter)
+	if encounter.optional == true then return false end
 	local classification = encounter.classification
 	return not (type(classification) == "string" and classification:lower():find("rare", 1, true))
 end

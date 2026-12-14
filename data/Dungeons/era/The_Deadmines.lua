@@ -120,6 +120,7 @@ InstanceService.AddDungeon({
 		filter = "forever",
 		defeated = 0,
 		encounterID = 3676,
+		optional = true,
 		level = 19,
 		creatureType = "Humanoid",
 		classification = "Rare Elite",

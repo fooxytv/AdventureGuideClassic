@@ -420,6 +420,13 @@ boss, and resets, where clearing a boss the client cannot see is harmless.
 },
 ```
 
+`optional = true` marks a boss a full clear routinely skips -- summoned, sought out,
+or behind an event (Forever's Jarien and Sothos, Isalien, Gahz'rilla). The dungeon
+tracker does not wait for it: a run ends, and re-entry counts as a fresh run, with it
+still standing. Rare spawns (`classification` containing "Rare") are already treated
+that way. A boss that is neither counts, so leave the tag off anything a clear must
+include: on a boss that should hold the run open it ends the clock early.
+
 ### `side`, for the two faction-locked instances
 
 An instance may carry `side = "Horde"` or `side = "Alliance"`. Nil means either side,

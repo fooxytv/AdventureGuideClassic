@@ -22,6 +22,7 @@ InstanceService.AddDungeon({
 		filter = "forever",
 		defeated = 0,
 		encounterID = 594,
+		optional = true,
 		level = 46,
 		classification = "Elite",
 		loot = {

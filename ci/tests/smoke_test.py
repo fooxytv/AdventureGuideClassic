@@ -1629,6 +1629,38 @@ PROBE = """
         cookie.classification = cookieClass
 
         --[[
+            A boss tagged `optional` does not hold a run open either: Forever's
+            summoned Jarien and Sothos left standing while the rest of Stratholme
+            dies still ends the run. trackerOptionalShown says whether this client
+            shows them at all, so the first key is not passing vacuously.
+        ]]
+        do
+            local STRAT = { name = "Stratholme", type = "party" }
+            local strat = InstanceService.FindFilteredInstance("Stratholme")
+            local shown = 0
+            DungeonTrackerService.ClearRun(nil)
+            _G.AGC_ResetInstance("Stratholme")
+            go(OUTSIDE, true)
+            go(STRAT)
+            pull(53000)
+            _G.AGC_TEST_NOW = 53100
+            for _, encounter in ipairs(Bosses(strat)) do
+                if encounter.name == "Jarien and Sothos" then
+                    shown = 1
+                else
+                    _G.AGC_MarkDefeated("Stratholme", encounter.name)
+                end
+            end
+            local stratRun = DungeonTrackerService.GetRun(strat)
+            out.trackerRunEndsWithoutOptional = (stratRun
+                and stratRun.endedAt == 53100) and 1 or 0
+            out.trackerOptionalShown = shown
+            _G.AGC_ResetInstance("Stratholme")
+            DungeonTrackerService.ClearRun(nil)
+            go(OUTSIDE)
+        end
+
+        --[[
             A run left live overnight: on the way back in the run goes, the ticks
             stay, and the next pull starts a fresh clock. Under four hours, kept.
         ]]
@@ -2570,6 +2602,7 @@ TRACKER_EXPECTED = {
     "trackerRunEndsWithoutRares": 1,
     "trackerFreshWithoutRares": 1,
     "trackerRareMatchRules": 1,
+    "trackerRunEndsWithoutOptional": 1,
     "trackerStaleKeepsRecent": 1,
     "trackerStaleDropsRun": 1,
     "trackerStaleNextPullFresh": 1,
@@ -2619,6 +2652,7 @@ ENCOUNTER_TAGS_NOT_FOREVER = {
     "encounterTagMarkedAll": "Untagged,Not Forever",
     "encounterTagWishlistBoss": "Not Forever",
     "lootForeverTags": "1,3",
+    "trackerOptionalShown": 0,
 }
 ENCOUNTER_TAGS_FOREVER = {
     "encounterTagIncluded": "Untagged,Forever Only",
@@ -2633,6 +2667,7 @@ ENCOUNTER_TAGS_FOREVER = {
     "encounterTagMarkedAll": "Untagged,Forever Only",
     "encounterTagWishlistBoss": "Forever Only",
     "lootForeverTags": "1,2",
+    "trackerOptionalShown": 1,
 }
 
 # Forever's own raids, Hyjal Summit and The Barrow Deeps: listed, and reachable by

@@ -227,6 +227,7 @@ InstanceService.AddDungeon({
 		filter = "forever",
 		defeated = 0,
 		encounterID = 3759,
+		optional = true,
 		loot = {},
 		sharedLoot = {},
 		rareLoot = {},
