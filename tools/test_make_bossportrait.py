@@ -852,6 +852,152 @@ class CandidatesTest(unittest.TestCase):
         self.assertNotIn("top", mb.clipped_sides(alpha))
 
 
+def figure_crop(h, crown=8, centre=60):
+    """The 2:1 crop of figure() `h` tall that puts its crown at row `crown` of
+    the 64 and its middle (x 400) at column `centre` of the 128."""
+    y0 = int(round(FIGURE_HEAD_TOP - crown * h / float(mb.HEIGHT)))
+    x0 = int(round(400 - centre * h / float(mb.HEIGHT)))
+    return (x0, y0, x0 + 2 * h, y0 + h)
+
+
+def guide_from(shot, crop):
+    """A retail-style guide: `crop` of `shot` at 128x64, with no shadow, as
+    retail ships its portraits."""
+    return shot.crop(crop).resize((mb.WIDTH, mb.HEIGHT), Image.LANCZOS)
+
+
+class GuideMetricsTest(unittest.TestCase):
+    def test_a_bust_is_cut_by_the_bottom_edge(self):
+        im = portrait((20, 6, 100, 64))
+        g = mb.guide_metrics(im)
+        self.assertEqual(g["top"], 6)
+        self.assertGreaterEqual(g["crown"], 6)
+        self.assertLessEqual(g["crown"], 8)
+        self.assertTrue(g["cut"])
+        self.assertEqual(g["crown_to_cut"], mb.HEIGHT - g["crown"])
+        self.assertEqual((g["left"], g["right"], g["bottom"]), (20, 100, 64))
+        self.assertAlmostEqual(g["mass_x"], 60, delta=0.5)
+        self.assertAlmostEqual(g["coverage"], mb.measure(im)["coverage"])
+
+    def test_a_full_body_standing_clear_of_the_edge_is_not_cut(self):
+        g = mb.guide_metrics(portrait((40, 10, 80, 50)))
+        self.assertFalse(g["cut"])
+        self.assertIsNone(g["crown_to_cut"])
+        self.assertEqual(g["bottom"], 50)
+        self.assertEqual(g["body_rows"], 50 - g["crown"])
+
+    def test_a_bottom_two_short_of_the_edge_is_still_cut(self):
+        # retail's own portraits stop a row or two short, as the standard allows
+        self.assertTrue(mb.guide_metrics(portrait((20, 6, 100, 62)))["cut"])
+
+    def test_centre_of_mass_is_not_pulled_by_a_thin_weapon(self):
+        im = portrait((30, 6, 90, 64))
+        ImageDraw.Draw(im).rectangle((90, 30, 127, 31), fill=(90, 90, 90, 255))
+        g = mb.guide_metrics(im)
+        self.assertGreater(g["centre_x"], 70)        # the bbox follows the spear
+        self.assertAlmostEqual(g["mass_x"], 61, delta=2)
+
+    def test_faint_pixels_do_not_count_and_empty_is_none(self):
+        im = portrait((20, 6, 100, 64))
+        im.putpixel((2, 1), (0, 0, 0, 100))
+        self.assertEqual(mb.guide_metrics(im)["top"], 6)
+        self.assertIsNone(mb.guide_metrics(Image.new("RGBA", (128, 64), (0, 0, 0, 0))))
+
+
+class LikeFramingTest(unittest.TestCase):
+    def rendered(self, shot, crop):
+        return mb.guide_metrics(guide_from(shot, crop))
+
+    def test_recovers_the_guides_framing_of_the_same_model(self):
+        shot = figure()
+        alpha = shot.getchannel("A")
+        for h in (420, 640):
+            guide = guide_from(shot, figure_crop(h))
+            want = mb.guide_metrics(guide)
+            crop = mb.like_crop(alpha, guide)
+            self.assertAlmostEqual(crop[3] - crop[1], h, delta=0.03 * h)
+            self.assertEqual(crop[2] - crop[0], 2 * (crop[3] - crop[1]))
+            got = self.rendered(shot, crop)
+            self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+            self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=1.5)
+
+    def test_a_tighter_guide_gives_a_tighter_cut(self):
+        shot = figure()
+        alpha = shot.getchannel("A")
+        tight = mb.like_crop(alpha, guide_from(shot, figure_crop(420)))
+        loose = mb.like_crop(alpha, guide_from(shot, figure_crop(640)))
+        self.assertLess(tight[3] - tight[1], loose[3] - loose[1])
+
+    def test_follows_the_guides_crown_and_centre(self):
+        shot = figure()
+        guide = guide_from(shot, figure_crop(500, crown=20, centre=48))
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertAlmostEqual(got["crown"], 20, delta=1)
+        self.assertAlmostEqual(got["mass_x"], mb.guide_metrics(guide)["mass_x"], delta=1.5)
+
+    def test_a_full_body_guide_frames_the_whole_creature(self):
+        # feet at row 56 of 64: the guide is not cut, so neither is the result
+        shot = figure()
+        guide = guide_from(shot, figure_crop(1100, crown=4))
+        want = mb.guide_metrics(guide)
+        self.assertFalse(want["cut"])
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertFalse(got["cut"])
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["bottom"], want["bottom"], delta=1)
+
+    def test_a_different_shape_still_gets_the_guides_crown_and_centre(self):
+        # The trade-off: a guide of another build cannot be matched everywhere.
+        # The crown and the middle always are; the scale is the best overlap.
+        shot = figure()
+        other = bust_figure(shoulders=200)
+        crop = (1920 - 300, BUST_HEAD_TOP - 30, 1920 + 300, BUST_HEAD_TOP + 270)
+        guide = guide_from(other, crop)
+        want = mb.guide_metrics(guide)
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=2)
+        self.assertTrue(got["cut"])
+
+    def test_arms_out_against_arms_down_is_framed_no_wider_than_the_guide(self):
+        # Plunder against retail's Ancient Stone Keeper: one model, arms held
+        # out in our shot and hanging in theirs. Overlap alone ran to a crop of
+        # the face, where arms span the frame like retail's broad shoulders.
+        shot = figure()
+        # half as wide again as the chest: some crop down the legs is narrow enough
+        ImageDraw.Draw(shot).rectangle((100, 480, 699, 540), fill=(120, 90, 60, 255))
+        guide = guide_from(figure(), figure_crop(640))
+        want = mb.guide_metrics(guide)
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertLessEqual(got["width"], want["width"] + mb.LIKE_WIDTH_SLACK)
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertTrue(got["cut"])
+
+    def test_no_creature_or_empty_guide_gives_none(self):
+        empty = Image.new("RGBA", (800, 1200), (0, 0, 0, 0))
+        guide = guide_from(figure(), figure_crop(500))
+        self.assertIsNone(mb.like_crop(empty.getchannel("A"), guide))
+        self.assertIsNone(mb.like_crop(figure().getchannel("A"),
+                                       Image.new("RGBA", (128, 64), (0, 0, 0, 0))))
+
+    def test_build_like_frames_the_shot_as_the_guide(self):
+        shot = figure()
+        guide = guide_from(shot, figure_crop(500))
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "shot.png")
+            guide_path = os.path.join(tmp, "UI-EJ-BOSS-Guide.png")
+            Image.alpha_composite(Image.new("RGBA", shot.size, mb.MAGENTA + (255,)),
+                                  shot).convert("RGB").save(source)
+            guide.save(guide_path)
+            out, note = mb.build(source, shadow=False, like=guide_path)
+        self.assertIn("UI-EJ-BOSS-Guide", note)
+        want, got = mb.guide_metrics(guide), mb.guide_metrics(out)
+        self.assertEqual(out.size, (mb.WIDTH, mb.HEIGHT))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=1.5)
+        self.assertAlmostEqual(got["coverage"], want["coverage"], delta=4)
+
+
 # Two bosses in one Forever-style data file, CRLF as the real ones are. The
 # first still carries the placeholder; the second already has art.
 DATA = (
@@ -924,9 +1070,13 @@ class AutoTest(unittest.TestCase):
                                            "WoWScrnShot_120626_2130%02d.tga" % seq))
 
     def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True,
-             image=None):
+             image=None, guides=None):
+        """`guides` is (guides_dir, guides_path) to pass run_auto, or None."""
         self.shoot(bosses, creature, image)
-        sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work)
+        extra = {}
+        if guides:
+            extra = {"guides_dir": guides[0], "guides_path": guides[1]}
+        sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work, **extra)
         with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
             return sheet, json.load(fh)
 
@@ -1239,6 +1389,143 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(self.wire(), ["Tidemistress Ca'zass: needs the studio, left alone"])
         self.assertEqual(os.listdir(self.images), [])
         self.assertEqual(mb.read_text(self.data_file), DATA)
+
+    # Retail guides: data/PortraitGuides.lua names the portrait, a folder of
+    # retail art holds it.
+
+    def guides(self, guides_text=None, image=True, name="UI-EJ-BOSS-Ancient Stone Keeper.png"):
+        """(guides_dir, guides_path) with GUIDES_LUA for 3410 and its portrait."""
+        root = os.path.dirname(self.shots)
+        folder = os.path.join(root, "retail")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(root, "PortraitGuides.lua")
+        with open(path, "w", newline="", encoding="utf-8") as fh:
+            fh.write(GUIDES_LUA if guides_text is None else guides_text)
+        if image:
+            guide_from(figure(), figure_crop(500)).save(os.path.join(folder, name))
+        return folder, path
+
+    def test_a_guide_adds_a_like_candidate_and_the_retail_portrait(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.auto(guides=self.guides())
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS + (mb.LIKE,)))
+        self.assertEqual(entry["guide"]["boss"], "Ancient Stone Keeper")
+        self.assertEqual(entry["guide"]["image"], "UI-EJ-BOSS-Ancient Stone Keeper.png")
+        self.assertEqual(entry["candidates"][mb.LIKE]["file"],
+                         "TidemistressCaZass-3410-like.png")
+        # the framing retail chose is the one to wire, when it meets the standard
+        self.assertEqual(entry["pick"], mb.LIKE)
+        _, _, shown = drawn[0]
+        cells = {cell[0]: cell for cell in shown}
+        self.assertEqual(cells[mb.LIKE][4], "like Ancient Stone Keeper")
+        retail = [cell for cell in shown if cell[0] == mb.RETAIL]
+        self.assertEqual(len(retail), 1)
+        self.assertEqual(retail[0][4], "retail Ancient Stone Keeper (model)")
+        self.assertEqual(retail[0][1].size, (mb.WIDTH, mb.HEIGHT))
+
+    def test_the_sheet_is_wide_enough_for_the_guide_columns(self):
+        sheet, _ = self.auto(guides=self.guides())
+        with Image.open(sheet) as im:
+            self.assertGreaterEqual(im.width, 5 * mb.WIDTH * mb.SHEET_SCALE)
+
+    def test_like_is_matched_to_the_guide(self):
+        _, manifest = self.auto(guides=self.guides())
+        with Image.open(os.path.join(self.work, manifest["bosses"][0]["candidates"]
+                                     [mb.LIKE]["file"])) as im:
+            got = mb.guide_metrics(im.convert("RGBA"))
+        want = mb.guide_metrics(guide_from(figure(), figure_crop(500)))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+
+    def test_a_guide_for_another_boss_changes_nothing(self):
+        other = GUIDES_LUA.replace("[3410]", "[9999]")
+        _, manifest = self.auto(guides=self.guides(other))
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertIsNone(entry["guide"])
+        self.assertEqual(entry["pick"], "medium")
+
+    def test_a_guide_whose_portrait_is_not_in_the_folder_is_said_so(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.auto(guides=self.guides(image=False))
+        entry = manifest["bosses"][0]
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertEqual(entry["guide"]["image"], None)
+        self.assertIn("UI-EJ-BOSS-Ancient Stone Keeper not in", drawn[0][0])
+
+    def test_no_guides_file_is_no_guides(self):
+        folder, path = self.guides()
+        os.remove(path)
+        _, manifest = self.auto(guides=(folder, path))
+        self.assertEqual(sorted(manifest["bosses"][0]["candidates"]), sorted(mb.VARIANTS))
+
+    def test_the_guide_image_is_found_whatever_its_case_or_format(self):
+        folder, path = self.guides(name="ui-ej-boss-ancient stone keeper.blp.png")
+        self.assertIsNone(mb.find_guide_image(folder, {"name": "UI-EJ-BOSS-Ancient Stone Keeper"}))
+        os.rename(os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp.png"),
+                  os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp"))
+        self.assertEqual(mb.find_guide_image(folder, {"name": "UI-EJ-BOSS-Ancient Stone Keeper"}),
+                         os.path.join(folder, "ui-ej-boss-ancient stone keeper.blp"))
+
+    def test_like_can_be_picked_and_wired(self):
+        self.auto(picks={"Tidemistress Ca'zass": mb.LIKE}, guides=self.guides())
+        self.assertEqual(self.wire(), ["Tidemistress Ca'zass -> UIEJBossTidemistressCaZass.png "
+                                       "(like)"])
+        self.assertEqual(self.read_picks()[0]["variant"], mb.LIKE)
+
+    def test_picking_like_without_a_guide_refuses(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(picks={"Tidemistress Ca'zass": mb.LIKE})
+        self.assertIn("available", str(caught.exception))
+
+
+# data/PortraitGuides.lua as the design fixes it: CRLF, the facade line, a
+# header comment, one entry per line.
+GUIDES_LUA = (
+    'select(2, ...).SetupGlobalFacade()\n'
+    '\n'
+    '--[[\n'
+    '\tRetail portraits to line a new cut up against, per encounterID.\n'
+    '\tPortraitGuides = { ... } in a comment does not count.\n'
+    ']]\n'
+    'PortraitGuides = {\n'
+    '\t[3410] = { file = 607538, boss = "Ancient Stone Keeper", '
+    'name = "UI-EJ-BOSS-Ancient Stone Keeper", match = "model" }, '
+    '-- Tidemistress Ca\'zass (Maw of Souls)\n'
+    '\t[3412] = { file = 1, boss = "Skycap\'n \\"Kragg\\"", name = "UI-EJ-BOSS-Skycapn Kragg", '
+    'match = "skin" }, -- Bjork (Scarlet Monastery)\n'
+    '}\n').replace("\n", "\r\n")
+
+
+class ReadGuidesTest(unittest.TestCase):
+    def read(self, text):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "PortraitGuides.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(text)
+            return mb.read_portrait_guides(path)
+
+    def test_reads_the_designs_format(self):
+        guides = self.read(GUIDES_LUA)
+        self.assertEqual(sorted(guides), [3410, 3412])
+        self.assertEqual(guides[3410], {"file": 607538, "boss": "Ancient Stone Keeper",
+                                        "name": "UI-EJ-BOSS-Ancient Stone Keeper",
+                                        "match": "model"})
+        self.assertEqual(guides[3412]["boss"], 'Skycap\'n "Kragg"')
+
+    def test_an_empty_table_is_no_guides(self):
+        self.assertEqual(self.read("select(2, ...).SetupGlobalFacade()\r\n"
+                                   "PortraitGuides = {\r\n}\r\n"), {})
+
+    def test_a_missing_file_is_no_guides(self):
+        self.assertEqual(mb.read_portrait_guides("/nonexistent/PortraitGuides.lua"), {})
+
+    def test_a_damaged_file_exits_with_a_message(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.read("PortraitGuides = {\r\n\t[3410] = { file = 1, boss = \r\n}\r\n")
+        self.assertIn("PortraitGuides", str(caught.exception))
 
 
 if __name__ == "__main__":
