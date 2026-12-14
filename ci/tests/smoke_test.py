@@ -201,6 +201,44 @@ PROBE = """
     out.spellName = spellName or "nil"
     out.spellIcon = spellIcon or 0
 
+    -- Compat.GetItemIcon. The client's own shape first: Forever has no GetItemIcon
+    -- global (confirmed in game), the Classic line has it. Then every path in turn,
+    -- by swapping the globals out, and nil when none is left.
+    local itemIconProblems = {}
+    local function ItemIconIs(label, want)
+        local got = Compat.GetItemIcon(6948)
+        if got ~= want then
+            itemIconProblems[#itemIconProblems + 1] =
+                label .. "=" .. tostring(got) .. " want " .. tostring(want)
+        end
+    end
+    out.hasItemIconGlobal = _G.GetItemIcon ~= nil and 1 or 0
+    ItemIconIs("native", 106948)
+    if Compat.GetItemIcon(nil) ~= nil then
+        itemIconProblems[#itemIconProblems + 1] = "nilId"
+    end
+    local savedGlobal, savedC, savedInstant = _G.GetItemIcon, _G.C_Item, _G.GetItemInfoInstant
+    local function InstantStub(itemID)
+        return itemID, "Armor", "Cloth", "INVTYPE_CHEST", 777
+    end
+    _G.GetItemIcon = nil
+    _G.C_Item = { GetItemIconByID = function() return 111 end }
+    _G.GetItemInfoInstant = nil
+    ItemIconIs("C_Item.GetItemIconByID", 111)
+    _G.C_Item = {}
+    _G.GetItemIcon = function() return 222 end
+    ItemIconIs("GetItemIcon", 222)
+    _G.GetItemIcon = nil
+    _G.GetItemInfoInstant = InstantStub
+    ItemIconIs("GetItemInfoInstant", 777)
+    _G.GetItemInfoInstant = nil
+    _G.C_Item = { GetItemInfoInstant = InstantStub }
+    ItemIconIs("C_Item.GetItemInfoInstant", 777)
+    _G.C_Item = {}
+    ItemIconIs("none", nil)
+    _G.GetItemIcon, _G.C_Item, _G.GetItemInfoInstant = savedGlobal, savedC, savedInstant
+    out.itemIconProblems = table.concat(itemIconProblems, "; ")
+
     out.tabTemplate = Compat.TabButtonTemplate
     -- The template Compat picks must actually exist on the client it picked it for.
     out.tabTemplateExists = _G[Compat.TabButtonTemplate] ~= nil and 1 or 0
@@ -3630,6 +3668,11 @@ def main():
 
         for key, want in expected.items():
             check(f"{name}.{key}", probe[key], want)
+
+        # Same on every client; only whether the GetItemIcon global exists differs.
+        check(f"{name}.itemIconProblems", probe["itemIconProblems"], "")
+        check(f"{name}.hasItemIconGlobal", probe["hasItemIconGlobal"],
+              0 if name.startswith("forever") else 1)
 
         # Era and Forever must not both offer the same instance list; a count of zero
         # would mean the data layer never registered anything at all.

@@ -130,7 +130,20 @@ function _G.__SetClient(name)
 		}
 		_G.PanelTabButtonTemplate = {}
 		_G.CharacterFrameTabButtonTemplate = nil
+		-- Confirmed in game on Forever (16001): the GetItemIcon global is nil. The
+		-- icon is reachable through C_Item and GetItemInfoInstant instead.
+		_G.GetItemIcon = nil
+		_G.C_Item.GetItemIconByID = function(itemID)
+			if not itemID then return nil end
+			return 100000 + itemID
+		end
 	else
+		-- The Classic line still has the global, and no C_Item.GetItemIconByID.
+		_G.GetItemIcon = function(itemID)
+			if not itemID then return nil end
+			return 100000 + itemID
+		end
+		_G.C_Item.GetItemIconByID = nil
 		-- The Classic global returns a list, and its third value is the icon.
 		_G.GetSpellInfo = function(spellID)
 			if not spellID then return nil end
