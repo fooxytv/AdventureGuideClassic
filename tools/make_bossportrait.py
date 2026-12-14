@@ -498,6 +498,68 @@ def judge(m, on_head=False):
     return failures, warnings
 
 
+# Portraits the maintainer has accepted, standard or not. A forced pick (named
+# in --pick, or cut by hand) or a head-framed one can miss the standard and
+# still be the portrait he chose, and without a record `auto` would replace it
+# on the next run and `check` would fail it forever. `auto --wire` writes one
+# entry per boss it wires, keyed by art key and encounterID, with the hash of
+# the file it wrote: a portrait changed since is no longer the accepted one.
+PICKS_PATH = os.path.join(HERE, "portrait_picks.json")
+
+
+def load_picks(path):
+    """The recorded picks, [] when there is no file yet."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)["picks"]
+
+
+def save_picks(picks, path):
+    picks = sorted(picks, key=lambda p: (p["key"], p["encounterID"]))
+    with open(path, "w", newline="\n", encoding="utf-8") as fh:
+        json.dump({"picks": picks}, fh, indent=2)
+        fh.write("\n")
+
+
+def recorded_pick(image_path, picks, encounter_id=None):
+    """The pick recorded for this exact portrait file, or None.
+
+    Matched on the art key in the file's name and the file's hash, and on the
+    encounter when one is given.
+    """
+    name = os.path.basename(image_path)
+    if not (name.startswith("UIEJBoss") and name.endswith(".png")):
+        return None
+    key = name[len("UIEJBoss"):-len(".png")]
+    digest = None
+    for pick in picks:
+        if pick["key"] != key:
+            continue
+        if encounter_id is not None and pick["encounterID"] != encounter_id:
+            continue
+        digest = digest or file_sha256(image_path)
+        if pick["sha256"] == digest:
+            return pick
+    return None
+
+
+def accepted_as(failures, pick):
+    """Why a portrait missing the standard is still accepted, or None.
+
+    "forced" for the maintainer's own pick, whatever it misses. "head-framed"
+    for a bust `auto` sized on the head when all it misses is ON_HEAD_WARNS,
+    which is what `judge` let it through on.
+    """
+    if not pick:
+        return None
+    if pick.get("forced"):
+        return "forced"
+    if pick.get("on_head") and all(rule in ON_HEAD_WARNS for rule, _ in failures):
+        return "head-framed"
+    return None
+
+
 def check(path, key):
     """([report lines], [(rule, message)]) for one portrait."""
     im = open_any(path)
@@ -560,24 +622,35 @@ def cmd_check(args):
     if not paths:
         sys.exit("name a portrait, or pass --all for every one in images/")
 
-    failed = 0
+    picks = load_picks(PICKS_PATH)
+    failed = accepted = 0
     for path in paths:
         lines, failures = check(path, key)
-        failed += bool(failures)
+        why = accepted_as(failures, recorded_pick(path, picks)) if failures else None
+        if why:
+            accepted += 1
+            verdict = "accepted (%s)" % why
+            lines.append("  %s: the maintainer's pick, recorded in %s" % (
+                verdict, os.path.basename(PICKS_PATH)))
+        else:
+            failed += bool(failures)
+            verdict = "FAIL" if failures else "pass"
         if args.all:
             # One row each: sixty-odd full reports is more than anyone reads.
             name = os.path.basename(path)[:-4]
             if name.startswith("UIEJBoss"):
                 name = name[len("UIEJBoss"):]
             warned = standard_warnings(measure(open_any(path)))
-            print("%-28s %s  %s" % (name, "FAIL" if failures else "pass",
+            print("%-28s %s  %s" % (name, verdict,
                                     ", ".join([rule for rule, _ in failures] +
                                               ["[warn] %s" % rule for rule, _ in warned])))
         else:
             for line in lines:
                 print(line)
     if len(paths) > 1:
-        print("\n%d of %d meet the standard" % (len(paths) - failed, len(paths)))
+        print("\n%d of %d meet the standard%s" % (
+            len(paths) - failed - accepted, len(paths),
+            ", %d more accepted as picked" % accepted if accepted else ""))
     if failed:
         sys.exit(1)
 
@@ -846,10 +919,16 @@ def pair_shots(records, files):
     both have something -- from the first record that has a file to the last --
     and inside it a record with no file, or a file with no record, means a shot
     was lost or one was taken by hand, so it refuses rather than hand a portrait
-    the wrong boss's name. Failed shots (`ok` false) were never taken and have
-    no file to find.
+    the wrong boss's name.
+
+    A failed shot (`ok` false) usually has no file, but one the studio gave up
+    waiting for can still be written late. So once every taken shot has its
+    file, each failed one claims a file left over in its own stamp window and
+    discards it: that file is the failed plate, not one taken by hand, and the
+    studio stops the run on a failure, so there is no later plate it could be.
     """
     taken = sorted((r for r in records if r["ok"]), key=lambda r: r["seq"])
+    failed = sorted((r for r in records if not r["ok"]), key=lambda r: r["seq"])
     named = sorted((f for f in files if screenshot_stamp(f)), key=os.path.basename)
     stamps = {f: stamp_seconds(screenshot_stamp(f)) for f in named}
 
@@ -868,9 +947,11 @@ def pair_shots(records, files):
             runs.append([rec])
 
     pairs, used, lost, strays = [], set(), [], []
+    spans = []
     for covered in runs:
         first = stamp_seconds(covered[0]["stamp"])
         last = stamp_seconds(covered[-1]["stamp"])
+        spans.append((first, last))
         for rec in taken:
             if not first <= stamp_seconds(rec["stamp"]) <= last:
                 continue
@@ -880,6 +961,11 @@ def pair_shots(records, files):
                 pairs.append((rec, free[0]))
             else:
                 lost.append(rec)
+    for rec in failed:
+        late = [f for f in candidates(rec) if f not in used]
+        if late:
+            used.add(late[0])
+    for first, last in spans:
         strays += [f for f in named
                    if first <= stamps[f] <= last + STAMP_SLACK and f not in used]
     if lost or strays:
@@ -969,10 +1055,15 @@ def difference_matte(on_magenta, on_green):
     (1-a) times the gap between the backdrops, whatever the model's colour: that
     gives alpha even where the creature is translucent, which a keyer cannot do.
     With alpha known the magenta plate is unmixed for colour.
+
+    The backdrops are read from the plates' corners rather than taken to be
+    MAGENTA and GREEN: the studio's are 242, not 255, and assuming 255 makes
+    the gap too wide, so bare backdrop came out about a fifth opaque.
     """
     mag = [band.convert("F") for band in on_magenta.convert("RGB").split()]
     grn = [band.convert("F") for band in on_green.convert("RGB").split()]
-    gap = sum((m - g) ** 2 for m, g in zip(MAGENTA, GREEN)) ** 0.5
+    mag_key, grn_key = backdrop_colour(on_magenta), backdrop_colour(on_green)
+    gap = max(1.0, sum((m - g) ** 2 for m, g in zip(mag_key, grn_key)) ** 0.5)
     spread = _math("((mr - gr) ** 2 + (mg - gg) ** 2 + (mb - gb) ** 2) ** 0.5",
                    mr=mag[0], mg=mag[1], mb=mag[2], gr=grn[0], gg=grn[1], gb=grn[2])
     alpha = _math("convert(255 - d * k + 0.5, 'L')", d=spread, k=255 / gap)
@@ -982,9 +1073,22 @@ def difference_matte(on_magenta, on_green):
     divisor = ImageChops.lighter(alpha, Image.new("L", alpha.size, floor)).convert("F")
     bands = [_math("convert((p * 255 - (255 - a) * k) / a + 0.5, 'L')",
                    p=band, a=divisor, k=float(key))
-             for band, key in zip(mag, MAGENTA)]
+             for band, key in zip(mag, mag_key)]
     alpha = alpha.point(lambda v: v if v >= floor else 0)
     return Image.merge("RGBA", bands + [alpha])
+
+
+def backdrop_colour(im):
+    """The backdrop's (r, g, b), as the median of the four corners per channel.
+
+    The studio frames the creature well inside the shot, so the corners are
+    bare backdrop; the median shrugs off one corner a creature does reach.
+    """
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    corners = [rgb.getpixel(xy) for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+    middle = [sorted(c[i] for c in corners)[1:3] for i in range(3)]
+    return tuple((low + high) / 2.0 for low, high in middle)
 
 
 def plates_agree(on_magenta, on_green, tolerance=24):
@@ -1492,16 +1596,32 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 bosses.setdefault((record["encounterID"], record["boss"]),
                                   {"instance": record["instance"]})
 
+    # Each boss is wired to images/UIEJBoss<key>.png, so two bosses sharing a
+    # key -- one name in two instances -- would overwrite each other's art.
+    owners = {}
+    for encounter_id, boss in bosses:
+        owners.setdefault(art_key(boss), []).append((encounter_id, boss))
+    shared = ["UIEJBoss%s.png: %s" % (key, ", ".join(
+        "%s (encounter %d)" % (boss, eid) for eid, boss in sorted(both)))
+        for key, both in sorted(owners.items()) if len(both) > 1]
+    if shared:
+        sys.exit("two shot bosses would be wired to the same portrait file, each "
+                 "overwriting the other's art:\n    %s\nClear the log with "
+                 "/run AGC_PortraitShotsClear() so a run covers one dungeon, and "
+                 "build the other by hand under a name of its own."
+                 % "\n    ".join(shared))
+
     forced = {}
     for name, variant in picks.items():
-        hit = [boss for _, boss in bosses if normalise(boss) == normalise(name)]
+        hit = [b for b in bosses if normalise(b[1]) == normalise(name)]
         if not hit:
             sys.exit("--pick names %s, which is not among the shot bosses: %s"
                      % (name, ", ".join(sorted(boss for _, boss in bosses))))
         if variant != "none" and variant not in VARIANTS:
             sys.exit("--pick %s=%s: the variant is tight, medium, loose or none"
                      % (name, variant))
-        forced[hit[0]] = variant
+        for b in hit:
+            forced[b] = variant
 
     os.makedirs(work_dir, exist_ok=True)
     entries, rows = [], []
@@ -1516,7 +1636,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
             rgba, note = matte(*plates)
         on_head = bool(rgba) and framed_on_head(rgba.getchannel("A"))
         for variant, im in (candidates(rgba) if rgba else {}).items():
-            file = "%s-%s.png" % (key, variant)
+            file = "%s-%d-%s.png" % (key, encounter_id, variant)
             im.save(os.path.join(work_dir, file))
             failures, warned = judge(measure(im), on_head)
             failed = [rule for rule, _ in failures]
@@ -1526,7 +1646,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
                 "failed": failed, "warnings": warnings}
             shown.append((variant, im, failed, warnings))
-        override = forced.get(boss)
+        override = forced.get((encounter_id, boss))
         if override not in (None, "none") and override not in info:
             sys.exit("--pick %s=%s: %s" % (boss, override, (
                 "available: %s" % ", ".join(info) if info else
@@ -1536,6 +1656,8 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         clipped = clipped_sides(rgba.getchannel("A")) if info else []
         entries.append({"boss": boss, "instance": group["instance"],
                         "encounterID": encounter_id, "key": key, "pick": pick,
+                        "forced": (encounter_id, boss) in forced,
+                        "framed_on_head": on_head,
                         "matte": note, "touches_edge": edge, "clipped": clipped,
                         "candidates": info})
         # A plain hyphen: Pillow's default font draws an em dash as a box.
@@ -1551,7 +1673,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
     sheet = os.path.join(work_dir, "sheet.png")
     draw_sheet(rows, sheet)
     with open(os.path.join(work_dir, "manifest.json"), "w", encoding="utf-8") as fh:
-        json.dump({"bosses": entries, "forced": list(forced)}, fh, indent=2)
+        json.dump({"bosses": entries}, fh, indent=2)
     return sheet
 
 
@@ -1565,16 +1687,21 @@ def find_encounter(data_root, boss, encounter_id):
     return None
 
 
-def passes_already(body, images_dir):
-    """True when the encounter's current portrait file meets the standard."""
+def passes_already(body, images_dir, picks, encounter_id):
+    """"passes" when the encounter's current portrait file meets the standard,
+    "accepted" when it is a pick recorded for this encounter, else None."""
     current = re.search(r"^\t\tportrait = I\.(UIEJBoss\w+),", body, re.M)
     if not current:
-        return False
+        return None
     path = os.path.join(images_dir, current.group(1) + ".png")
-    return os.path.exists(path) and not against_standard(measure(open_any(path)))
+    if not os.path.exists(path):
+        return None
+    if recorded_pick(path, picks, encounter_id):
+        return "accepted"
+    return None if against_standard(measure(open_any(path))) else "passes"
 
 
-def wire_from_manifest(work_dir, data_root, images_dir):
+def wire_from_manifest(work_dir, data_root, images_dir, picks_path=PICKS_PATH):
     """Wire what the latest sheet showed; returns a line per boss saying what happened.
 
     Nothing is written unless every candidate file still matches the hash the
@@ -1597,9 +1724,11 @@ def wire_from_manifest(work_dir, data_root, images_dir):
     # Every boss is checked before the first is written, so a refusal never
     # leaves a run half wired: (line, None) for a boss left alone, otherwise
     # (line, (source, target, data path, boss, key)) for one to write.
+    picks = load_picks(picks_path)
     plan, problems = [], []
     for entry in manifest["bosses"]:
         boss, key, pick = entry["boss"], entry["key"], entry["pick"]
+        forced = entry.get("forced", False)
         if pick is None:
             plan.append(("%s: needs the studio, left alone" % boss, None))
             continue
@@ -1612,24 +1741,40 @@ def wire_from_manifest(work_dir, data_root, images_dir):
                             % (boss, entry["encounterID"]))
             continue
         path, body = found
-        if boss not in manifest["forced"] and passes_already(body, images_dir):
-            plan.append(("%s: already passes the standard, skipped (name it in "
-                         "--pick to replace it)" % boss, None))
+        standing = None if forced else passes_already(
+            body, images_dir, picks, entry["encounterID"])
+        if standing:
+            plan.append(("%s: %s, skipped (name it in --pick to replace it)" % (
+                boss, "already passes the standard" if standing == "passes"
+                else "already accepted as picked"), None))
             continue
         if not PORTRAIT_RE.search(body):
             problems.append("%s: its data has no portrait line to repoint" % boss)
             continue
         plan.append(("%s -> UIEJBoss%s.png (%s)" % (boss, key, pick), (
             os.path.join(work_dir, entry["candidates"][pick]["file"]),
-            os.path.join(images_dir, "UIEJBoss%s.png" % key), path, boss, key)))
+            os.path.join(images_dir, "UIEJBoss%s.png" % key), path, entry)))
     if problems:
         sys.exit("nothing wired:\n  %s" % "\n  ".join(problems))
 
+    wired = False
     for line, job in plan:
         if job:
-            source, target, path, boss, key = job
+            source, target, path, entry = job
             shutil.copyfile(source, target)
-            wire(path, boss, key)
+            wire(path, entry["boss"], entry["key"])
+            # The record says what was accepted, so a re-run leaves it alone
+            # and `check` passes it, even where it misses the standard.
+            picks = [p for p in picks if (p["key"], p["encounterID"])
+                     != (entry["key"], entry["encounterID"])]
+            picks.append({"key": entry["key"], "encounterID": entry["encounterID"],
+                          "boss": entry["boss"], "variant": entry["pick"],
+                          "forced": entry.get("forced", False),
+                          "on_head": entry.get("framed_on_head", False),
+                          "sha256": file_sha256(target)})
+            wired = True
+    if wired:
+        save_picks(picks, picks_path)
     return [line for line, _ in plan]
 
 

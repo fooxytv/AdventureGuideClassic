@@ -579,8 +579,8 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
    `images/` and repoints each `portrait` in `data/`.
 6. **Clear the log** once the dungeon is wired: `/run AGC_PortraitShotsClear()`.
    Otherwise the next `auto` processes the old sessions again while their
-   screenshots are still in the folder, and may re-pick a boss you have already
-   accepted.
+   screenshots are still in the folder. A boss you have already wired is left
+   alone (see *Accepted picks* below), but the sheet is cluttered with it.
 
 If the log has shots but none pairs with a screenshot, `auto` stops and prints
 the newest stamps from each side rather than drawing an empty sheet: usually the
@@ -610,6 +610,19 @@ The crown sits at row 6 and the middle at x 57 either way.
 The pick is medium if it meets the standard, else tight, else loose, else none --
 a boss with no pick is left alone and needs the studio. A boss whose current
 portrait already meets the standard is skipped, unless you named it in `--pick`.
+
+**Accepted picks.** `--wire` records every boss it wires in
+`tools/portrait_picks.json` (commit it with the art): art key, encounterID, the
+variant, whether it was forced with `--pick` or framed on the head, and the hash
+of the file it wrote. A recorded portrait counts as passing even where it misses
+the standard -- a later `auto` skips it rather than replacing your choice, and
+`check` reports it as `accepted (forced)` or `accepted (head-framed)` instead of
+FAIL, exiting 0. A head-framed record covers only width and left margin, the two
+rules `auto` relaxes for it. The hash ties a record to that exact file, so a
+portrait changed since is judged afresh.
+
+Two shot bosses whose names give the same art key (one name in two instances)
+would both be wired to `UIEJBoss<Key>.png`, so `auto` refuses that run.
 
 `--wire` shoots, keys and crops nothing. It wires exactly what the latest sheet
 showed, and refuses if any candidate file has changed since (each is hashed in

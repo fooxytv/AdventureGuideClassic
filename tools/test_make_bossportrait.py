@@ -155,6 +155,56 @@ class CheckTest(unittest.TestCase):
         lines, failures = mb.check(self.write(im), None)
         self.assertTrue(failures)
 
+    def main_check(self, im, pick=None, extra=()):
+        """(exit code, output) of `check` on `im` saved as UIEJBossOverseerWrex.png,
+        with `pick` (fields over a matching record) in the picks file."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "UIEJBossOverseerWrex.png")
+        im.save(path)
+        picks_path = os.path.join(tmp.name, "portrait_picks.json")
+        if pick is not None:
+            entry = {"key": "OverseerWrex", "encounterID": 3403,
+                     "boss": "Overseer Wrex", "variant": "medium", "forced": False,
+                     "on_head": False, "sha256": mb.file_sha256(path)}
+            entry.update(pick)
+            with open(picks_path, "w", encoding="utf-8") as fh:
+                json.dump({"picks": [entry]}, fh)
+        argv = ["make_bossportrait.py", "check", path] + list(extra)
+        out = io.StringIO()
+        code = 0
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(mb, "PICKS_PATH", picks_path), \
+                mock.patch("sys.stdout", out):
+            try:
+                mb.main()
+            except SystemExit as err:
+                code = err.code
+        return code, out.getvalue()
+
+    def test_a_forced_pick_is_accepted(self):
+        narrow = portrait((33, 10, 87, 64))
+        code, out = self.main_check(narrow, {"forced": True})
+        self.assertFalse(code, out)
+        self.assertIn("accepted (forced)", out)
+
+    def test_a_head_framed_pick_is_accepted_on_width_and_margin_only(self):
+        narrow = portrait((33, 10, 87, 64))
+        self.assertEqual(sorted(failed_rules(narrow)), ["left margin", "width"])
+        code, out = self.main_check(narrow, {"on_head": True})
+        self.assertFalse(code, out)
+        self.assertIn("accepted (head-framed)", out)
+        low = portrait((14, 30, 104, 64))
+        self.assertIn("top", failed_rules(low))
+        code, out = self.main_check(low, {"on_head": True})
+        self.assertEqual(code, 1, out)
+
+    def test_an_unrecorded_or_changed_portrait_still_fails(self):
+        narrow = portrait((33, 10, 87, 64))
+        self.assertEqual(self.main_check(narrow)[0], 1)
+        self.assertEqual(self.main_check(narrow, {"forced": True, "sha256": "0" * 64})[0], 1)
+        self.assertEqual(self.main_check(narrow, {"forced": True, "key": "Other"})[0], 1)
+
 
 SAVED = '''AdventureGuideClassic_Account = {
 \t["Other"] = { 1, 2 },
@@ -288,6 +338,28 @@ class PairShotsTest(unittest.TestCase):
         pairs = mb.pair_shots(records, files)
         self.assertEqual([r["seq"] for r, _ in pairs], [1, 3])
 
+    def test_a_timed_out_shot_claims_its_late_file(self):
+        # The studio gave up waiting for plate 3 and stopped the run, then the
+        # client wrote it anyway. That file is the failed shot's, not a stray
+        # taken by hand, and is discarded rather than aborting the run.
+        records = [record(1, "120626_213001"), record(2, "120626_213004"),
+                   record(3, "120626_213005", ok=False)]
+        files = [shot("120626_213001"), shot("120626_213004"),
+                 shot("120626_213006")]
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([(r["seq"], f) for r, f in pairs],
+                         [(1, files[0]), (2, files[1])])
+
+    def test_a_timed_out_shot_inside_a_span_claims_its_late_file(self):
+        records = [record(1, "120626_213001"),
+                   record(2, "120626_213003", ok=False),
+                   record(3, "120626_213010")]
+        files = [shot("120626_213001"), shot("120626_213004"),
+                 shot("120626_213010")]
+        pairs = mb.pair_shots(records, files)
+        self.assertEqual([(r["seq"], f) for r, f in pairs],
+                         [(1, files[0]), (3, files[2])])
+
     def test_gap_inside_span_refuses(self):
         records = [record(1, "120626_213001"), record(2, "120626_213005"),
                    record(3, "120626_213010")]
@@ -333,6 +405,20 @@ class MatteTest(unittest.TestCase):
         self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
         self.assertTrue(120 <= out.getpixel((45, 27))[3] <= 135)
         self.assertLessEqual(out.getpixel((2, 2))[3], 5)
+        r, g, b, _ = out.getpixel((45, 27))
+        for got, want in zip((r, g, b), (0, 255, 255)):
+            self.assertLessEqual(abs(got - want), 8)
+
+    def test_difference_matte_reads_the_backdrops_from_the_plates(self):
+        # The studio's backdrops are 242, not 255. Assuming 255 reads the gap
+        # as wider than it is, so bare backdrop came out about 22% opaque.
+        magenta, green = (242, 0, 242), (0, 242, 0)
+        out = mb.difference_matte(plate(magenta), plate(green))
+        floor = round(mb.ALPHA_FLOOR * 255) + 1
+        for corner in ((0, 0), (63, 0), (0, 63), (63, 63), (30, 50)):
+            self.assertLessEqual(out.getpixel(corner)[3], floor)
+        self.assertGreaterEqual(out.getpixel((17, 27))[3], 250)
+        self.assertTrue(120 <= out.getpixel((45, 27))[3] <= 135)
         r, g, b, _ = out.getpixel((45, 27))
         for got, want in zip((r, g, b), (0, 255, 255)):
             self.assertLessEqual(abs(got - want), 8)
@@ -775,6 +861,7 @@ class AutoTest(unittest.TestCase):
                   os.path.join(self.data, "Dungeons", "forever")):
             os.makedirs(d, exist_ok=True)
         self.sv = os.path.join(root, "AdventureGuideClassic.lua")
+        self.picks = os.path.join(root, "portrait_picks.json")
         self.data_file = os.path.join(self.data, "Dungeons", "forever", "Maw.lua")
         with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
             fh.write(DATA)
@@ -842,12 +929,14 @@ class AutoTest(unittest.TestCase):
         entry = manifest["bosses"][0]
         self.assertEqual(entry["key"], "TidemistressCaZass")
         self.assertEqual(entry["candidates"]["medium"]["file"],
-                         "TidemistressCaZass-medium.png")
+                         "TidemistressCaZass-3410-medium.png")
 
     def test_pick_overrides_and_is_forced(self):
         _, manifest = self.auto(picks={"Tidemistress Ca'zass": "loose"})
         self.assertEqual(manifest["bosses"][0]["pick"], "loose")
-        self.assertEqual(manifest["forced"], ["Tidemistress Ca'zass"])
+        self.assertIs(manifest["bosses"][0]["forced"], True)
+        _, manifest = self.auto()
+        self.assertIs(manifest["bosses"][0]["forced"], False)
 
     def test_pick_for_an_unknown_boss_refuses(self):
         with self.assertRaises(SystemExit) as caught:
@@ -855,7 +944,75 @@ class AutoTest(unittest.TestCase):
         self.assertIn("Nobody", str(caught.exception))
 
     def wire(self):
-        return mb.wire_from_manifest(self.work, self.data, self.images)
+        return mb.wire_from_manifest(self.work, self.data, self.images, self.picks)
+
+    def read_picks(self):
+        with open(self.picks, encoding="utf-8") as fh:
+            return json.load(fh)["picks"]
+
+    def test_wire_records_each_pick(self):
+        self.auto(picks={"Tidemistress Ca'zass": "loose"})
+        self.wire()
+        target = os.path.join(self.images, "UIEJBossTidemistressCaZass.png")
+        self.assertEqual(self.read_picks(), [{
+            "key": "TidemistressCaZass", "encounterID": 3410,
+            "boss": "Tidemistress Ca'zass", "variant": "loose", "forced": True,
+            "on_head": True, "sha256": mb.file_sha256(target)}])
+
+    def test_wire_replaces_the_record_of_a_rewired_boss(self):
+        self.auto(picks={"Tidemistress Ca'zass": "loose"})
+        self.wire()
+        self.auto(picks={"Tidemistress Ca'zass": "tight"})
+        self.wire()
+        picks = self.read_picks()
+        self.assertEqual([(p["variant"], p["forced"]) for p in picks], [("tight", True)])
+
+    def test_a_recorded_pick_that_misses_the_standard_is_not_replaced(self):
+        # Wrex's shipped portrait fails the standard but was the maintainer's
+        # pick: a re-run must leave it, unless he names Wrex in --pick.
+        bosses = ((3410, "Tidemistress Ca'zass"), (3403, "Overseer Wrex"))
+        target = os.path.join(self.images, "UIEJBossOverseerWrex.png")
+        portrait((33, 10, 87, 64)).save(target)
+        self.assertTrue(failed_rules(Image.open(target)))
+        with open(self.picks, "w", encoding="utf-8") as fh:
+            json.dump({"picks": [{"key": "OverseerWrex", "encounterID": 3403,
+                                  "boss": "Overseer Wrex", "variant": "loose",
+                                  "forced": True, "on_head": False,
+                                  "sha256": mb.file_sha256(target)}]}, fh)
+        with open(target, "rb") as fh:
+            before = fh.read()
+        self.auto(bosses)
+        lines = self.wire()
+        self.assertTrue(any("Overseer Wrex" in l and "accepted" in l for l in lines), lines)
+        with open(target, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+
+    def test_a_recorded_pick_whose_file_changed_is_not_protected(self):
+        bosses = ((3410, "Tidemistress Ca'zass"), (3403, "Overseer Wrex"))
+        target = os.path.join(self.images, "UIEJBossOverseerWrex.png")
+        portrait((33, 10, 87, 64)).save(target)
+        with open(self.picks, "w", encoding="utf-8") as fh:
+            json.dump({"picks": [{"key": "OverseerWrex", "encounterID": 3403,
+                                  "boss": "Overseer Wrex", "variant": "loose",
+                                  "forced": True, "on_head": False,
+                                  "sha256": "0" * 64}]}, fh)
+        with open(target, "rb") as fh:
+            before = fh.read()
+        self.auto(bosses)
+        self.wire()
+        with open(target, "rb") as fh:
+            self.assertNotEqual(fh.read(), before)
+
+    def test_two_shot_bosses_with_one_art_key_refuse(self):
+        # Same name in two instances: both would be UIEJBossOverseerWrex.png,
+        # and the second wired would overwrite the first.
+        with self.assertRaises(SystemExit) as caught:
+            self.auto(((3403, "Overseer Wrex"), (9999, "Overseer Wrex")))
+        message = str(caught.exception)
+        self.assertIn("UIEJBossOverseerWrex.png", message)
+        self.assertIn("3403", message)
+        self.assertIn("9999", message)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "manifest.json")))
 
     def test_wire_without_manifest_refuses(self):
         with self.assertRaises(SystemExit) as caught:
