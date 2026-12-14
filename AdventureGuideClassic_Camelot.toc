@@ -4,7 +4,7 @@
 
 ## Interface: 16001
 ## Title: AdventureGuideClassic
-## Version: 1.11.0
+## Version: 1.12.0-alpha.795ff4c
 ## Notes: Provides a dungeon and raid journal for Classic WoW
 ## X-TocFlavor: camelot
 ## DefaultState: enabled
