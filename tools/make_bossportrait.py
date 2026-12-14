@@ -1598,7 +1598,15 @@ def like_crop(alpha, guide):
     the body), and the overlap settles the rest. A guide that stands clear
     of the bottom edge is matched without a search: crown to feet takes the
     guide's crown-to-bottom rows.
+
+    A guide of another size is resized to 128x64 first, so long as it is 2:1;
+    one that is not is refused rather than measured as if it were.
     """
+    if guide.size != (WIDTH, HEIGHT):
+        if guide.width != 2 * guide.height:
+            sys.exit("the guide is %dx%d, not 2:1 like a 128x64 portrait -- "
+                     "frame by a retail journal portrait" % guide.size)
+        guide = guide.convert("RGBA").resize((WIDTH, HEIGHT), Image.LANCZOS)
     g = guide_metrics(guide)
     solid = _solid(alpha)
     box = solid.getbbox()
@@ -1715,6 +1723,17 @@ RETAIL = "retail"
 # tighter one is the next-best likeness, and the whole creature is last.
 PICK_ORDER = (LIKE, "medium", "tight", "loose")
 
+# The guide matches the like candidate is picked first for: the same creature,
+# or at least the same boss by name. A guide matched only by race body or
+# creature family frames another creature, so its like candidate is still on
+# the sheet but comes after the usual order.
+LIKE_TRUSTED = ("display", "skin", "model", "name")
+
+
+def like_trusted(guide):
+    """Whether `guide`'s like candidate may be picked ahead of the others."""
+    return bool(guide) and guide.get("match") in LIKE_TRUSTED
+
 # The sheet: one row per boss, three candidates at 3x so the edges can be judged.
 SHEET_BACKGROUND = (40, 34, 28)
 SHEET_GOLD = (255, 209, 0)
@@ -1729,18 +1748,21 @@ SHEET_LINE = 18
 SHEET_LABEL = 22 + SHEET_LINE
 
 
-def choose(results, override):
+def choose(results, override, like_first=True):
     """The variant to wire, or None when none is good enough.
 
     `results` maps variant to the names of the standard's rules it fails. An
     override wins even over a failing candidate -- the maintainer has looked --
-    and "none" says no candidate is good enough.
+    and "none" says no candidate is good enough. Without `like_first` the like
+    candidate is tried last (see LIKE_TRUSTED).
     """
     if override == "none":
         return None
     if override:
         return override
-    for variant in PICK_ORDER:
+    order = PICK_ORDER if like_first else (
+        tuple(v for v in PICK_ORDER if v != LIKE) + (LIKE,))
+    for variant in order:
         if variant in results and not results[variant]:
             return variant
     return None
@@ -1926,7 +1948,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir, guides_dir=None,
             sys.exit("--pick %s=%s: %s" % (boss, override, (
                 "available: %s" % ", ".join(info) if info else
                 "no candidates for this boss (%s), only none is possible" % note)))
-        pick = choose(results, override)
+        pick = choose(results, override, like_trusted(guide))
         edge = bool(info) and touches_edge(rgba.getchannel("A"))
         clipped = clipped_sides(rgba.getchannel("A")) if info else []
         entries.append({"boss": boss, "instance": group["instance"],

@@ -973,6 +973,20 @@ class LikeFramingTest(unittest.TestCase):
         self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
         self.assertTrue(got["cut"])
 
+    def test_a_guide_at_twice_the_size_gives_the_same_crop(self):
+        shot = figure()
+        alpha = shot.getchannel("A")
+        big = shot.crop(figure_crop(500)).resize((2 * mb.WIDTH, 2 * mb.HEIGHT),
+                                                 Image.LANCZOS)
+        guide = big.resize((mb.WIDTH, mb.HEIGHT), Image.LANCZOS)
+        self.assertEqual(mb.like_crop(alpha, big), mb.like_crop(alpha, guide))
+
+    def test_a_guide_not_two_to_one_is_refused(self):
+        guide = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        with self.assertRaises(SystemExit) as caught:
+            mb.like_crop(figure().getchannel("A"), guide)
+        self.assertIn("128x128", str(caught.exception))
+
     def test_no_creature_or_empty_guide_gives_none(self):
         empty = Image.new("RGBA", (800, 1200), (0, 0, 0, 0))
         guide = guide_from(figure(), figure_crop(500))
@@ -1442,6 +1456,29 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(len(retail), 1)
         self.assertEqual(retail[0][4], "retail Ancient Stone Keeper (model)")
         self.assertEqual(retail[0][1].size, (mb.WIDTH, mb.HEIGHT))
+
+    def test_a_race_or_family_guide_is_offered_but_not_picked_first(self):
+        # Same race body or creature family: framing at best, so the like
+        # candidate is on the sheet but the usual order picks.
+        for match in ("race", "family"):
+            text = GUIDES_LUA.replace('match = "model"', 'match = "%s"' % match)
+            self.assertNotEqual(text, GUIDES_LUA)
+            _, manifest = self.auto(guides=self.guides(text))
+            entry = manifest["bosses"][0]
+            self.assertIn(mb.LIKE, entry["candidates"])
+            self.assertEqual(entry["pick"], "medium", match)
+
+    def test_choose_puts_like_first_only_when_trusted(self):
+        results = {mb.LIKE: [], "medium": [], "tight": [], "loose": []}
+        self.assertEqual(mb.choose(results, None), mb.LIKE)
+        self.assertEqual(mb.choose(results, None, like_first=False), "medium")
+        only_like = {mb.LIKE: [], "medium": ["top"], "tight": ["top"], "loose": ["top"]}
+        self.assertEqual(mb.choose(only_like, None, like_first=False), mb.LIKE)
+        for match in ("display", "skin", "model", "name"):
+            self.assertTrue(mb.like_trusted({"match": match}), match)
+        for match in ("race", "family", None):
+            self.assertFalse(mb.like_trusted({"match": match}), match)
+        self.assertFalse(mb.like_trusted(None))
 
     def test_the_sheet_is_wide_enough_for_the_guide_columns(self):
         sheet, _ = self.auto(guides=self.guides())
