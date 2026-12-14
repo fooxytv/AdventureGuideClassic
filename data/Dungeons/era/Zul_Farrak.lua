@@ -18,6 +18,24 @@ InstanceService.AddDungeon({
 	seasonFilter = "all",
 	overview = "Zul'Farrak was once the shining jewel of Tanaris, ferociously protected by the cunning Sandfury tribe. Despite the trolls' tenacity, this isolated group was forced to surrender much of its territory throughout history. Now, it appears that Zul'Farrak's inhabitants are creating a horrific army of undead trolls to conquer the surrounding region. Other disturbing rumors tell of an ancient creature sleeping within the city--one that, if awakened, will rain death and destruction across Tanaris.",
 	{
+		name = "Gahz'rilla",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 594,
+		level = 46,
+		classification = "Elite",
+		loot = {
+			{ id = 274657, filter = "forever" }, -- Hydra Leather Legs
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 7273 },
+		overview = {},
+		abilities = {}
+	},
+	{
 		name = "Antu'sul",
 		defeated = 0,
 		encounterID = 8127,
@@ -72,6 +90,9 @@ InstanceService.AddDungeon({
 		portrait = 607793,
 		loot = {
 			{ id = 10660, seasonFilter = "all" },
+			{ id = 274638, filter = "forever" }, -- Sandfury Pauldrons
+			{ id = 274639, filter = "forever" }, -- Sacrificial Chain Vest
+			{ id = 274641, filter = "forever" }, -- Theka's Last Breath
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -220,6 +241,9 @@ InstanceService.AddDungeon({
 		portrait = I.UIEJBossSergeantBly,
 		loot = {
 			{ id = 8548, seasonFilter = "all" },
+			{ id = 274646, filter = "forever" }, -- Arch of the Covenant
+			{ id = 274647, filter = "forever" }, -- Farraki Kris
+			{ id = 274648, filter = "forever" }, -- The Desert Rose
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -260,6 +284,9 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 9234, seasonFilter = "all" },
 			{ id = 10661, seasonFilter = "all" },
+			{ id = 274651, filter = "forever" }, -- Zealot Plate
+			{ id = 274652, filter = "forever" }, -- Wall of Water
+			{ id = 274653, filter = "forever" }, -- Deep Ritual Girdle
 		},
 		sharedLoot = {},
 		rareLoot = {},

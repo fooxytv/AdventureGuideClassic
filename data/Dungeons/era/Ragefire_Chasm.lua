@@ -64,7 +64,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = 607730,
-		loot = {},
+		loot = {
+			{ id = 272996, filter = "forever" }, -- Trogg Scepter
+			{ id = 272998, filter = "forever" }, -- Bone Knuckles
+			{ id = 272999, filter = "forever" }, -- Barbaric Crossbow
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -136,7 +140,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = 607554,
-		loot = {},
+		loot = {
+			{ id = 273003, filter = "forever" }, -- Searing Dagger
+			{ id = 273005, filter = "forever" }, -- Satyrskin Cloak
+			{ id = 273007, filter = "forever" }, -- Chasm Walkers
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},

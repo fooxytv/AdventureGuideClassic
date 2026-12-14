@@ -202,7 +202,8 @@ InstanceService.AddDungeon({
 			{ id = 11729, seasonFilter = "all" },
 			{ id = 11633, seasonFilter = "all" },
 			{ id = 11634, seasonFilter = "all" },
-			{ id = 11635, seasonFilter = "all" }
+			{ id = 11635, seasonFilter = "all" },
+			{ id = 277117, filter = "forever" }, -- Savage Gladiator Shoulders
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -317,6 +318,23 @@ InstanceService.AddDungeon({
 		},
 		abilities = {
 		}
+	},
+	{
+		name = "Theldren",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 3758,
+		level = 60,
+		creatureType = "Humanoid",
+		classification = "Elite",
+		loot = {},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 16059 },
+		overview = {},
+		abilities = {},
 	},
 	{
 		name = "Pyromancer Loregrain",
@@ -524,7 +542,8 @@ InstanceService.AddDungeon({
 		portrait = 607741,
 		loot = {
 			{ id = 12791, seasonFilter = "all" },
-			{ id = 12793, seasonFilter = "all" }
+			{ id = 12793, seasonFilter = "all" },
+			{ id = 276877, filter = "forever" }, -- Brewmancer Nightcap
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -565,7 +584,8 @@ InstanceService.AddDungeon({
 			{ id = 22212, seasonFilter = "all" },
 			{ id = 11744, seasonFilter = "all" },
 			{ id = 11745, seasonFilter = "all" },
-			{ id = 11743, seasonFilter = "all" }
+			{ id = 11743, seasonFilter = "all" },
+			{ id = 276879, filter = "forever" }, -- Backroom Bulwark
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -684,7 +704,8 @@ InstanceService.AddDungeon({
 			{ id = 11783, seasonFilter = "all" },
 			{ id = 11782, seasonFilter = "all" },
 			{ id = 22242, seasonFilter = "all" },
-			{ id = 11755, seasonFilter = "all" }
+			{ id = 11755, seasonFilter = "all" },
+			{ id = 276884, filter = "forever" }, -- Verek's Loyal Wraps
 		},
 		sharedLoot = {},
 		rareLoot = {},

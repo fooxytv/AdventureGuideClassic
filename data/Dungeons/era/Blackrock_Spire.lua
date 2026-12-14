@@ -603,5 +603,22 @@ InstanceService.AddDungeon({
 			},
 			abilities = {
 			}
+		},
+		{
+			name = "Mor Grayhoof",
+			filter = "forever",
+			defeated = 0,
+			encounterID = 3761,
+			level = 60,
+			creatureType = "Humanoid",
+			classification = "Elite",
+			loot = {},
+			sharedLoot = {},
+			rareLoot = {},
+			veryRareLoot = {},
+			extremelyRareLoot = {},
+			npcs = { 16080 },
+			overview = {},
+			abilities = {},
 		}
 })
