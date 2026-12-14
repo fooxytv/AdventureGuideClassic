@@ -163,8 +163,9 @@ read_globals = {
     -- surfaces without breaking the kill handler that fired it.
     "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
-    -- GetItemIcon is guarded at every call site and QUESTION_MARK_ICON has a
-    -- literal fallback beside it, so neither has to exist on every client.
+    -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
+    -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
+    -- on every client.
     "GetItemIcon", "QUESTION_MARK_ICON",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",

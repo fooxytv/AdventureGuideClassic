@@ -178,6 +178,37 @@ function Compat.GetSpellInfo(spellID)
 end
 
 --[[
+	An item's icon texture, from static client data, so it answers at once for an item
+	the client has never seen and needs no GET_ITEM_INFO_RECEIVED round trip.
+
+	The GetItemIcon global does not exist on Forever (confirmed in game). Tried in
+	order: C_Item.GetItemIconByID, the global, then the icon -- fifth return -- of
+	GetItemInfoInstant, global or C_Item. Returns nil when none of them has one, so a
+	caller has one case to handle.
+]]
+function Compat.GetItemIcon(itemID)
+	if not itemID then return nil end
+
+	if C_Item and C_Item.GetItemIconByID then
+		local icon = C_Item.GetItemIconByID(itemID)
+		if icon then return icon end
+	end
+
+	if _G.GetItemIcon then
+		local icon = _G.GetItemIcon(itemID)
+		if icon then return icon end
+	end
+
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+	if instant then
+		local _, _, _, _, icon = instant(itemID)
+		if icon then return icon end
+	end
+
+	return nil
+end
+
+--[[
 	The spell's own description text, which is what the Abilities tab falls back to
 	when an ability carries no written body.
 

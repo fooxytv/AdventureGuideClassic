@@ -543,7 +543,7 @@ local function FillPane(pane, entry)
 	pane.button:Show()
 	local item = entry.kind == "wishlist" and entry.wantedItem
 	ShowBadge(pane, item and {
-		icon = GetItemIcon and GetItemIcon(item.itemID),
+		icon = Compat.GetItemIcon(item.itemID),
 		itemLink = item.itemLink,
 	} or nil)
 end
