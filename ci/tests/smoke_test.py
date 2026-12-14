@@ -2555,7 +2555,8 @@ PROBE = """
         encounter ID. Gahz'rilla's encounter ID is 594 and his NPC 7273: a creature
         594 dying must not mark him, 7273 must. Noxxion (no `npcs`) and Archmage
         Arugal (a placeholder `npcs` list shared with other bosses) still match on
-        an encounter ID that is their NPC ID, as Era's data relies on. The dying
+        an encounter ID that is their NPC ID, as Era's data relies on. One of The
+        Seven (9040) dying does not mark the group fight Chest of The Seven. The dying
         name is deliberately not the boss's, so only the ID can match. The handler
         is called directly: Forever does not register the combat log at all.
         "-" is a boss this client does not show.
@@ -2594,6 +2595,7 @@ PROBE = """
             verdict("Zul'Farrak", "Gahz'rilla", 7273),
             verdict("Maraudon", "Noxxion", 13282),
             verdict("Shadowfang Keep", "Archmage Arugal", 4275),
+            verdict("Blackrock Depths", "Chest of The Seven", 9040),
         }, ",")
         _G.CombatLogGetCurrentEventInfo = infoWas
         _G.AGC_TEST_INSTANCE = instanceWas
@@ -2903,7 +2905,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:0",
         "searchRerunsAfterFailedLoads": 1,
-        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "sod": {
         **FOREVER_RAIDS_ABSENT,
@@ -3038,7 +3040,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:0",
         "searchRerunsAfterFailedLoads": 1,
-        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "tbc": {
         **FOREVER_RAIDS_ABSENT,
@@ -3177,7 +3179,7 @@ EXPECTED = {
         "trackerWishlistPreviewJournal": "90002",
         "searchRequestsFiltered": "872:0,5187:1,276434:0",
         "searchRerunsAfterFailedLoads": 1,
-        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1",
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -3330,7 +3332,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:1",
         "searchRerunsAfterFailedLoads": 1,
-        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1",
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
@@ -3469,7 +3471,7 @@ EXPECTED = {
         "trackerWishlistFiltered": "872",
         "searchRequestsFiltered": "872:1,5187:0,276434:1",
         "searchRerunsAfterFailedLoads": 1,
-        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1",
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
 }
 

@@ -37,35 +37,33 @@ end
 	NPC ID (Gahz'rilla is encounter 594 and NPC 7273), so this is built from each
 	boss's `npcs`, never from the encounter-ID table ENCOUNTER_END and BOSS_KILL read.
 
-	Two exceptions keep older data working. An ID listed by more than one boss in the
-	instance names none of them: many Era bosses still carry the same placeholder
-	list, { 2135, 12456, 12314 }. And a boss left with no ID of its own (no `npcs`,
-	an empty list, or only shared IDs) falls back to its encounter ID, which in Era's
-	data is the boss's NPC ID; that fallback never takes an ID a real `npcs` entry owns.
+	Only a boss whose `npcs` is exactly one ID, listed by no other boss in the
+	instance, is matched that way. A group fight (Ring of Law, The Seven, The Four
+	Horsemen, Opera Hall) lists several creatures, and one of them dying is not the
+	fight won; many Era bosses also still share the placeholder list
+	{ 2135, 12456, 12314 }. Every other boss keeps the old behaviour: its encounter
+	ID, which in Era's data is the boss's NPC ID, unless a single-NPC boss owns it.
 ]]
 local function IndexNpcIds(byNpcId, encounters)
-    local owners = {}
+    local listedBy = {}
     for _, encounter in ipairs(encounters) do
         if type(encounter) == "table" and encounter.name and type(encounter.npcs) == "table" then
             for _, npcId in ipairs(encounter.npcs) do
-                if owners[npcId] == nil then
-                    owners[npcId] = encounter
-                elseif owners[npcId] ~= encounter then
-                    owners[npcId] = false
-                end
+                listedBy[npcId] = (listedBy[npcId] or 0) + 1
             end
         end
     end
     local hasOwnId = {}
-    for npcId, encounter in pairs(owners) do
-        if encounter then
-            byNpcId[npcId] = encounter
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and type(encounter.npcs) == "table"
+            and #encounter.npcs == 1 and listedBy[encounter.npcs[1]] == 1 then
+            byNpcId[encounter.npcs[1]] = encounter
             hasOwnId[encounter] = true
         end
     end
     for _, encounter in ipairs(encounters) do
         if type(encounter) == "table" and encounter.name and encounter.encounterID
-            and not hasOwnId[encounter] and owners[encounter.encounterID] == nil then
+            and not hasOwnId[encounter] and byNpcId[encounter.encounterID] == nil then
             byNpcId[encounter.encounterID] = encounter
         end
     end
