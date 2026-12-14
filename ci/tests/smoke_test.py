@@ -2920,6 +2920,36 @@ PROBE = """
             out.upgradeEquipRules = table.concat(rows, " ")
         end
 
+        --[[
+            Druids gained polearms in Wrath (3.0). Every client this stub plays is
+            before that, so a polearm is neither usable by a Druid, nor shown by the
+            Druid class filter, nor an upgrade; staves and maces still are all three.
+            A Wrath-or-later flavour keeps polearms, through Compat.
+        ]]
+        do
+            reset()
+            local POLEARM, MACE2H = 6, 5
+            local polearm = weapon(990120, "INVTYPE_2HWEAPON", POLEARM, 50)
+            local staffD = weapon(990121, "INVTYPE_2HWEAPON", STAFF, 50)
+            local maceD = weapon(990122, "INVTYPE_2HWEAPON", MACE2H, 50)
+            as("DRUID", 60)
+            local function row(id, subclass)
+                local item = { itemId = id, classID = 2, subclassID = subclass,
+                    equipLoc = "INVTYPE_2HWEAPON" }
+                local usable = LootFilterService.IsUsableByPlayer(item, "DRUID", 60) and 1 or 0
+                LootFilterService.SetClassFilter("DRUID")
+                local shown = LootFilterService.PassesFilter(item) and 1 or 0
+                LootFilterService.ClearFilters()
+                return usable .. shown .. verdict(id)
+            end
+            local flavorWas = Compat.flavor
+            local parts = { row(polearm, POLEARM), row(staffD, STAFF), row(maceD, MACE2H) }
+            Compat.flavor = "wrath"
+            parts[#parts + 1] = "wrath:" .. (Compat.DruidsUsePolearms() and 1 or 0)
+            Compat.flavor = flavorWas
+            out.druidPolearms = table.concat(parts, ",")
+        end
+
         -- Item level against what is worn: higher counts, equal does not; rings and
         -- trinkets against the lower of the pair; an empty slot is beaten by anything.
         do
@@ -4156,6 +4186,9 @@ UPGRADE_EXPECTED = {
         " R60:leather=1,offhand=1,axe2h=0"
         " Pr60:offhand=0"
     ),
+    # druid (usable, shown by class filter, upgrade): polearm, staff, 2H mace |
+    # a Wrath flavour keeps polearms
+    "druidPolearms": "000,111,111,wrath:1",
     # equal, higher, ring over the weaker ring, ring under both, trinket into an
     # empty slot, item above the character's level
     "upgradeItemLevel": "0,1,1,0,1,0",

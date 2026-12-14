@@ -149,6 +149,17 @@ end
 Compat.isVanillaLoot = Compat.isEraClient or Compat.isForever
 
 --[[
+	Whether Druids can use polearms: from Wrath (3.0) on. Era, SoD, TBC and Forever
+	are all before that. A function over the flavour rather than a flag, so the
+	client tuner's pretend flavour reaches it without SetPretend having to know.
+]]
+local POLEARM_DRUID_FLAVORS = { wrath = true, cata = true, retail = true }
+
+function Compat.DruidsUsePolearms()
+	return POLEARM_DRUID_FLAVORS[Compat.flavor] == true
+end
+
+--[[
 	A spell's name and icon.
 
 	The GetSpellInfo global is gone on the mainline-family clients, Forever included,

@@ -54,9 +54,23 @@ local CLASS_WEAPONS = {
 	SHAMAN = Set(AXE1H, AXE2H, MACE1H, MACE2H, STAFF, DAGGER, FIST),
 	MAGE = Set(SWORD1H, DAGGER, STAFF, WAND),
 	WARLOCK = Set(SWORD1H, DAGGER, STAFF, WAND),
-	DRUID = Set(MACE1H, MACE2H, STAFF, DAGGER, FIST, POLEARM),
+	DRUID = Set(MACE1H, MACE2H, STAFF, DAGGER, FIST),
 	DEATHKNIGHT = Set(AXE1H, AXE2H, MACE1H, MACE2H, SWORD1H, SWORD2H, POLEARM),
 }
+
+--[[
+	Whether a class can use a weapon subclass, or nil for a class the table does not
+	know. Druids are missing polearms above because they only gained them in Wrath;
+	Compat says whether this client is that late.
+]]
+local function UsesWeapon(class, subclass)
+	local usable = CLASS_WEAPONS[class]
+	if not usable then return nil end
+	if class == "DRUID" and subclass == POLEARM then
+		return Compat.DruidsUsePolearms()
+	end
+	return usable[subclass] == true
+end
 
 --[[
 	Slots every class can use whatever its armour proficiency. Cloaks are the
@@ -141,9 +155,9 @@ function LootFilterService.IsUsableByPlayer(item, classToken, playerLevel)
 	end
 
 	if item.classID == ITEM_CLASS_WEAPON then
-		local usable = CLASS_WEAPONS[class]
-		if not usable then return true end
-		return usable[item.subclassID] == true
+		local usable = UsesWeapon(class, item.subclassID)
+		if usable == nil then return true end
+		return usable
 	end
 
 	return true
@@ -276,8 +290,7 @@ local function PassesClass(item, class)
 	end
 
 	if item.classID == ITEM_CLASS_WEAPON then
-		local allowed = CLASS_WEAPONS[class]
-		return (allowed ~= nil and allowed[item.subclassID]) == true
+		return UsesWeapon(class, item.subclassID) == true
 	end
 
 	return true     -- mounts and anything else are not class-restricted
