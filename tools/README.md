@@ -303,6 +303,37 @@ as several, naming the combatant whose stats stand for it. Fights whose id
 points at an announcer rather than a fighter are left out: Blackrock Depths' Ring
 of Law resolves to the herald on the balcony, Karazhan's Opera Hall to Barnes.
 
+## gen_portrait_guides.py
+
+Writes `data/PortraitGuides.lua`: per encounterID, the retail Encounter Journal
+portrait of a creature sharing the boss's model, for the studio's guide overlay
+and for `make_bossportrait.py auto --guides` (see *Framing like retail*).
+
+```bash
+python tools/gen_portrait_guides.py <matches.json>
+python tools/gen_portrait_guides.py <matches.json> --out <scratch>/PortraitGuides.lua
+```
+
+`matches.json` is the matching run's report (not in the repo), keyed by
+encounterID, each boss with its retail candidates. One candidate per boss is
+kept, by how its model was matched, best first: `display` (same display id),
+`name` (same boss name), `skin` (same model and skin), `model` (same model, or
+retail's HD remake of it, after a plain match), `race` (same humanoid race body:
+framing only) and `family` (the same kind of creature: a pose guide at best).
+An unknown kind refuses rather than guessing its rank. Keys with no encounterID
+and bosses with no candidate are skipped.
+
+The portrait's `name` is the listfile's path, which is all lower case, given
+back the retail creature's capitals when the two agree once punctuation is
+dropped (`ui-ej-boss-skycapn kragg` -> `UI-EJ-BOSS-Skycapn Kragg`, the NAS
+spelling); otherwise the listfile's own spelling stands. `--guides` finds the
+file in any case either way.
+
+Entries already in the output for encounters the matches do not cover are kept,
+comment included -- Plunder's guide is a seed, since the matching skips bosses
+that already have art. Everything the matches cover is rewritten, so a second
+run on the same input changes nothing.
+
 ## item_meta.tsv
 
 The filter reads item quality/class/slot from `tools/item_meta.tsv`:
@@ -629,6 +660,50 @@ would both be wired to `UIEJBoss<Key>.png`, so `auto` refuses that run.
 showed, and refuses if any candidate file has changed since (each is hashed in
 `manifest.json`), so nothing reaches `images/` that you have not seen. It cannot
 be combined with `--pick`: change a pick, look at the new sheet, then wire.
+
+### Framing like retail
+
+Forever mostly reuses creature models retail already drew a journal portrait of
+-- Plunder is retail's Ancient Stone Keeper -- and that 128x64 BLP is the framing
+to copy. Two ways in:
+
+```sh
+# one shot, framed like a retail portrait of the same model (BLP or PNG)
+python tools/make_bossportrait.py build shot.png Plunder --like "UI-EJ-BOSS-Ancient Stone Keeper.blp"
+
+# a Shoot-all run: each boss with a guide also gets a "like" candidate
+python tools/make_bossportrait.py auto <Screenshots> <SavedVariables> --guides <folder of UI-EJ-BOSS-*.blp>
+```
+
+Fetch the BLPs from the NAS copy of retail's art, `BlizzardInterfaceArt\Interface\EncounterJournal`.
+`--guides` looks each boss's encounterID up in `data/PortraitGuides.lua` (or
+`--guides-file`) and the portrait by its `name` in the folder, in any case, as
+`.blp` or `.png`. With no data file, no entry or no image, the boss gets the usual
+three and the row title says which guide was missing. With one, the sheet gains a
+fourth candidate labelled `like <retail boss>` and, beside it, the retail portrait
+itself labelled with how the model was matched. `like` is tried first when picking
+and can be named in `--pick`.
+
+**How the framing is matched.** The guide is measured as it ships (no shadow):
+the crown (the first row wide enough to be a head, as `auto` finds it), the
+centre of mass across, the fill, and whether the bottom edge cuts the creature
+(within two rows of it) or it stands clear. The crown always lands on the guide's
+crown row and the creature's centre of mass on the guide's. What the guide cannot
+say is how much of the creature its crown-to-edge rows are, so the scale is
+searched: every crop from the one cutting at the feet down to a tenth of that,
+keeping the one whose silhouette overlaps the guide's most, among those that draw
+the creature no wider than the guide (two columns' slack). A guide that stands
+clear of the edge needs no search: crown to feet takes its crown-to-bottom rows.
+
+**The trade-off.** For the same model in the same pose that is retail's framing
+to the row. When proportions differ -- another pose, a remade model, a bigger
+weapon -- crown and centre still match but no scale matches everywhere, and the
+width rule decides. Overlap alone was fooled by pose: Plunder holds his arms out
+where the Keeper's hang, and the best overlap was a crop of his face with the arms
+spanning the frame like the Keeper's shoulders. Held to retail's width, he comes
+out as wide as the Keeper and cut at the waist like it, but his body reads
+smaller, since the arms take the width the Keeper's torso does. A shot posed like
+the guide closes that gap; the studio's guide overlay is for lining that up.
 
 ### The drop shadow
 
