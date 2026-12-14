@@ -100,7 +100,7 @@ end
 ]]
 local function DefeatedCount(instance)
 	local defeated = 0
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if ProgressService.IsDefeated(instance.name, encounter) then
 			defeated = defeated + 1
 		end
@@ -207,7 +207,7 @@ function SuggestionService.GetRanked()
 	local ranked = { }
 
 	for _, instance in ipairs(AllInstances()) do
-		local total = #instance
+		local total = #InstanceService.GetEncounters(instance)
 		local locked = instance.minLevel and playerLevel < instance.minLevel
 		if total > 0 and not locked and not WrongFaction(instance) then
 			local wanted = counts[instance.name] or 0
@@ -276,7 +276,7 @@ function SuggestionService.GetNextUnlock()
 	local best
 	for _, instance in ipairs(AllInstances()) do
 		local minLevel = instance.minLevel
-		if #instance > 0 and minLevel and minLevel > playerLevel
+		if #InstanceService.GetEncounters(instance) > 0 and minLevel and minLevel > playerLevel
 				and (not best or minLevel < best.minLevel
 					or (minLevel == best.minLevel and instance.name < best.instance.name)) then
 			best = { instance = instance, minLevel = minLevel }

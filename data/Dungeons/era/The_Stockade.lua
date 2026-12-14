@@ -26,7 +26,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = I.UIEJBossTargorrTheDread,
-		loot = {},
+		loot = {
+			{ id = 273804, filter = "forever" }, -- Executioner Mantle
+			{ id = 273805, filter = "forever" }, -- Blackrock Harness
+			{ id = 273806, filter = "forever" }, -- Dark Horde Band
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -60,7 +64,10 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = I.UIEJBossKamDeepfury,
-		loot = {},
+		loot = {
+			{ id = 273807, filter = "forever" }, -- Demolition Girdle
+			{ id = 273808, filter = "forever" }, -- Bridgebreaker Bindings
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -95,7 +102,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = I.UIEJBossHamhock,
-		loot = {},
+		loot = {
+			{ id = 273809, filter = "forever" }, -- Hamhock's Cleaver
+			{ id = 273810, filter = "forever" }, -- Ogre Grips
+			{ id = 273811, filter = "forever" }, -- Repurposed Rack
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -131,7 +142,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = I.UIEJBossDextrenWard,
-		loot = {},
+		loot = {
+			{ id = 273817, filter = "forever" }, -- Graverobber's Shovel
+			{ id = 273819, filter = "forever" }, -- Boneslicer
+			{ id = 273820, filter = "forever" }, -- Nightskulker Ring
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -167,7 +182,12 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = I.UIEJBossBazilThredd,
-		loot = {},
+		loot = {
+			{ id = 273824, filter = "forever" }, -- Defias Jailbreakers
+			{ id = 273825, filter = "forever" }, -- Red Wool Cloak
+			{ id = 273827, filter = "forever" }, -- Debt Collector
+			{ id = 273829, filter = "forever" }, -- Concealed Hand Crossbow
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
