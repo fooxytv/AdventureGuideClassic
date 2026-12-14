@@ -237,6 +237,10 @@ local function Describe(suggestion)
 		if (suggestion.wanted or 0) > 0 then
 			lines[2] = WantedLine(suggestion.wanted)
 		end
+	elseif suggestion.kind == "station" then
+		-- The right-hand card at the cap, for a crafter: the station leads, and
+		-- is not repeated among the station lines below.
+		lines[1] = suggestion.station and suggestion.station.text or ""
 	elseif suggestion.kind == "locked" then
 		-- The door, which is the one thing the other three panes never mention:
 		-- they only ever show what can be entered today.
@@ -278,6 +282,12 @@ local function Describe(suggestion)
 		lines[#lines + 1] = "An upgrade for you drops here."
 	elseif upgrades > 1 then
 		lines[#lines + 1] = ("%d upgrades for you drop here."):format(upgrades)
+	end
+	-- Crafting stations this character can use here, each its own sentence.
+	for _, station in ipairs(suggestion.stations or { }) do
+		if station ~= suggestion.station then
+			lines[#lines + 1] = station.text
+		end
 	end
 	return table.concat(lines, "\n")
 end

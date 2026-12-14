@@ -291,6 +291,49 @@ function Compat.GetSavedInstances()
 	return list
 end
 
+--[[
+	The character's skills by name, { [name] = rank }: professions, and on the
+	Classic line every other skill line too (weapons, languages), which a caller
+	looking up a profession simply never asks about.
+
+	Two APIs, and which one a client has is not settled for Forever -- /agcprobe
+	reports it -- so both are read where present: the skill-line list (the Classic
+	line), then GetProfessions (the mainline family). Empty when neither exists, so a
+	caller finds no profession rather than an error.
+
+	The names are the client's own, localised strings. A skill line under a collapsed
+	header in the character's skill pane is not listed by GetSkillLineInfo; expanding
+	it here would change the player's pane, so such a skill is simply not seen.
+]]
+function Compat.GetProfessions()
+	local ranks = { }
+
+	local getCount, getLine = _G.GetNumSkillLines, _G.GetSkillLineInfo
+	if getCount and getLine then
+		for index = 1, getCount() or 0 do
+			local name, isHeader, _, rank = getLine(index)
+			if name and not isHeader and rank then
+				ranks[name] = rank
+			end
+		end
+	end
+
+	local getList, getInfo = _G.GetProfessions, _G.GetProfessionInfo
+	if getList and getInfo then
+		-- prof1, prof2, archaeology, fishing, cooking, with nils for the ones missing.
+		local list = { getList() }
+		for slot = 1, 5 do
+			local index = list[slot]
+			if index then
+				local name, _, rank = getInfo(index)
+				if name and rank then ranks[name] = rank end
+			end
+		end
+	end
+
+	return ranks
+end
+
 -- Ask the server for the saved list again. False when the client cannot.
 function Compat.RequestSavedInstances()
 	if not _G.RequestRaidInfo then return false end

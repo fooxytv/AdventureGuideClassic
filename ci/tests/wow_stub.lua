@@ -78,6 +78,42 @@ local function DetailedItemLevel(itemID)
 	return item.ilvl, false, item.ilvl
 end
 
+--[[
+	The character's skills, settable: AGC_TEST_SKILLS = { { name = "Professions",
+	header = true }, { name = "Mining", rank = 250, max = 300 } }. Empty by default,
+	a character with no professions.
+
+	Read through the skill-line API on the Classic line and through GetProfessions on
+	Forever (set in __SetClient). Like the item-level split, not a claim about Forever:
+	which it has is what /agcprobe is for, and each Compat branch needs a client that
+	only answers through it.
+]]
+_G.AGC_TEST_SKILLS = {}
+
+local function NumSkillLines() return #_G.AGC_TEST_SKILLS end
+
+local function SkillLineInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, row.header == true, true, row.rank or 0, 0, 0, row.max or 0
+end
+
+-- prof1, prof2, archaeology, fishing, cooking: the first two non-header rows, then a
+-- third in the cooking slot, so the holes a real character has are there too.
+local function Professions()
+	local found = {}
+	for index, row in ipairs(_G.AGC_TEST_SKILLS) do
+		if not row.header then found[#found + 1] = index end
+	end
+	return found[1], found[2], nil, nil, found[3]
+end
+
+local function ProfessionInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, 1, row.rank or 0, row.max or 0
+end
+
 --------------------------------------------------------------------------------
 -- Client identity
 --------------------------------------------------------------------------------
@@ -198,6 +234,11 @@ function _G.__SetClient(name)
 		_G.C_Item.GetItemInfoInstant = ItemInfoInstant
 		_G.GetDetailedItemLevelInfo = nil
 		_G.GetItemInfoInstant = nil
+		-- Professions through GetProfessions; no skill-line API.
+		_G.GetProfessions = Professions
+		_G.GetProfessionInfo = ProfessionInfo
+		_G.GetNumSkillLines = nil
+		_G.GetSkillLineInfo = nil
 	else
 		-- The Classic line still has the global, and no C_Item.GetItemIconByID.
 		_G.GetItemIcon = function(itemID)
@@ -210,6 +251,11 @@ function _G.__SetClient(name)
 		_G.C_Item.GetItemInfoInstant = nil
 		_G.GetDetailedItemLevelInfo = DetailedItemLevel
 		_G.GetItemInfoInstant = ItemInfoInstant
+		-- Professions through the skill-line API; no GetProfessions.
+		_G.GetNumSkillLines = NumSkillLines
+		_G.GetSkillLineInfo = SkillLineInfo
+		_G.GetProfessions = nil
+		_G.GetProfessionInfo = nil
 		-- The Classic global returns a list, and its third value is the icon.
 		_G.GetSpellInfo = function(spellID)
 			if not spellID then return nil end

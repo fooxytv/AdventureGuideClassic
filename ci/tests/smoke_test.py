@@ -3495,6 +3495,169 @@ PROBE = """
     end
 
     --[[
+        Profession stations. The stub's skills are filled for this block and emptied
+        after it. The Classic line answers through the skill-line API and Forever
+        through GetProfessions, and each path is also driven alone and with neither.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local API = { "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo" }
+        local apiWas = {}
+        for _, name in ipairs(API) do apiWas[name] = _G[name] end
+        local function restoreApi()
+            for _, name in ipairs(API) do _G[name] = apiWas[name] end
+        end
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local function render(map)
+            local names = {}
+            for name, rank in pairs(map or {}) do names[#names + 1] = name .. "=" .. rank end
+            table.sort(names)
+            return table.concat(names, ",")
+        end
+
+        -- Compat.GetProfessions through each API alone, then neither: {} not nil.
+        skills({ { name = "Professions", header = true },
+            { name = "Mining", rank = 250, max = 300 },
+            { name = "Alchemy", rank = 300, max = 300 } })
+        local fakes = {}
+        do
+            local rows = SKILLS
+            fakes.GetNumSkillLines = function() return #rows end
+            fakes.GetSkillLineInfo = function(index)
+                local row = rows[index]
+                if not row then return nil end
+                return row.name, row.header == true, true, row.rank or 0, 0, 0, row.max or 0
+            end
+            fakes.GetProfessions = function() return 2, nil, nil, nil, 3 end
+            fakes.GetProfessionInfo = function(index)
+                local row = rows[index]
+                if not row then return nil end
+                return row.name, 1, row.rank, row.max
+            end
+        end
+        local function only(names)
+            for _, name in ipairs(API) do _G[name] = nil end
+            for _, name in ipairs(names) do _G[name] = fakes[name] end
+        end
+        only({ "GetNumSkillLines", "GetSkillLineInfo" })
+        local viaSkills = render(Compat.GetProfessions())
+        only({ "GetProfessions", "GetProfessionInfo" })
+        local viaProfessions = render(Compat.GetProfessions())
+        only({})
+        local none = Compat.GetProfessions()
+        restoreApi()
+        out.professionCompat = viaSkills .. "|" .. viaProfessions .. "|"
+            .. (type(none) == "table" and next(none) == nil and "empty" or tostring(none))
+            .. "|" .. render(Compat.GetProfessions())
+
+        -- Every station names an instance the addon has.
+        local unresolved = {}
+        for _, station in ipairs(ProfessionService.GetStations()) do
+            if not InstanceService.GetInstanceByName(station.instance) then
+                unresolved[#unresolved + 1] = station.instance
+            end
+        end
+        out.professionStationsResolve = table.concat(unresolved, ",")
+
+        --[[
+            Thresholds and tags. Below the threshold, at it, a lower-case name from
+            the client, no professions, and no API. The Scholomance lab is tagged
+            "classic", so TBC has no station there.
+        ]]
+        local brd = InstanceService.FindClientInstance("Blackrock Depths")
+        local scholo = InstanceService.FindClientInstance("Scholomance")
+        local function at(instance)
+            if not instance then return "absent" end
+            local names = {}
+            for _, station in ipairs(ProfessionService.StationsFor(instance)) do
+                names[#names + 1] = station.profession
+            end
+            return #names > 0 and table.concat(names, "+") or "none"
+        end
+        local verdicts = {}
+        skills({ { name = "Mining", rank = 229 }, { name = "Blacksmithing", rank = 274 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 275 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "mining", rank = 300 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Alchemy", rank = 300 } })
+        verdicts[#verdicts + 1] = at(scholo)
+        skills({})
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Mining", rank = 300 } })
+        only({})
+        verdicts[#verdicts + 1] = at(brd) .. ":" .. tostring(ProfessionService.BestStation())
+        restoreApi()
+        out.professionStations = table.concat(verdicts, ",")
+
+        -- The dungeon's card carries the station; the ranking does not move for it.
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                names[#names + 1] = entry.name
+            end
+            return table.concat(names, "|")
+        end
+        local function entryFor(name)
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                if entry.name == name then return entry end
+            end
+        end
+        local cap = Compat.GetMaxPlayerLevel()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        skills({})
+        local plainOrder = order()
+        skills({ { name = "Mining", rank = 230 } })
+        local brdEntry = brd and entryFor(brd.name)
+        out.professionEntry = brd and ((brdEntry and #brdEntry.stations == 1
+            and brdEntry.stations[1].profession == "Mining"
+            and order() == plainOrder) and 1 or 0) or -1
+
+        --[[
+            The right-hand card at the cap: the lockout card first, then the station
+            card, then the raid as before. Below the cap, none of the new cards.
+        ]]
+        local function companion()
+            return SuggestionService.GetCompanion(SuggestionService.GetRanked())
+        end
+        local card = companion()
+        local parts = { (card and card.kind == "station" and brd and card.instance == brd
+            and card.station and card.station.profession == "Mining") and "station"
+            or ("got " .. tostring(card and card.kind)) }
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            if not raid and #InstanceService.GetEncounters(candidate) > 0
+                    and (not candidate.minLevel or candidate.minLevel <= cap)
+                    and not candidate.side then
+                raid = candidate
+            end
+        end
+        WishlistService.AddItem(990801, "link", "Item", "Boss", raid.name)
+        card = companion()
+        parts[2] = card and card.kind or "nil"
+        WishlistService.ClearAll()
+        _G.AGC_TEST_LEVEL = cap - 5
+        card = companion()
+        parts[3] = (card and card.kind ~= "station") and "levelling" or "station"
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        card = companion()
+        parts[4] = (card and card.kind ~= "station") and "fallback" or "station"
+        out.professionCompanion = table.concat(parts, ",")
+
+        skills({})
+        restoreApi()
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -3805,6 +3968,21 @@ LOCKOUT_EXPECTED = {
     "lockoutCompanion": "lockout,fallback,fallback,fallback,levelling",
     # requests made by ranking, by Request, listeners told, Request without the API
     "lockoutRefresh": "0,1,1,ok",
+}
+
+# Profession stations. Driven from the stub's skills; TBC differs (set below).
+PROFESSION_EXPECTED = {
+    # skill lines alone | GetProfessions alone | neither | the client's own path
+    "professionCompat": (
+        "Alchemy=300,Mining=250|Alchemy=300,Mining=250|empty|Alchemy=300,Mining=250"
+    ),
+    "professionStationsResolve": "",
+    # BRD below both thresholds, at both, lower-case "mining" | Scholomance with
+    # Alchemy 300 | no professions | no API (and no best station)
+    "professionStations": "none,Blacksmithing+Mining,Mining,Alchemy,none,none:nil",
+    "professionEntry": 1,
+    # at the cap | with a lockout reason too | below the cap | no professions
+    "professionCompanion": "station,lockout,levelling,fallback",
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -4599,6 +4777,11 @@ MAX_PLAYER_LEVEL = {
 for _client, _expected in EXPECTED.items():
     _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
     _expected.update(LOCKOUT_EXPECTED)
+    _expected.update(PROFESSION_EXPECTED)
+    if _client == "tbc":
+        # The Scholomance lab is tagged "classic", so TBC has no station there.
+        _expected["professionStations"] = (
+            "none,Blacksmithing+Mining,Mining,none,none,none:nil")
 
 
 def main():

@@ -282,6 +282,9 @@ function SuggestionService.GetRanked()
 				upgradeItem = upgradeItem,
 				saved = lockout and lockout.saved,
 				resetsIn = lockout and lockout.resetsIn,
+				-- Stations the character can use here. A line on the card, not a
+				-- score term: a station is a reason to visit, not to run the place.
+				stations = ProfessionService and ProfessionService.StationsFor(instance) or { },
 				defeated = defeated,
 				total = total,
 				levelRange = instance.levelRange,
@@ -391,6 +394,25 @@ local function LockoutCard(ranked, raids)
 	return nil
 end
 
+--[[
+	The station card: ProfessionService's pick, on the ranked entry for its dungeon so
+	the card carries the same reasons as that dungeon's own. Nothing if the dungeon is
+	not in the ranking -- it is then not somewhere this character can walk into.
+]]
+local function StationCard(ranked)
+	if not ProfessionService then return nil end
+	local station, instance = ProfessionService.BestStation()
+	if not station then return nil end
+	for _, entry in ipairs(ranked) do
+		if entry.name == instance.name then
+			local card = AsCard(entry, "station")
+			card.station = station
+			return card
+		end
+	end
+	return nil
+end
+
 function SuggestionService.GetCompanion(ranked)
 	ranked = ranked or SuggestionService.GetRanked()
 
@@ -402,6 +424,8 @@ function SuggestionService.GetCompanion(ranked)
 	if atCap then
 		local lockout = LockoutCard(ranked, raids)
 		if lockout then return lockout end
+		local station = StationCard(ranked)
+		if station then return station end
 	end
 
 	if unlock then return unlock end

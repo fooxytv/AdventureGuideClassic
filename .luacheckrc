@@ -32,7 +32,7 @@ globals = {
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
     "InstanceService", "LeatrixMapsService", "LockoutService", "LootFilterService",
-    "ModelPresetService", "NPCService",
+    "ModelPresetService", "NPCService", "ProfessionService",
     "SearchService", "SettingsService", "SpellsByLevelService",
     "LevellingService",
     "SeasonalService", "SuggestionService",
@@ -173,6 +173,10 @@ read_globals = {
     -- The level cap, read through _G inside Compat.GetMaxPlayerLevel, which has a
     -- per-flavour fallback, so it does not have to exist on every client.
     "GetMaxPlayerLevel",
+    -- Skill and profession lists, read through _G inside Compat.GetProfessions:
+    -- the skill-line pair on the Classic line, GetProfessions on the mainline
+    -- family. Either may be missing.
+    "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",
     "ITEM_QUALITY_COLORS", "RAID_CLASS_COLORS",
