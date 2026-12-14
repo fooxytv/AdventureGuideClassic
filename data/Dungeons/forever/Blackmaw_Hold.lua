@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Withermaw",
 		defeated = 0,
 		encounterID = 3315,
-		portrait = 521744,
+		portrait = I.UIEJBossWithermaw,
 		loot = {
 			{ id = 249697, filter = "forever" }, -- Claws of the Great Bear
 			{ id = 280062, filter = "forever" }, -- Cloak of the Fleshborer
@@ -40,7 +40,7 @@ InstanceService.AddDungeon({
 		name = "Impaan the Imprisoner",
 		defeated = 0,
 		encounterID = 3316,
-		portrait = 521744,
+		portrait = I.UIEJBossImpaanTheImprisoner,
 		loot = {
 			{ id = 280056, filter = "forever" }, -- Flameslash Crescent
 			{ id = 280057, filter = "forever" }, -- Robes of Dark Summons
@@ -61,7 +61,7 @@ InstanceService.AddDungeon({
 		name = "Elder Shaman Bloodmane",
 		defeated = 0,
 		encounterID = 3327,
-		portrait = 521744,
+		portrait = I.UIEJBossElderShamanBloodmane,
 		loot = {
 			{ id = 276893, filter = "forever" }, -- Blackmaw Ritual Totem
 			{ id = 280068, filter = "forever" }, -- Bloody Claws of Attack
@@ -84,7 +84,7 @@ InstanceService.AddDungeon({
 		name = "Bonesnout the Unbroken",
 		defeated = 0,
 		encounterID = 3322,
-		portrait = 521744,
+		portrait = I.UIEJBossBonesnoutTheUnbroken,
 		loot = {
 			{ id = 249696, filter = "forever" }, -- Tusks of the Unbroken
 			{ id = 280059, filter = "forever" }, -- Tuskblade Halberd
@@ -106,7 +106,7 @@ InstanceService.AddDungeon({
 		name = "Varrox Bleakhoof",
 		defeated = 0,
 		encounterID = 3334,
-		portrait = 521744,
+		portrait = I.UIEJBossVarroxBleakhoof,
 		loot = {
 			{ id = 249692, filter = "forever" }, -- Head of Varrox Bleakhoof
 			{ id = 272027, filter = "forever" }, -- Mark of Xavius
@@ -129,7 +129,7 @@ InstanceService.AddDungeon({
 		name = "Blackmaw Behemoth",
 		defeated = 0,
 		encounterID = 3323,
-		portrait = 521744,
+		portrait = I.UIEJBossBlackmawBehemoth,
 		loot = {
 			{ id = 280065, filter = "forever" }, -- Behemoth Bones
 			{ id = 280066, filter = "forever" }, -- Trousers of the Ebon Giant
@@ -150,7 +150,7 @@ InstanceService.AddDungeon({
 		name = "Unbound Spirit",
 		defeated = 0,
 		encounterID = 3336,
-		portrait = 521744,
+		portrait = I.UIEJBossUnboundSpirit,
 		loot = {
 			{ id = 280071, filter = "forever" }, -- Flamebreak Talisman
 			{ id = 280072, filter = "forever" }, -- Cowl of Dark Ambition

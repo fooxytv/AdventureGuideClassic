@@ -38,12 +38,16 @@ retail's own (also 128x64):
 """
 import argparse
 import glob
+import hashlib
+import json
 import os
 import re
+import shutil
 import sys
 from collections import deque
+from datetime import datetime
 
-from PIL import Image, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageMath, ImageStat
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from blp2png import read_blp  # noqa: E402
@@ -384,13 +388,188 @@ def cmd_build(args):
 NAME_STARTS_AT = 109
 THIN = 25.0
 
+#--------------------------------------------------------------------------
+# The standard: what UI-EJ-TEMPLATE.psd says a portrait looks like.
+#
+# The template is the maintainer's Photoshop file, a 128x64 canvas with one
+# layer per hand-placed portrait -- 60 of them, from which 53 of the shipped
+# PNGs were saved. It carries no guides; the standard is how those layers sit
+# on the canvas, measured the way `measure` measures a PNG (alpha > 128, after
+# the drop shadow every shipped portrait has). Each limit is the template's own
+# extreme, so every portrait placed on it passes and nothing tighter is asked.
+# tools/README.md has the table and where each number comes from.
+#
+# Every placed portrait is a bust cut off by the bottom edge, its crown in the
+# top third, filling at least 58 across with no more than 25 empty on the left,
+# centred left of the middle because the boss name sits over the right.
+#--------------------------------------------------------------------------
+
+STANDARD_SOLID = 128      # alpha above this counts as the creature
+STANDARD = (
+    # rule,         measurement, low,   high,  what it means
+    ("top",         "top",       None,  19,    "crown in the top third"),
+    # 62, not 64: portraits cut from retail art often stop a pixel or two short.
+    ("bottom",      "bottom",    62,    None,  "cut off by the bottom edge"),
+    ("width",       "width",     58,    None,  "wide enough to read"),
+    ("left margin", "left",      None,  25,    "no wide empty margin on the left"),
+    ("centre",      "centre_x",  42,    67,    "centred a little left of middle"),
+    ("coverage",    "coverage",  23.0,  None,  "% of the canvas that is creature"),
+)
+
+# Reported but never failed: arms or a throne back measure the same as a cut.
+STANDARD_WARNINGS = (
+    ("flat top",    "top_run",   None,  16,    "longest straight run on the top row"),
+)
+
+
+def measure(im):
+    """The numbers the standard is written in, for one 128x64 portrait.
+
+    `top_run` is the longest unbroken stretch of the subject's topmost row: a
+    head is round, so a long straight edge there is a cut across the model. It
+    is 0 when the model runs off the top of the canvas, which the template does
+    often and on purpose.
+    """
+    alpha = im.getchannel("A")
+    solid = alpha.point(lambda v: 255 if v > STANDARD_SOLID else 0)
+    m = {"size": im.size}
+    box = solid.getbbox()
+    if not box:
+        return m
+    x0, y0, x1, y1 = box
+    values = list(pixels(solid))
+    top_run = run = 0
+    if y0 > 0:
+        for v in values[y0 * im.width:(y0 + 1) * im.width]:
+            run = run + 1 if v else 0
+            top_run = max(top_run, run)
+    m.update(top=y0, bottom=y1, left=x0, width=x1 - x0,
+             centre_x=(x0 + x1) / 2.0, top_run=top_run,
+             coverage=100.0 * sum(1 for v in values if v) / len(values))
+    return m
+
+
+def _outside(m, rules):
+    """[(rule, message)] for every rule in `rules` the measurements miss."""
+    missed = []
+    for rule, field, low, high, meaning in rules:
+        value = m[field]
+        if (low is None or value >= low) and (high is None or value <= high):
+            continue
+        allowed = ("%g-%g" % (low, high) if low is not None and high is not None
+                   else ">= %g" % low if low is not None else "<= %g" % high)
+        missed.append((rule, "%s %g, allowed %s (%s)" % (
+            field, round(value, 1), allowed, meaning)))
+    return missed
+
+
+def against_standard(m):
+    """[(rule, message)] for every rule the measurements miss."""
+    if m["size"] != (WIDTH, HEIGHT):
+        return [("size", "%dx%d, wants %dx%d" % (m["size"] + (WIDTH, HEIGHT)))]
+    if "top" not in m:
+        return [("empty", "nothing in it above alpha %d" % STANDARD_SOLID)]
+    return _outside(m, STANDARD)
+
+
+def standard_warnings(m):
+    """[(rule, message)] for the warning-only rules the measurements miss."""
+    if m["size"] != (WIDTH, HEIGHT) or "top" not in m:
+        return []
+    return _outside(m, STANDARD_WARNINGS)
+
+
+# Width and left margin stand in for zoom: a finished PNG has no chin to find,
+# and a waist-up figure framed too far out (Atrexis, Lyn, Shade) is narrow and
+# leaves a wide margin. A bust `auto` sized on the head (framed_on_head) has
+# the template's head size by construction, so for it they say only that the
+# creature is slim -- Katerina the Cleaner framed head and shoulders is 53
+# across -- and are reported as warnings. Every other rule still fails.
+ON_HEAD_WARNS = ("width", "left margin")
+
+
+def judge(m, on_head=False):
+    """([(rule, message)] failures, [(rule, message)] warnings) for a portrait;
+    `on_head` when `auto` sized it on the creature's head."""
+    failures, warnings = against_standard(m), standard_warnings(m)
+    if on_head:
+        warnings = warnings + [f for f in failures if f[0] in ON_HEAD_WARNS]
+        failures = [f for f in failures if f[0] not in ON_HEAD_WARNS]
+    return failures, warnings
+
+
+# Portraits the maintainer has accepted, standard or not. A forced pick (named
+# in --pick, or cut by hand) or a head-framed one can miss the standard and
+# still be the portrait he chose, and without a record `auto` would replace it
+# on the next run and `check` would fail it forever. `auto --wire` writes one
+# entry per boss it wires, keyed by art key and encounterID, with the hash of
+# the file it wrote: a portrait changed since is no longer the accepted one.
+PICKS_PATH = os.path.join(HERE, "portrait_picks.json")
+
+
+def load_picks(path):
+    """The recorded picks, [] when there is no file yet."""
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)["picks"]
+
+
+def save_picks(picks, path):
+    picks = sorted(picks, key=lambda p: (p["key"], p["encounterID"]))
+    with open(path, "w", newline="\n", encoding="utf-8") as fh:
+        json.dump({"picks": picks}, fh, indent=2)
+        fh.write("\n")
+
+
+def recorded_pick(image_path, picks, encounter_id=None):
+    """The pick recorded for this exact portrait file, or None.
+
+    Matched on the art key in the file's name and the file's hash, and on the
+    encounter when one is given.
+    """
+    name = os.path.basename(image_path)
+    if not (name.startswith("UIEJBoss") and name.endswith(".png")):
+        return None
+    key = name[len("UIEJBoss"):-len(".png")]
+    digest = None
+    for pick in picks:
+        if pick["key"] != key:
+            continue
+        if encounter_id is not None and pick["encounterID"] != encounter_id:
+            continue
+        digest = digest or file_sha256(image_path)
+        if pick["sha256"] == digest:
+            return pick
+    return None
+
+
+def accepted_as(failures, pick):
+    """Why a portrait missing the standard is still accepted, or None.
+
+    "forced" for the maintainer's own pick, whatever it misses. "head-framed"
+    for a bust `auto` sized on the head when all it misses is ON_HEAD_WARNS,
+    which is what `judge` let it through on.
+    """
+    if not pick:
+        return None
+    if pick.get("forced"):
+        return "forced"
+    if pick.get("on_head") and all(rule in ON_HEAD_WARNS for rule, _ in failures):
+        return "head-framed"
+    return None
+
 
 def check(path, key):
+    """([report lines], [(rule, message)]) for one portrait."""
     im = open_any(path)
+    measured = measure(im)
+    failures = against_standard(measured)
+    warnings = standard_warnings(measured)
     alpha = im.getchannel("A")
     box = alpha.getbbox()
     if not box:
-        return ["%s: nothing in it at all" % os.path.basename(path)]
+        return ["%s: nothing in it at all" % os.path.basename(path)], failures
 
     values = list(pixels(alpha))
     solid = sum(1 for v in values if v >= 200)
@@ -421,9 +600,13 @@ def check(path, key):
         lines.append("  [warn] %.0f%% of the strip behind the boss name is drawn; "
                      "lower --height to narrow it, then --centre-x to move it "
                      "left" % under)
+    for rule, message in warnings:
+        lines.append("  [warn] %s: %s" % (rule, message))
+    for rule, message in failures:
+        lines.append("  [fail] %s: %s" % (rule, message))
     if len(lines) == 1:
         lines.append("  nothing to report")
-    return lines
+    return lines, failures
 
 
 def cmd_check(args):
@@ -433,9 +616,43 @@ def cmd_check(args):
         if len(parts) != 3 or not all(p.strip().isdigit() for p in parts):
             sys.exit("--key wants three numbers, r,g,b")
         key = tuple(int(p) for p in parts)
-    for path in args.portraits:
-        for line in check(path, key):
-            print(line)
+    paths = list(args.portraits)
+    if args.all:
+        paths += sorted(glob.glob(os.path.join(AG_ROOT, "images", "UIEJBoss*.png")))
+    if not paths:
+        sys.exit("name a portrait, or pass --all for every one in images/")
+
+    picks = load_picks(PICKS_PATH)
+    failed = accepted = 0
+    for path in paths:
+        lines, failures = check(path, key)
+        why = accepted_as(failures, recorded_pick(path, picks)) if failures else None
+        if why:
+            accepted += 1
+            verdict = "accepted (%s)" % why
+            lines.append("  %s: the maintainer's pick, recorded in %s" % (
+                verdict, os.path.basename(PICKS_PATH)))
+        else:
+            failed += bool(failures)
+            verdict = "FAIL" if failures else "pass"
+        if args.all:
+            # One row each: sixty-odd full reports is more than anyone reads.
+            name = os.path.basename(path)[:-4]
+            if name.startswith("UIEJBoss"):
+                name = name[len("UIEJBoss"):]
+            warned = standard_warnings(measure(open_any(path)))
+            print("%-28s %s  %s" % (name, verdict,
+                                    ", ".join([rule for rule, _ in failures] +
+                                              ["[warn] %s" % rule for rule, _ in warned])))
+        else:
+            for line in lines:
+                print(line)
+    if len(paths) > 1:
+        print("\n%d of %d meet the standard%s" % (
+            len(paths) - failed - accepted, len(paths),
+            ", %d more accepted as picked" % accepted if accepted else ""))
+    if failed:
+        sys.exit(1)
 
 
 # The id every boss with no art of its own carries.
@@ -556,6 +773,1043 @@ def cmd_batch(args):
         print("Name each file after the boss -- `worklist --names` prints them.")
 
 
+#--------------------------------------------------------------------------
+# Automatic portraits.
+#
+# "Shoot all" in the studio logs every screenshot it takes to
+# SavedVariables.PortraitShots, one record per shot. WoW names the screenshots
+# by the second they were taken and nothing else, so the log is the only thing
+# that says which file is which boss, and the pairing below is how a folder of
+# anonymous TGAs gets its names back.
+#--------------------------------------------------------------------------
+
+# How late a file may be stamped after its record. The addon logs the shot just
+# before asking the client for it, and the client names it from its own clock.
+STAMP_SLACK = 2
+
+# Two records further apart than this belong to different sessions. Shots in one
+# run are a few seconds apart; a longer silence means the studio was closed and
+# whatever was taken in between is unrelated and must not fail the next run.
+RUN_GAP = 120
+
+# When nothing pairs, how many of the newest stamps from each side to show: the
+# last run is what was meant, and a few are enough to see the two disagree.
+NEWEST_SHOWN = 3
+
+
+def tokenize_lua(text):
+    """Tokens of the subset of Lua that WoW writes into SavedVariables.
+
+    Only `{ } , =`, `[key]`, strings, numbers and true/false/nil appear; there is
+    no expression to evaluate, so a tokenizer is all the reading it takes and no
+    Lua is run on a file that came off another machine. Comments are the
+    `-- [1]` markers WoW adds after each array entry.
+    """
+    tokens = []
+    pos = 0
+    escapes = {"n": "\n", "r": "\r", "t": "\t"}
+    while pos < len(text):
+        ch = text[pos]
+        if ch.isspace():
+            pos += 1
+        elif text.startswith("--", pos):
+            end = text.find("\n", pos)
+            pos = len(text) if end < 0 else end
+        elif ch in "{}[],=":
+            tokens.append(ch)
+            pos += 1
+        elif ch == '"':
+            chars = []
+            pos += 1
+            while pos < len(text) and text[pos] != '"':
+                if text[pos] == "\\" and pos + 1 < len(text):
+                    pos += 1
+                    chars.append(escapes.get(text[pos], text[pos]))
+                else:
+                    chars.append(text[pos])
+                pos += 1
+            tokens.append(("str", "".join(chars)))
+            pos += 1
+        else:
+            match = re.compile(r"[A-Za-z0-9_.+-]+").match(text, pos)
+            if not match:
+                sys.exit("cannot read the SavedVariables file near %r" % text[pos:pos + 20])
+            word = match.group()
+            pos = match.end()
+            if word in ("true", "false", "nil"):
+                tokens.append(("lit", {"true": True, "false": False, "nil": None}[word]))
+            else:
+                try:
+                    tokens.append(("lit", int(word)))
+                except ValueError:
+                    tokens.append(("lit", float(word)))
+    return tokens
+
+
+def parse_lua_value(tokens, i):
+    """(value, next index) for the value starting at tokens[i].
+
+    A table with only positional entries comes back as a list, one with any key
+    as a dict -- which is how WoW writes arrays and records respectively.
+    """
+    token = tokens[i]
+    if token != "{":
+        return token[1], i + 1
+    i += 1
+    items, keyed = [], {}
+    while tokens[i] != "}":
+        if tokens[i] == "[":
+            key, i = parse_lua_value(tokens, i + 1)
+            value, i = parse_lua_value(tokens, i + 2)    # past `]` and `=`
+            keyed[key] = value
+        else:
+            value, i = parse_lua_value(tokens, i)
+            items.append(value)
+        if tokens[i] == ",":
+            i += 1
+    if keyed:
+        return keyed, i + 1
+    return items, i + 1
+
+
+def read_portrait_shots(sv_path):
+    """The shot log from a SavedVariables file, as a list of dicts; [] if none."""
+    text = read_text(sv_path)
+    marker = '["PortraitShots"]'
+    at = text.find(marker)
+    if at < 0:
+        return []
+    try:
+        tokens = tokenize_lua(text[at + len(marker):])
+        if not tokens or tokens[0] != "=":
+            return []
+        shots, _ = parse_lua_value(tokens, 1)
+    except (IndexError, ValueError, TypeError):
+        sys.exit("cannot read PortraitShots from %s -- the file looks truncated "
+                 "or damaged" % sv_path)
+    return shots if isinstance(shots, list) else []
+
+
+def screenshot_stamp(filename):
+    """`MMDDYY_HHMMSS` from a WoWScrnShot_ name, or None for any other file."""
+    match = re.match(r"WoWScrnShot_(\d{6}_\d{6})", os.path.basename(filename))
+    return match.group(1) if match else None
+
+
+def stamp_seconds(stamp):
+    return datetime.strptime(stamp, "%m%d%y_%H%M%S").timestamp()
+
+
+class ShotMismatch(Exception):
+    """The log and the screenshot folder disagree inside the run they both cover."""
+
+    def __init__(self, unmatched_records, unmatched_files):
+        self.unmatched_records = unmatched_records
+        self.unmatched_files = unmatched_files
+        super().__init__("%d logged shot(s) have no screenshot and %d screenshot(s) "
+                         "have no logged shot" % (len(unmatched_records),
+                                                  len(unmatched_files)))
+
+
+def pair_shots(records, files):
+    """[(record, filename)] in record order, each shot matched to its screenshot.
+
+    The folder holds every screenshot ever taken and the log holds earlier runs
+    too, so neither is expected to match whole. The run is the stretch where
+    both have something -- from the first record that has a file to the last --
+    and inside it a record with no file, or a file with no record, means a shot
+    was lost or one was taken by hand, so it refuses rather than hand a portrait
+    the wrong boss's name.
+
+    A failed shot (`ok` false) usually has no file, but one the studio gave up
+    waiting for can still be written late. So once every taken shot has its
+    file, each failed one claims a file left over in its own stamp window and
+    discards it: that file is the failed plate, not one taken by hand, and the
+    studio stops the run on a failure, so there is no later plate it could be.
+    """
+    taken = sorted((r for r in records if r["ok"]), key=lambda r: r["seq"])
+    failed = sorted((r for r in records if not r["ok"]), key=lambda r: r["seq"])
+    named = sorted((f for f in files if screenshot_stamp(f)), key=os.path.basename)
+    stamps = {f: stamp_seconds(screenshot_stamp(f)) for f in named}
+
+    def candidates(rec):
+        start = stamp_seconds(rec["stamp"])
+        return [f for f in named if 0 <= stamps[f] - start <= STAMP_SLACK]
+
+    # Sessions that still have their screenshots are separate runs, and what
+    # was shot between them is nobody's business: each is checked on its own.
+    runs = []
+    for rec in (r for r in taken if candidates(r)):
+        if runs and (stamp_seconds(rec["stamp"])
+                     - stamp_seconds(runs[-1][-1]["stamp"])) <= RUN_GAP:
+            runs[-1].append(rec)
+        else:
+            runs.append([rec])
+
+    pairs, used, lost, strays = [], set(), [], []
+    spans = []
+    for covered in runs:
+        first = stamp_seconds(covered[0]["stamp"])
+        last = stamp_seconds(covered[-1]["stamp"])
+        spans.append((first, last))
+        for rec in taken:
+            if not first <= stamp_seconds(rec["stamp"]) <= last:
+                continue
+            free = [f for f in candidates(rec) if f not in used]
+            if free:
+                used.add(free[0])
+                pairs.append((rec, free[0]))
+            else:
+                lost.append(rec)
+    for rec in failed:
+        late = [f for f in candidates(rec) if f not in used]
+        if late:
+            used.add(late[0])
+    for first, last in spans:
+        strays += [f for f in named
+                   if first <= stamps[f] <= last + STAMP_SLACK and f not in used]
+    if lost or strays:
+        raise ShotMismatch(lost, strays)
+    return pairs
+
+
+# The two backdrops the studio shoots against. They differ by the full 255 in
+# every channel, so any colour the creature can have is told apart on at least
+# one of them -- which is the point of shooting it twice.
+MAGENTA = (255, 0, 255)
+GREEN = (0, 255, 0)
+
+# Keying one plate on its own uses the same tolerance `build` defaults to.
+PLATE_TOLERANCE = 32
+
+# Room left round the creature when work is cut down to it, so the flood has
+# backdrop to start from and the unmixing has backdrop to read.
+BOX_MARGIN = 8
+
+# Below this much coverage a pixel is backdrop that noise has tinted, and
+# dividing by so little alpha only turns that noise into colour.
+ALPHA_FLOOR = 0.02
+
+# Two keyed plates agree when their silhouettes differ by less than this share
+# of their union. Frozen animation leaves them identical to the pixel, so a
+# real mismatch is a creature that moved and is anything but marginal.
+AGREE_SHARE = 0.005
+
+# A keyed pixel above this alpha is the creature rather than a stray edge, when
+# judging its colour and how much of it there is.
+SOLID_ALPHA = 128
+
+# A keyed creature smaller than this many pixels is noise. A creature the
+# magenta key ate whole (it is the backdrop's own colour) leaves nothing or
+# next to nothing, and that is a reason to key the green plate instead.
+MIN_CREATURE = 100
+
+# Mean colour of a magenta-keyed creature that has magenta bled into it: strong
+# red and blue, weak green. Magenta is exactly that, so a creature this close
+# to it was keyed badly against magenta and the green plate is the better one.
+BLEED_RED = 150
+BLEED_BLUE = 150
+BLEED_GREEN = 100
+
+# ImageMath.eval became unsafe_eval in Pillow 12; take whichever is there, as
+# `pixels` does for getdata.
+_math = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
+
+
+def off_backdrop(im, key, tolerance=PLATE_TOLERANCE):
+    """Mask (255 where set) of the pixels further from `key` than the keyer's reach."""
+    rgb = im.convert("RGB")
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
+    off = ImageChops.add(ImageChops.add(r, g), b)
+    return off.point(lambda v: 255 if v > tolerance * 3 else 0)
+
+
+def creature_box(im, key, tolerance=PLATE_TOLERANCE):
+    """The box round everything in `im` that is not the backdrop, or None.
+
+    A 2560x1440 screenshot is mostly backdrop, and the keyer walks pixels in
+    Python, so all the slow work is done inside this box and pasted back.
+    """
+    box = off_backdrop(im, key, tolerance).getbbox()
+    if not box:
+        return None
+    w, h = im.size
+    return (max(0, box[0] - BOX_MARGIN), max(0, box[1] - BOX_MARGIN),
+            min(w, box[2] + BOX_MARGIN), min(h, box[3] + BOX_MARGIN))
+
+
+def single_plate(im, key, tolerance=PLATE_TOLERANCE):
+    """The creature keyed out of one plate, as RGBA the size of the plate."""
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    box = creature_box(im, key, tolerance)
+    if box:
+        keyed, _ = drop_background(im.convert("RGBA").crop(box), tolerance, key)
+        out.paste(keyed, box[:2])
+    return out
+
+
+def difference_matte(on_magenta, on_green):
+    """RGBA of the creature, recovered from the same shot over two backdrops.
+
+    A pixel is C = a*model + (1-a)*backdrop, so the two plates differ by exactly
+    (1-a) times the gap between the backdrops, whatever the model's colour: that
+    gives alpha even where the creature is translucent, which a keyer cannot do.
+    With alpha known the magenta plate is unmixed for colour.
+
+    The backdrops are read from the plates' corners rather than taken to be
+    MAGENTA and GREEN: the studio's are 242, not 255, and assuming 255 makes
+    the gap too wide, so bare backdrop came out about a fifth opaque.
+    """
+    mag = [band.convert("F") for band in on_magenta.convert("RGB").split()]
+    grn = [band.convert("F") for band in on_green.convert("RGB").split()]
+    mag_key, grn_key = backdrop_colour(on_magenta), backdrop_colour(on_green)
+    gap = max(1.0, sum((m - g) ** 2 for m, g in zip(mag_key, grn_key)) ** 0.5)
+    spread = _math("((mr - gr) ** 2 + (mg - gg) ** 2 + (mb - gb) ** 2) ** 0.5",
+                   mr=mag[0], mg=mag[1], mb=mag[2], gr=grn[0], gg=grn[1], gb=grn[2])
+    alpha = _math("convert(255 - d * k + 0.5, 'L')", d=spread, k=255 / gap)
+    # Divided by a floored copy, so no pixel divides by zero; the floor's own
+    # pixels are zeroed in the result, where there is no colour to recover.
+    floor = round(ALPHA_FLOOR * 255) + 1
+    divisor = ImageChops.lighter(alpha, Image.new("L", alpha.size, floor)).convert("F")
+    bands = [_math("convert((p * 255 - (255 - a) * k) / a + 0.5, 'L')",
+                   p=band, a=divisor, k=float(key))
+             for band, key in zip(mag, mag_key)]
+    alpha = alpha.point(lambda v: v if v >= floor else 0)
+    return Image.merge("RGBA", bands + [alpha])
+
+
+def backdrop_colour(im):
+    """The backdrop's (r, g, b), as the median of the four corners per channel.
+
+    The studio frames the creature well inside the shot, so the corners are
+    bare backdrop; the median shrugs off one corner a creature does reach.
+    """
+    rgb = im.convert("RGB")
+    w, h = rgb.size
+    corners = [rgb.getpixel(xy) for xy in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1))]
+    middle = [sorted(c[i] for c in corners)[1:3] for i in range(3)]
+    return tuple((low + high) / 2.0 for low, high in middle)
+
+
+def plates_agree(on_magenta, on_green, tolerance=24):
+    """True when both plates show the creature in the same place.
+
+    Matting from two plates only holds if the creature did not move between
+    them; if it did, the difference reads the movement as translucency.
+
+    The plates are compared raw, with no keying, because a keyer clears faint
+    translucent edges on one plate and keeps them on the other, which would
+    read as movement. What does not need a keyer: a pixel of a creature that
+    covers it by `a` differs between the plates by (1-a) times the backdrop
+    gap, so red, green (reversed) and blue must differ by the same amount.
+    Where they do not, something other than the creature changed. Only pixels
+    that are solid on at least one plate are judged, so faint halos and bare
+    backdrop never count.
+    """
+    if on_magenta.size != on_green.size:
+        return False
+    solid = ImageChops.lighter(off_backdrop(on_magenta, MAGENTA, tolerance),
+                               off_backdrop(on_green, GREEN, tolerance))
+    union = solid.histogram()[255]
+    if not union:
+        return True
+    m = on_magenta.convert("RGB").split()
+    g = on_green.convert("RGB").split()
+    shifts = (ImageChops.subtract(m[0], g[0]), ImageChops.subtract(g[1], m[1]),
+              ImageChops.subtract(m[2], g[2]))
+    high = ImageChops.lighter(ImageChops.lighter(shifts[0], shifts[1]), shifts[2])
+    low = ImageChops.darker(ImageChops.darker(shifts[0], shifts[1]), shifts[2])
+    odd = ImageChops.subtract(high, low).point(lambda v: 255 if v > tolerance else 0)
+    differ = ImageChops.multiply(odd, solid).histogram()[255]
+    return differ <= union * AGREE_SHARE
+
+
+def matte(on_magenta, on_green):
+    """(RGBA cut-out, note saying how it was made); either plate may be None.
+
+    Two plates that agree give the true matte. Otherwise one plate is keyed
+    alone -- the magenta one, unless the creature is purple enough that magenta
+    has bled into it, or magenta ate it altogether, then the green. Each plate
+    is keyed at most once.
+    """
+    if on_magenta is None and on_green is None:
+        sys.exit("no plate to matte")
+    if on_magenta is not None and on_green is not None:
+        if (creature_box(on_magenta, MAGENTA) is None
+                and creature_box(on_green, GREEN) is None):
+            return Image.new("RGBA", on_magenta.size, (0, 0, 0, 0)), "no creature"
+        if plates_agree(on_magenta, on_green):
+            return difference_matte(on_magenta, on_green), "two plates"
+    if on_magenta is None:
+        return single_plate(on_green, GREEN), "green only"
+    keyed = single_plate(on_magenta, MAGENTA)
+    if on_green is not None:
+        mask = keyed.split()[3].point(lambda v: 255 if v > SOLID_ALPHA else 0)
+        if mask.histogram()[255] < MIN_CREATURE:
+            return single_plate(on_green, GREEN), "green only"
+        r, g, b = ImageStat.Stat(keyed.convert("RGB"), mask).mean
+        if r > BLEED_RED and b > BLEED_BLUE and g < BLEED_GREEN:
+            return single_plate(on_green, GREEN), "green only"
+    return keyed, "magenta only"
+
+
+# Framing a bust from a shot of the whole creature.
+#
+# The template's portraits are all busts: crown near the top, cut across the
+# chest, a little left of centre. For anything standing upright, how tight a
+# bust is is how big the head is in it, so that is what the crop is sized by;
+# for anything wider than tall, which has no head to measure from, it is how
+# wide the creature is where the bottom edge cuts it. Three sizes give three
+# candidates to choose between.
+VARIANTS = ("tight", "medium", "loose")
+
+# Rows of the 64 the head takes, from head_top's crown to the chin, in the
+# template's 42 humanoid layers (judged by eye on 4x enlargements; the beasts,
+# constructs and winged things are left out): 20-36, lower quartile 24, median
+# 26.5, upper quartile 30. So the medium bust is the template's median head and
+# tight and loose its quartiles. The chin sits at row 34 of 64 on the median
+# layer: the frame is the head and as much again of shoulders and chest.
+HEAD_ROWS = {"tight": 30, "medium": 26.5, "loose": 24}
+
+# A shot's head, crown to chin, as a share of the creature's height from
+# head_top: 0.130 for Katerina the Cleaner, 0.135 for The Questioner and 0.146
+# for Overseer Wrex, on 3840x2160 shots. The chin cannot be found on the
+# silhouette instead -- the narrowest row under the crown is the brow on Wrex
+# (row 31, chin at 57) and The Questioner (19 against 48), because shoulder
+# armour rises level with the jaw -- so the head is taken as this share of
+# the height, which the three agree on to within a tenth.
+HEAD_SHARE = 0.135
+
+# The widest a medium bust sized on the head is drawn, in columns of the 128.
+# HEAD_SHARE overstates the head of a short, broad creature: Overseer Wrex's
+# shoulders are 210 across against 140 for The Questioner at the same height,
+# so his bust filled all 128 columns and his head, crown to chin, took 33 rows
+# to The Questioner's 28. The template's 60 layers are 57-128 wide, median 85,
+# upper quartile 93. Blizzard's own dwarves agree: the Blackrock Depths male
+# dwarf portraits (Angerforge, Hurley, Thaurissan, Fineous) are 81, 85, 83 and
+# 85 wide shadow included, crown at rows 4-7, head 17-22 rows crown to chin. A
+# cap of 100 still left Wrex 103 wide with a head of about 26 rows; at 85 he is
+# 86 wide, crown at row 3 (his topknot) and the head about 19-22 rows, among
+# them. The Questioner is 84 (between 84 and 85: a cap of 84 re-crops him) and
+# Katerina the Cleaner 53, so neither is touched. Tight and loose scale it by
+# their head sizes (96 and 77), so a broad creature's three variants stay
+# three different pictures.
+BUST_WIDTH_MAX = 85
+
+# For a creature wider than tall: its width on the bottom row (first to last
+# solid pixel), measured from UI-EJ-TEMPLATE.psd's 60 layers, bottom-row width:
+# lower quartile 63, median 73, upper quartile 84.75. A tighter crop magnifies
+# the creature, so it is wider where it is cut. It does not size an upright
+# bust: a waist-length crop of a broad-shouldered figure is as wide as a
+# head-and-shoulders one of a slim figure.
+WIDTH_TARGET = {"tight": 85, "medium": 73, "loose": 63}
+
+# Where the template's layers put the crown and the middle: the medians of
+# `measure`'s top and centre_x over the same 60 layers, shadow included.
+TOP_TARGET = 6
+CENTRE_TARGET = 57
+
+# The shortest bust, as a share of the creature's height from its crown. A
+# creature whose shoulders slope never gets as wide as the tighter targets
+# below the neck, and searching on would cut across the face, where a head
+# fills a small frame as wide as shoulders fill a large one. A quarter of a
+# standing figure is about where the neck meets the shoulders.
+MIN_BUST_SHARE = 0.25
+
+# Bust heights, as a share of the creature's height from its crown, for the
+# shapes the width search cannot tell apart (those wider than tall; anything
+# upright is sized on its head instead). A robe widens all the way to the
+# hem, so no target is met above the floor;
+# a spider's legs are wider than any crop, so every target is met at once.
+# Either way the three variants would be the same picture.
+#
+# The template's busts put the head in the top third of the frame and end at
+# the chest, so a frame is about three heads tall. A head is a sixth to an
+# eighth of a standing figure (WoW models run large-headed), so three heads is
+# 0.4-0.5 of it: medium takes the lower end and tight cuts at the shoulders,
+# just above the floor.
+#
+# Loose is not a bust here but the whole creature. These are the shapes the
+# head finder is likeliest to misread -- a spider's crown is its highest knee,
+# so every bust of it is legs -- and a whole-body frame is right whatever was
+# taken for the head.
+BUST_SHARE = {"tight": 0.3, "medium": 0.4}
+
+# Two searched variants closer than this share of the looser one's height are
+# one picture, and the bust heights are used instead.
+DISTINCT_SHARE = 0.05
+
+
+def _solid(alpha):
+    """Mask (255 where set) of the creature, by the same alpha the standard uses."""
+    return alpha.point(lambda v: 255 if v > STANDARD_SOLID else 0)
+
+
+# The solid run head_top asks for, as a share of the creature's height. Sized to
+# the head, not the shot: a slim humanoid in a 3840-wide shot is about 345 tall
+# with a head 28-37 across (Katerina the Cleaner, The Questioner) against 45-50
+# for a dwarf (Overseer Wrex), so a run of 1% of the shot's width -- 38 -- skipped
+# the slim heads and framed the shoulders. 4% asks 14 there, which those crowns
+# reach within four rows, while a horn or spear tip is a few pixels across.
+HEAD_RUN_SHARE = 0.04
+HEAD_RUN_FLOOR = 4
+
+
+def head_top(alpha, min_run=None):
+    """The first row with a solid run of at least `min_run` pixels, or None.
+
+    Not simply the topmost solid row: a horn, antenna or spear tip stands above
+    the head and would frame the portrait round a sliver. A head is wide on its
+    second row already, so asking for a run loses nothing off the crown.
+    `min_run` defaults to HEAD_RUN_SHARE of the creature's height.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    if min_run is None:
+        min_run = max(HEAD_RUN_FLOOR, int(HEAD_RUN_SHARE * (box[3] - box[1])))
+    band = solid.crop(box)
+    width = band.width
+    data = band.tobytes()
+    run = b"\xff" * min_run
+    for row in range(band.height):
+        if data.find(run, row * width, (row + 1) * width) >= 0:
+            return box[1] + row
+    return None
+
+
+def _row_widths(solid, box):
+    """{shot row: first-to-last solid width} for each row of `box`."""
+    band = solid.crop(box)
+    width = band.width
+    data = band.tobytes()
+    widths = {}
+    for row in range(band.height):
+        start, end = row * width, (row + 1) * width
+        first = data.find(b"\xff", start, end)
+        if first >= 0:
+            widths[box[1] + row] = data.rfind(b"\xff", start, end) - first + 1
+    return widths
+
+
+def bust_width_max(variant):
+    """BUST_WIDTH_MAX scaled to `variant`'s head size, in columns of the 128."""
+    return BUST_WIDTH_MAX * HEAD_ROWS[variant] / HEAD_ROWS["medium"]
+
+
+def framed_on_head(alpha):
+    """True when the bust is sized by the head: the creature, from head_top
+    down, is taller than it is wide. A beast side on, a spider or a robe that
+    spreads to the hem is not, and is sized by its width instead."""
+    box = _solid(alpha).getbbox()
+    top = head_top(alpha) if box else None
+    return top is not None and box[3] - top > box[2] - box[0]
+
+
+def bust_crop(alpha, variant):
+    """(x0, y0, x1, y1) of the 2:1 bust in shot pixels, or None for no creature.
+
+    The crop's top sits TOP_TARGET above the head (scaled to the crop). For an
+    upright creature (framed_on_head) its height puts a head of HEAD_SHARE of
+    the creature's height at HEAD_ROWS[variant] of the 64, made taller where
+    that would draw the bust wider than bust_width_max. Otherwise the height
+    is searched so the creature's width on its bottom row, scaled to 128, lands
+    nearest WIDTH_TARGET[variant]. The box may run past the shot; the renderer
+    pads that with clear pixels.
+
+    The search runs from the crop that takes in the whole creature downwards
+    and stops at the first height that reaches the width. Searching every height
+    for the nearest would find a second answer on most creatures: a crop cut
+    across the face, where a head fills the frame as wide as shoulders do. The
+    first one reached from below is the chest, or for a creature wider than it
+    is tall -- a beast side on, a spider -- the legs, which is the template's
+    own framing of those. Nor does it go below MIN_BUST_SHARE of the creature.
+
+    When a target is out of reach, or two variants land on the same crop, tight
+    and medium take BUST_SHARE of the creature's height instead and loose takes
+    the whole creature, so the three candidates are always three different
+    pictures.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    top = head_top(alpha)
+    if top is None:
+        # specks and threads only: nothing a portrait could be framed on
+        return None
+    widths = _row_widths(solid, box)
+    height = box[3] - top
+
+    def crop_top(h):
+        return top - int(round(TOP_TARGET * h / float(HEIGHT)))
+
+    # Tall enough that the bottom row clears the creature's feet.
+    tallest = int(height * HEIGHT / float(HEIGHT - TOP_TARGET)) + 2
+
+    def search(target):
+        """(crop height, whether the target width was reached)."""
+        best = None
+        for h in range(tallest, max(2, int(height * MIN_BUST_SHARE)) - 1, -1):
+            scaled = widths.get(crop_top(h) + h - 1, 0) * WIDTH / (2.0 * h)
+            if best is None or abs(scaled - target) < best[0]:
+                best = (abs(scaled - target), h)
+            if scaled >= target:
+                return best[1], True
+        return best[1], False
+
+    if framed_on_head(alpha):
+        found, distinct = None, False
+    else:
+        found = [search(WIDTH_TARGET[v]) for v in VARIANTS]
+        distinct = all(reached for _, reached in found) and all(
+            tighter < looser * (1 - DISTINCT_SHARE)
+            for (tighter, _), (looser, _) in zip(found, found[1:]))
+    def band(h):
+        """The bbox of what a crop `h` tall shows of the creature."""
+        y0 = crop_top(h)
+        return solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
+
+    if found is None:
+        h = max(2, int(round(HEAD_SHARE * height * HEIGHT / HEAD_ROWS[variant])))
+        # Taller, and so smaller, until the bust is no wider than the template's.
+        limit = bust_width_max(variant)
+        while True:
+            shown = band(h)
+            if (shown[2] - shown[0]) * WIDTH / (2.0 * h) <= limit:
+                break
+            h += 1
+    elif distinct:
+        h = found[VARIANTS.index(variant)][0]
+    elif variant == "loose":
+        h = tallest
+    else:
+        h = max(2, int(round(height * BUST_SHARE[variant])))
+    y0 = crop_top(h)
+    # Centred on what is in the frame, not on the whole creature: a tail or an
+    # outstretched arm below the cut should not pull the bust sideways.
+    shown = band(h)
+    middle = (shown[0] + shown[2]) / 2.0
+    x0 = int(round(middle - CENTRE_TARGET * 2 * h / float(WIDTH)))
+    return (x0, y0, x0 + 2 * h, y0 + h)
+
+
+def touches_edge(alpha):
+    """True when the creature runs off the shot, so the frame may have cut it."""
+    box = _solid(alpha).getbbox()
+    return bool(box) and (box[0] == 0 or box[1] == 0
+                          or box[2] == alpha.width or box[3] == alpha.height)
+
+
+# A straight solid run along the creature's top, left or right side at least
+# this share of the shot's shorter side means the studio's model frame cut it.
+# The frame is a square well inside a full-screen shot, so a creature too big
+# for it is sliced along a perfectly straight line that touches_edge cannot see.
+# A rendered model's own outline is never straight for long -- a round crown
+# meets its top row in a few pixels -- while a cut runs the creature's full
+# width there: a head sliced at the frame is tens of pixels across even at 1080
+# lines. Synthetic boxes are straight, so the test figure's square chest does
+# read as clipped left and right; that is the shape being tested for.
+CLIP_SHARE = 0.05
+
+
+def clipped_sides(alpha):
+    """[side] of "top", "left", "right" where the creature is cut off straight.
+
+    A side at the shot's own edge is left out: touches_edge already says so.
+    """
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return []
+    x0, y0, x1, y1 = box
+    min_run = max(2, int(CLIP_SHARE * min(alpha.size)))
+    sides = (("top", y0 > 0, (x0, y0, x1, y0 + 1)),
+             ("left", x0 > 0, (x0, y0, x0 + 1, y1)),
+             ("right", x1 < alpha.width, (x1 - 1, y0, x1, y1)))
+    return [side for side, inside, strip in sides
+            if inside and b"\xff" * min_run in solid.crop(strip).tobytes()]
+
+
+def render_candidate(rgba, crop):
+    """The 128x64 portrait `crop` frames, with the drop shadow it ships with.
+
+    Pillow pads a crop past the image with zeros, which on RGBA is clear, so a
+    creature at the edge of the shot is framed as if the shot went on, empty.
+    """
+    im = rgba.convert("RGBA").crop(crop).resize((WIDTH, HEIGHT), Image.LANCZOS)
+    return add_shadow(im)
+
+
+def candidates(rgba):
+    """{variant: 128x64 portrait} for each of VARIANTS; {} when there is no creature."""
+    alpha = rgba.getchannel("A")
+    out = {}
+    for variant in VARIANTS:
+        crop = bust_crop(alpha, variant)
+        if crop is None:
+            return {}
+        out[variant] = render_candidate(rgba, crop)
+    return out
+
+
+# Picking, the contact sheet and wiring.
+#
+# Nothing is wired that has not been on the sheet first. `run_auto` cuts the
+# candidates and writes the sheet and a manifest of what it drew; `wire_from_manifest`
+# does not shoot, key or crop anything, it copies exactly the files the manifest
+# lists, and refuses if one has changed since -- so what reaches images/ is what
+# the maintainer looked at.
+
+# The order a pick is tried in: the medium bust is the template's own framing,
+# a tighter one is the next-best likeness, and the whole creature is last.
+PICK_ORDER = ("medium", "tight", "loose")
+
+# The sheet: one row per boss, three candidates at 3x so the edges can be judged.
+SHEET_BACKGROUND = (40, 34, 28)
+SHEET_GOLD = (255, 209, 0)
+SHEET_RED = (255, 90, 80)
+SHEET_AMBER = (255, 170, 60)
+SHEET_TEXT = (230, 224, 214)
+SHEET_SCALE = 3
+SHEET_GAP = 12
+SHEET_TITLE = 22
+# Two lines under each candidate: its name and failed rules, then its warnings.
+SHEET_LINE = 18
+SHEET_LABEL = 22 + SHEET_LINE
+
+
+def choose(results, override):
+    """The variant to wire, or None when none is good enough.
+
+    `results` maps variant to the names of the standard's rules it fails. An
+    override wins even over a failing candidate -- the maintainer has looked --
+    and "none" says no candidate is good enough.
+    """
+    if override == "none":
+        return None
+    if override:
+        return override
+    for variant in PICK_ORDER:
+        if variant in results and not results[variant]:
+            return variant
+    return None
+
+
+def file_sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def sheet_font():
+    # Pillow before 10.1 has no sized default font; its bitmap one is still legible.
+    try:
+        return ImageFont.load_default(size=15)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def draw_sheet(rows, path):
+    """Write the contact sheet for `rows`,
+    [(title, pick, [(variant, image, failed, warnings)])].
+
+    Failed rules are in red beside the variant's name, and warnings -- a flat
+    top that may be a cut -- in amber on the line below, so a candidate the
+    pick passed still shows what was doubtful about it.
+    """
+    cell_w, cell_h = WIDTH * SHEET_SCALE, HEIGHT * SHEET_SCALE
+    row_h = SHEET_TITLE + cell_h + SHEET_LABEL + SHEET_GAP
+    width = len(VARIANTS) * (cell_w + SHEET_GAP) + SHEET_GAP
+    sheet = Image.new("RGB", (width, SHEET_GAP + row_h * max(1, len(rows))),
+                      SHEET_BACKGROUND)
+    draw = ImageDraw.Draw(sheet)
+    font = sheet_font()
+    for n, (title, pick, shown) in enumerate(rows):
+        top = SHEET_GAP + n * row_h
+        draw.text((SHEET_GAP, top), title, fill=SHEET_TEXT, font=font)
+        for i, (variant, im, failed, warnings) in enumerate(shown):
+            left = SHEET_GAP + i * (cell_w + SHEET_GAP)
+            y = top + SHEET_TITLE
+            big = im.resize((cell_w, cell_h), Image.NEAREST)
+            sheet.paste(big, (left, y), big)
+            if variant == pick:
+                draw.rectangle((left - 2, y - 2, left + cell_w + 1, y + cell_h + 1),
+                               outline=SHEET_GOLD, width=3)
+            draw.text((left, y + cell_h + 4), variant, fill=SHEET_TEXT, font=font)
+            if failed:
+                draw.text((left + 70, y + cell_h + 4), ", ".join(failed),
+                          fill=SHEET_RED, font=font)
+            if warnings:
+                draw.text((left + 70, y + cell_h + 4 + SHEET_LINE),
+                          "warn: " + ", ".join(warnings), fill=SHEET_AMBER, font=font)
+    sheet.save(path)
+
+
+def run_auto(shots_dir, sv_path, picks, work_dir):
+    """Cut candidates for every shot boss; write the sheet and manifest, return the sheet.
+
+    `picks` maps a boss name to a variant or "none", overriding `choose`.
+    """
+    records = read_portrait_shots(sv_path)
+    files = glob.glob(os.path.join(shots_dir, "*"))
+    try:
+        pairs = pair_shots(records, files)
+    except ShotMismatch as err:
+        lines = [str(err)]
+        lines += ["    logged, no screenshot: %s (%s)" % (r["boss"], r["backdrop"])
+                  for r in err.unmatched_records]
+        lines += ["    screenshot, not logged: %s" % os.path.basename(f)
+                  for f in err.unmatched_files]
+        sys.exit("\n".join(lines))
+    if not records:
+        sys.exit("no PortraitShots in %s -- run Shoot all, then /reload or log out "
+                 "so the log reaches disk, and copy this file again" % sv_path)
+    if not pairs:
+        # Not an empty run: the log says shots were taken, and none has a file.
+        # A wrong folder, or a client that stamps or names screenshots other
+        # than expected, looks exactly like this, so show what each side holds.
+        named = [f for f in files if screenshot_stamp(f)]
+        logged = sorted((r["stamp"] for r in records), key=stamp_seconds)
+        found = sorted((screenshot_stamp(f) for f in named), key=stamp_seconds)
+        sys.exit("none of the %d logged shot(s) has a screenshot stamped within %d "
+                 "s of it in %s\n    newest logged: %s\n    newest screenshots: %s "
+                 "(%d screenshot file(s) named WoWScrnShot_*)"
+                 % (len(records), STAMP_SLACK, shots_dir,
+                    ", ".join(logged[-NEWEST_SHOWN:]),
+                    ", ".join(found[-NEWEST_SHOWN:]) or "none", len(named)))
+
+    bosses = {}
+    for record, path in pairs:
+        group = bosses.setdefault((record["encounterID"], record["boss"]),
+                                  {"instance": record["instance"]})
+        group[record["backdrop"]] = path
+
+    # A boss whose shots all failed has no file to pair, but the sheet should
+    # still say so. Only failures near this run count: the log keeps old ones.
+    if pairs:
+        stamps = [stamp_seconds(r["stamp"]) for r, _ in pairs]
+        for record in records:
+            if (not record["ok"]
+                    and min(stamps) - RUN_GAP <= stamp_seconds(record["stamp"])
+                    <= max(stamps) + RUN_GAP):
+                bosses.setdefault((record["encounterID"], record["boss"]),
+                                  {"instance": record["instance"]})
+
+    # Each boss is wired to images/UIEJBoss<key>.png, so two bosses sharing a
+    # key -- one name in two instances -- would overwrite each other's art.
+    owners = {}
+    for encounter_id, boss in bosses:
+        owners.setdefault(art_key(boss), []).append((encounter_id, boss))
+    shared = ["UIEJBoss%s.png: %s" % (key, ", ".join(
+        "%s (encounter %d)" % (boss, eid) for eid, boss in sorted(both)))
+        for key, both in sorted(owners.items()) if len(both) > 1]
+    if shared:
+        sys.exit("two shot bosses would be wired to the same portrait file, each "
+                 "overwriting the other's art:\n    %s\nClear the log with "
+                 "/run AGC_PortraitShotsClear() so a run covers one dungeon, and "
+                 "build the other by hand under a name of its own."
+                 % "\n    ".join(shared))
+
+    forced = {}
+    for name, variant in picks.items():
+        hit = [b for b in bosses if normalise(b[1]) == normalise(name)]
+        if not hit:
+            sys.exit("--pick names %s, which is not among the shot bosses: %s"
+                     % (name, ", ".join(sorted(boss for _, boss in bosses))))
+        if variant != "none" and variant not in VARIANTS:
+            sys.exit("--pick %s=%s: the variant is tight, medium, loose or none"
+                     % (name, variant))
+        for b in hit:
+            forced[b] = variant
+
+    os.makedirs(work_dir, exist_ok=True)
+    entries, rows = [], []
+    for (encounter_id, boss), group in bosses.items():
+        plates = [open_any(group[b]) if b in group else None
+                  for b in ("magenta", "green")]
+        key = art_key(boss)
+        results, info, shown = {}, {}, []
+        if plates == [None, None]:
+            rgba, note = None, "shot failed"
+        else:
+            rgba, note = matte(*plates)
+        on_head = bool(rgba) and framed_on_head(rgba.getchannel("A"))
+        for variant, im in (candidates(rgba) if rgba else {}).items():
+            file = "%s-%d-%s.png" % (key, encounter_id, variant)
+            im.save(os.path.join(work_dir, file))
+            failures, warned = judge(measure(im), on_head)
+            failed = [rule for rule, _ in failures]
+            warnings = [rule for rule, _ in warned]
+            results[variant] = failed
+            info[variant] = {
+                "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
+                "failed": failed, "warnings": warnings}
+            shown.append((variant, im, failed, warnings))
+        override = forced.get((encounter_id, boss))
+        if override not in (None, "none") and override not in info:
+            sys.exit("--pick %s=%s: %s" % (boss, override, (
+                "available: %s" % ", ".join(info) if info else
+                "no candidates for this boss (%s), only none is possible" % note)))
+        pick = choose(results, override)
+        edge = bool(info) and touches_edge(rgba.getchannel("A"))
+        clipped = clipped_sides(rgba.getchannel("A")) if info else []
+        entries.append({"boss": boss, "instance": group["instance"],
+                        "encounterID": encounter_id, "key": key, "pick": pick,
+                        "forced": (encounter_id, boss) in forced,
+                        "framed_on_head": on_head,
+                        "matte": note, "touches_edge": edge, "clipped": clipped,
+                        "candidates": info})
+        # A plain hyphen: Pillow's default font draws an em dash as a box.
+        if rgba is None:
+            title = "%s (%s) - needs the studio (shot failed)" % (boss, group["instance"])
+        else:
+            title = "%s (%s) - %s%s%s%s" % (
+                boss, group["instance"], note, ", touches edge" if edge else "",
+                ", clipped (%s)" % ", ".join(clipped) if clipped else "",
+                ", needs the studio" if pick is None else "")
+        rows.append((title, pick, shown))
+
+    sheet = os.path.join(work_dir, "sheet.png")
+    draw_sheet(rows, sheet)
+    with open(os.path.join(work_dir, "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump({"bosses": entries}, fh, indent=2)
+    return sheet
+
+
+def find_encounter(data_root, boss, encounter_id):
+    """(path, body) of the encounter named `boss` carrying `encounter_id`, or None."""
+    for path in sorted(glob.glob(os.path.join(data_root, "*", "*", "*.lua"))):
+        for match in ENCOUNTER_RE.finditer(read_text(path)):
+            found = re.search(r"^\t\tencounterID = (\d+),", match.group(2), re.M)
+            if match.group(1) == boss and found and int(found.group(1)) == encounter_id:
+                return path, match.group(2)
+    return None
+
+
+def passes_already(body, images_dir, picks, encounter_id):
+    """"passes" when the encounter's current portrait file meets the standard,
+    "accepted" when it is a pick recorded for this encounter, else None."""
+    current = re.search(r"^\t\tportrait = I\.(UIEJBoss\w+),", body, re.M)
+    if not current:
+        return None
+    path = os.path.join(images_dir, current.group(1) + ".png")
+    if not os.path.exists(path):
+        return None
+    if recorded_pick(path, picks, encounter_id):
+        return "accepted"
+    return None if against_standard(measure(open_any(path))) else "passes"
+
+
+def wire_from_manifest(work_dir, data_root, images_dir, picks_path=PICKS_PATH):
+    """Wire what the latest sheet showed; returns a line per boss saying what happened.
+
+    Nothing is written unless every candidate file still matches the hash the
+    manifest recorded, so a file edited, replaced or regenerated since the
+    sheet was drawn is caught before any of it reaches images/.
+    """
+    manifest_path = os.path.join(work_dir, "manifest.json")
+    if not os.path.exists(manifest_path):
+        sys.exit("no manifest in %s -- run auto first, without --wire" % work_dir)
+    with open(manifest_path, encoding="utf-8") as fh:
+        manifest = json.load(fh)
+
+    for entry in manifest["bosses"]:
+        for info in entry["candidates"].values():
+            path = os.path.join(work_dir, info["file"])
+            if not os.path.exists(path) or file_sha256(path) != info["sha256"]:
+                sys.exit("%s has changed since the sheet was drawn -- run auto "
+                         "again and look at the new sheet before wiring" % info["file"])
+
+    # Every boss is checked before the first is written, so a refusal never
+    # leaves a run half wired: (line, None) for a boss left alone, otherwise
+    # (line, (source, target, data path, boss, key)) for one to write.
+    picks = load_picks(picks_path)
+    plan, problems = [], []
+    for entry in manifest["bosses"]:
+        boss, key, pick = entry["boss"], entry["key"], entry["pick"]
+        forced = entry.get("forced", False)
+        if pick is None:
+            plan.append(("%s: needs the studio, left alone" % boss, None))
+            continue
+        if pick not in entry["candidates"]:
+            problems.append("%s: picked %s, which has no candidate" % (boss, pick))
+            continue
+        found = find_encounter(data_root, boss, entry["encounterID"])
+        if not found:
+            problems.append("%s: no encounter with id %d in the data files"
+                            % (boss, entry["encounterID"]))
+            continue
+        path, body = found
+        standing = None if forced else passes_already(
+            body, images_dir, picks, entry["encounterID"])
+        if standing:
+            plan.append(("%s: %s, skipped (name it in --pick to replace it)" % (
+                boss, "already passes the standard" if standing == "passes"
+                else "already accepted as picked"), None))
+            continue
+        if not PORTRAIT_RE.search(body):
+            problems.append("%s: its data has no portrait line to repoint" % boss)
+            continue
+        plan.append(("%s -> UIEJBoss%s.png (%s)" % (boss, key, pick), (
+            os.path.join(work_dir, entry["candidates"][pick]["file"]),
+            os.path.join(images_dir, "UIEJBoss%s.png" % key), path, entry)))
+    if problems:
+        sys.exit("nothing wired:\n  %s" % "\n  ".join(problems))
+
+    wired = False
+    for line, job in plan:
+        if job:
+            source, target, path, entry = job
+            shutil.copyfile(source, target)
+            wire(path, entry["boss"], entry["key"])
+            # The record says what was accepted, so a re-run leaves it alone
+            # and `check` passes it, even where it misses the standard.
+            picks = [p for p in picks if (p["key"], p["encounterID"])
+                     != (entry["key"], entry["encounterID"])]
+            picks.append({"key": entry["key"], "encounterID": entry["encounterID"],
+                          "boss": entry["boss"], "variant": entry["pick"],
+                          "forced": entry.get("forced", False),
+                          "on_head": entry.get("framed_on_head", False),
+                          "sha256": file_sha256(target)})
+            wired = True
+    if wired:
+        save_picks(picks, picks_path)
+    return [line for line, _ in plan]
+
+
+def cmd_auto(args):
+    picks = {}
+    for text in args.pick:
+        name, equals, variant = text.rpartition("=")
+        if not equals or not name:
+            sys.exit("--pick wants Name=variant, got %s" % text)
+        picks[name] = variant
+    work = args.work or os.path.join(args.shots, "agc-auto")
+
+    if args.wire:
+        if picks:
+            sys.exit("re-run without --wire to see the new pick first")
+        for line in wire_from_manifest(work, os.path.join(AG_ROOT, "data"),
+                                       os.path.join(AG_ROOT, "images")):
+            print("  %s" % line)
+        print("\ndata files updated; check the result in game or with `check --all`.")
+        return
+
+    sheet = run_auto(args.shots, args.sv, picks, work)
+    with open(os.path.join(work, "manifest.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+    needs = 0
+    for entry in manifest["bosses"]:
+        needs += entry["pick"] is None
+        print("  %-28s %s" % (entry["boss"], entry["pick"] or "needs the studio"))
+    print("\n%d boss%s, %d needing the studio." % (
+        len(manifest["bosses"]), "" if len(manifest["bosses"]) == 1 else "es", needs))
+    print("sheet: %s" % sheet)
+    print("Look at it, re-run with --pick Name=variant|none to change one, then "
+          "run again with --wire.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -581,8 +1835,11 @@ def main():
     b.add_argument("--dry-run", action="store_true")
     b.set_defaults(func=cmd_build)
 
-    c = sub.add_parser("check", help="measure a finished portrait")
-    c.add_argument("portraits", nargs="+", help="images/UIEJBoss<Name>.png")
+    c = sub.add_parser("check", help="measure a finished portrait against the "
+                                     "standard; exits 1 if any misses it")
+    c.add_argument("portraits", nargs="*", help="images/UIEJBoss<Name>.png")
+    c.add_argument("--all", action="store_true",
+                   help="check every images/UIEJBoss*.png, one line each")
     c.add_argument("--key", metavar="R,G,B",
                    help="the backdrop it was shot against, so leftovers of it "
                         "can be counted -- 242,0,242 for magenta, 0,242,0 for green")
@@ -604,6 +1861,20 @@ def main():
     t.add_argument("--no-shadow", action="store_true")
     t.add_argument("--dry-run", action="store_true")
     t.set_defaults(func=cmd_batch)
+
+    a = sub.add_parser("auto", help="pick, contact sheet and wire for a studio "
+                                    "'Shoot all' run")
+    a.add_argument("shots", help="the Screenshots folder")
+    a.add_argument("sv", help="the SavedVariables file, AdventureGuideClassic.lua")
+    a.add_argument("--pick", action="append", default=[], metavar="NAME=VARIANT",
+                   help="override one boss: tight, medium, loose or none; "
+                        "naming a boss also replaces a portrait that already passes")
+    a.add_argument("--work", metavar="DIR",
+                   help="where the candidates, sheet and manifest go "
+                        "(default <shots>/agc-auto)")
+    a.add_argument("--wire", action="store_true",
+                   help="wire exactly what the latest sheet showed; no --pick")
+    a.set_defaults(func=cmd_auto)
 
     args = ap.parse_args()
     args.func(args)

@@ -28,7 +28,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 250483 },
 		overview = {
 			"Something that was a hound once, still running its circuit of Kings Alley with two of its kind behind it.",
 			{ heading = "Overview" },
@@ -101,7 +101,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 250660 },
 		overview = {
 			"Encounter details for this boss are not yet recorded. The client lists it, but no tactics have been confirmed for it.",
 		},
@@ -180,7 +180,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 256035 },
 		overview = {
 			"Summoned rather than found: someone has to climb the chimney of the house southwest of Lordamere Overlook, and then survive five waves before he turns up on the sixth.",
 			{ heading = "Overview" },
@@ -216,7 +216,7 @@ InstanceService.AddDungeon({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = {},
+		npcs = { 256097 },
 		overview = {
 			"A patrolling horror working the centre of the ruins, with the deadly ghoul packs for company.",
 			{ heading = "Overview" },
