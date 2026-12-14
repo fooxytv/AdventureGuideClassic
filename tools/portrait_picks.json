@@ -129,6 +129,15 @@
       "note": "re-cut from a hand-framed shot (8e1db07)"
     },
     {
+      "key": "Shadetooth",
+      "encounterID": 3481,
+      "boss": "Shadetooth",
+      "variant": "loose",
+      "forced": true,
+      "on_head": true,
+      "sha256": "221f43edc471ef7914791659700e215bb4b73dd2ee739658d594ff8b6c185378"
+    },
+    {
       "key": "TheQuestioner",
       "encounterID": 3415,
       "boss": "The Questioner",

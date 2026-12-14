@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Saltspine",
 		defeated = 0,
 		encounterID = 3480,
-		portrait = 521744,
+		portrait = 607761, -- retail's Rotgrip: same model and skin
 		loot = {
 			{ id = 273022, filter = "forever" }, -- Supple Bellyskin Leggings
 			{ id = 273023, filter = "forever" }, -- Saltscale Girdle
@@ -56,7 +56,7 @@ InstanceService.AddDungeon({
 		name = "Shadetooth",
 		defeated = 0,
 		encounterID = 3481,
-		portrait = 521744,
+		portrait = I.UIEJBossShadetooth,
 		loot = {
 			{ id = 273025, filter = "forever" }, -- Raptorclaw Greaves
 			{ id = 273026, filter = "forever" }, -- Garb of Florid Feathers
@@ -95,7 +95,7 @@ InstanceService.AddDungeon({
 		name = "Highland Horror",
 		defeated = 0,
 		encounterID = 3644,
-		portrait = 521744,
+		portrait = 607805, -- retail's Verdan the Everliving: same model
 		loot = {
 			{ id = 270180, filter = "forever" }, -- Horrible Rootcore
 		},
@@ -130,7 +130,7 @@ InstanceService.AddDungeon({
 		name = "Relic Guardian",
 		defeated = 0,
 		encounterID = 3482,
-		portrait = 521744,
+		portrait = 607729, -- retail's Obsidian Sentinel: same model
 		loot = {
 			{ id = 273028, filter = "forever" }, -- Reliquary Mantle
 			{ id = 273029, filter = "forever" }, -- Golemsight Long Gun
