@@ -357,9 +357,12 @@ points (607729, 607761 and 607805 load, 5875512 does not), not on any client's
 files, so check a picked guide in game.
 
 `--average` reads the catalog, finds each portrait in the folder by name
-(BLP or PNG, any case), sizes it to 128x64 as `like_crop` does and writes
-`images/PortraitGuideAverage.png`: white, its alpha the mean alpha of all of
-them, an outline of where a typical boss sits, the studio's fallback guide.
+(BLP or PNG, any case), sizes it to 128x64 as `like_crop` does, averages their
+alpha into a coverage map, smooths it and writes `images/PortraitGuideAverage.png`
+(512x256, 4x, since the studio draws it about 3.6x): white contour lines of that
+map, the studio's fallback guide. A crisp line is where half the portraits reach
+(a typical boss), a fainter one where 90% do (what every boss fills), a faint
+outer one where 10% do, and a very light fill sits inside the first.
 Portraits missing from the folder, or not 2:1, are left out and the count is
 printed.
 
