@@ -32,10 +32,14 @@ eventFrame:SetScript("OnEvent", function(self, event, itemId, success)
     if event == "GET_ITEM_INFO_RECEIVED" then
         success = true
     end
-    if success and pendingItemLoads[itemId] then
-        local itemName = GetItemInfoCompat(itemId)
-        if itemName then
-            itemNameCache[itemId] = itemName
+    -- A failed load leaves the pending set too. The search re-runs only once nothing
+    -- is outstanding, so one id this client cannot load would hold it back for good.
+    if pendingItemLoads[itemId] then
+        if success then
+            local itemName = GetItemInfoCompat(itemId)
+            if itemName then
+                itemNameCache[itemId] = itemName
+            end
         end
         pendingItemLoads[itemId] = nil
         if searchCallback and next(pendingItemLoads) == nil then
@@ -84,7 +88,7 @@ function SearchService.SearchLoot(searchText, callback)
 
 	local function SearchInstanceLoot(instanceList, isRaid)
 		for _, inst in ipairs(instanceList) do
-			for i, encounter in ipairs(inst) do
+			for i, encounter in ipairs(InstanceService.GetEncounters(inst)) do
 				if type(encounter) == "table" and encounter.name then
 					local lootTables = {
 						encounter.loot,
@@ -97,7 +101,9 @@ function SearchService.SearchLoot(searchText, callback)
 					for _, lootTable in ipairs(lootTables) do
 						if lootTable then
 							for _, item in ipairs(lootTable) do
-								if item.id then
+								-- Only what this client's loot filter shows: another
+								-- client's ids are not searchable here and never load.
+								if item.id and AdventureGuideNavigationService.ShouldIncludeLootItem(item) then
 									local itemName = itemNameCache[item.id] or GetItemInfoCompat(item.id)
 
 									if itemName then

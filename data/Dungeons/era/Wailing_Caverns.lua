@@ -27,6 +27,7 @@ InstanceService.AddDungeon({
 		portrait = 607676,
 		loot = {
 			{ id = 13245, seasonFilter = "all" },
+			{ id = 273084, filter = "forever" }, -- Cloak of Hermitic Bliss
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -64,6 +65,7 @@ InstanceService.AddDungeon({
 		portrait = 607680,
 		loot = {
 			{ id = 10412, seasonFilter = "all" },
+			{ id = 273088, filter = "forever" }, -- Snake Eye Kaleidoscope
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -149,6 +151,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6473, seasonFilter = "all" },
 			{ id = 6472, seasonFilter = "all" },
+			{ id = 273089, filter = "forever" }, -- Slither Cord
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -187,6 +190,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6449, seasonFilter = "all" },
 			{ id = 6448, seasonFilter = "all" },
+			{ id = 273137, filter = "forever" }, -- Skum's Bucket
 		},
 		sharedLoot = {},
 		rareLoot = {},

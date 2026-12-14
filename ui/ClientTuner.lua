@@ -72,6 +72,8 @@ local function SetFlavour(key)
 	end
 	component.Refresh()
 	Repaint()
+	-- Which instances exist, and so what the tracker shows, depends on the client.
+	DungeonTrackerService.NotifyChanged()
 end
 
 local function NudgeLevel(direction)

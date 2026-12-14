@@ -48,6 +48,88 @@ class item of common quality or better with a real inventory slot.
 That deliberately excludes greys, Badge of Justice and other currency,
 recipes/designs/patterns, quest and attunement items, and fishing junk.
 
+## forever_loot_tool.py
+
+What WoW Forever drops from the original dungeons and raids that the Era data does
+not list, and which bosses Forever has that we lack. It writes a report and a JSON
+file for an apply step; it never touches `data/`.
+
+```bash
+python tools/forever_loot_tool.py run --out <dir>        # fetch what is missing, then report
+python tools/forever_loot_tool.py fetch --refresh        # a new build: re-read the build list
+python tools/forever_loot_tool.py fetch --refetch-missing  # retry tooltips that named no dropper
+python tools/forever_loot_tool.py report --out <dir>     # offline, from the cache only
+python tools/test_forever_loot_tool.py                   # tests for the parsing and the diff
+```
+
+`report.txt` is for reading: per instance, Forever's boss list against ours, the new
+items per boss with drop chance, items of ours whose Forever tooltip names another
+dropper, and counts of items with no dropper. `additions.json` is the same per data
+file: `additions` (boss name to `{id, name, chance}`), `foreverBosses` (each with its
+`encounterID`, `order` and our matching encounter or `null`, plus npc ids, level and
+type for the ones we lack), `oursNotInForever` and `suspects`.
+
+Everything downloaded is cached under `tools/.cache/forever_loot/` (gitignored), so a
+rerun makes no requests and produces the same output. Point `FOREVER_LOOT_CACHE` at
+another directory to keep it elsewhere. Requests go at most three at a time (`--jobs`),
+each worker waiting 0.2 s before a request (`--delay`), with retries and backoff;
+Wowhead's DNS blips are routine. After 25 failures in a row (`--max-failures`, 0 to
+disable) the fetch stops with a message instead of recording thousands; rerun `fetch`
+once the site is back, and what was already downloaded is kept. The build used is the
+highest version in the build list, and NPC search files are named with a short hash of
+the name (an older cache's search files are simply fetched again).
+
+### Where the data comes from
+
+Forever ships no Journal tables, so nothing says "this boss drops this item":
+
+| Source | Gives |
+|---|---|
+| wago.tools `Item`, `wowf` vs `wow_classic_era` | new gear: Weapon/Armor ids Forever has and Era does not |
+| wago.tools `DungeonEncounter` (`wowf`) | each map's boss list, ordered, with encounter ids |
+| wago.tools `Achievement`/`CriteriaTree`/`Criteria` | the Forever raids' boss lists and npc ids |
+| `nether.wowhead.com/forever/tooltip/item/<id>` | "Dropped by" and "Drop Chance" |
+| `www.wowhead.com/forever/search/suggestions-template` | npc ids for a boss name |
+| `nether.wowhead.com/forever/tooltip/npc/<id>` | level, type, classification, subtitle |
+
+**A tooltip names only the top dropper.** An item two bosses share is credited to
+one of them, and an item Wowhead has not seen drop names nobody. Level-60 and raid
+coverage is thin for exactly that reason; `--refetch-missing` is how a later run
+picks up what Wowhead has learned since.
+
+**Only normal-difficulty encounters count.** Blackfathom Deeps, Gnomeregan and
+Sunken Temple also carry their Season of Discovery raid encounters in the same map
+(difficulties 198, 201, 215).
+
+**The Forever raids have no `DungeonEncounter` rows.** Hyjal Summit (map 2981) and
+The Barrow Deeps (3052) are listed only by their "Defeat the following encounters
+in ..." achievements, whose criteria are creature kills (npc ids) or encounter ids.
+
+### Matching a dropper to a boss
+
+By name first, normalised. Then, per instance file:
+
+- `MEMBERS` maps the creatures of a multi-NPC fight to the fight: Ring of Law, The
+  Seven, Lost Dwarves, Edge of Madness, Silithid Royalty, Twin Emperors, the Four
+  Horsemen, Gyth for Rend, and Hyjal's Council of Thorns and Time-Lost Battalion.
+- `RENAMES` maps a `DungeonEncounter` name to ours where they are the same encounter
+  (`Geilhast` and `Gelihast`, `The Seven` and `Chest of The Seven`).
+- A name joined by "and" or "&" is split, so Jarien or Sothos finds "Jarien and
+  Sothos" and Forever's separate Weaver finds our "Weaver and Dreamscythe".
+- A dropper with three or more new items that still matches nothing is looked up
+  by npc id and matched against the ids the achievements and our `npcs` fields
+  carry. That is how "Bandalar, Summit Guardian" finds the achievement's "Bandalar"
+  and Valdrus Blackthorne finds "The Wild King". The report lists every such match.
+
+Only uncommon and better is proposed, and never an item already listed under that
+boss with a tag Forever shows, so applying `additions.json` and rerunning proposes
+nothing. An item already listed under a different boss, or under the right boss with
+a tag Forever hides, is reported instead of proposed.
+
+The instance list is `INSTANCES`, explicit because `mapID` in the Era files is not
+always a map id (Scarlet Monastery says 1004). Forever's own dungeons are indexed only
+so that their bosses' drops are recognised; they are curated by hand already.
+
 ## gen_tier_tokens.py
 
 Regenerates `data/TierTokens.lua` from AtlasLoot's `Token.lua`:

@@ -1,6 +1,15 @@
 select(2, ...).SetupGlobalFacade()
 
-local EncounterObjective = {}
+-- On the facade, so the tracker service can reach the reset path below.
+--
+-- Kill detection and resets walk the client lists (GetClientDungeons/Raids), not
+-- the journal's: they are about where the player is, and browsing only TBC
+-- content must not stop a Deadmines kill from ticking.
+--
+-- Detection and marking match only the bosses this client has
+-- (InstanceService.GetEncounters), so a Forever-only boss cannot be ticked on
+-- Era. Resets clear every boss: clearing one the client cannot see is harmless.
+EncounterObjective = {}
 AdventureGuideClassic_DebugEvents = AdventureGuideClassic_DebugEvents or false
 
 local function DebugPrint(...)
@@ -23,13 +32,53 @@ local function IsCreatureGuid(guid)
     return guid:match("^Creature%-") ~= nil
 end
 
+--[[
+	NPC ID -> encounter, for the combat log's UNIT_DIED. An encounter ID is not an
+	NPC ID (Gahz'rilla is encounter 594 and NPC 7273), so this is built from each
+	boss's `npcs`, never from the encounter-ID table ENCOUNTER_END and BOSS_KILL read.
+
+	Only a boss whose `npcs` is exactly one ID, listed by no other boss in the
+	instance, is matched that way. A group fight (Ring of Law, The Seven, The Four
+	Horsemen, Opera Hall) lists several creatures, and one of them dying is not the
+	fight won; many Era bosses also still share the placeholder list
+	{ 2135, 12456, 12314 }. Every other boss keeps the old behaviour: its encounter
+	ID, which in Era's data is the boss's NPC ID, unless a single-NPC boss owns it.
+]]
+local function IndexNpcIds(byNpcId, encounters)
+    local listedBy = {}
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and type(encounter.npcs) == "table" then
+            for _, npcId in ipairs(encounter.npcs) do
+                listedBy[npcId] = (listedBy[npcId] or 0) + 1
+            end
+        end
+    end
+    local hasOwnId = {}
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and type(encounter.npcs) == "table"
+            and #encounter.npcs == 1 and listedBy[encounter.npcs[1]] == 1 then
+            byNpcId[encounter.npcs[1]] = encounter
+            hasOwnId[encounter] = true
+        end
+    end
+    for _, encounter in ipairs(encounters) do
+        if type(encounter) == "table" and encounter.name and encounter.encounterID
+            and not hasOwnId[encounter] and byNpcId[encounter.encounterID] == nil then
+            byNpcId[encounter.encounterID] = encounter
+        end
+    end
+end
+
+-- By encounter ID and by name, plus the NPC ID table above as a second result.
 local function BuildNpcLookup(dungeonName)
     local lookup = {}
+    local byNpcId = {}
 
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
-            for i, encounter in ipairs(dungeon) do
+            local encounters = InstanceService.GetEncounters(dungeon)
+            for i, encounter in ipairs(encounters) do
                 if type(encounter) == "table" and encounter.name then
                     if encounter.encounterID then
                         lookup[encounter.encounterID] = encounter
@@ -37,14 +86,16 @@ local function BuildNpcLookup(dungeonName)
                     lookup[encounter.name] = encounter
                 end
             end
+            IndexNpcIds(byNpcId, encounters)
             break
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
-            for i, encounter in ipairs(raid) do
+            local encounters = InstanceService.GetEncounters(raid)
+            for i, encounter in ipairs(encounters) do
                 if type(encounter) == "table" and encounter.name then
                     if encounter.encounterID then
                         lookup[encounter.encounterID] = encounter
@@ -52,19 +103,20 @@ local function BuildNpcLookup(dungeonName)
                     lookup[encounter.name] = encounter
                 end
             end
+            IndexNpcIds(byNpcId, encounters)
             break
         end
     end
 
-    return lookup
+    return lookup, byNpcId
 end
 
 function EncounterObjective.GetDungeonEncounters(dungeonName)
-    local dungeons = InstanceService.GetDungeons()
+    local dungeons = InstanceService.GetClientDungeons()
     local filteredEncounters = {}
     for _, dungeon in ipairs(dungeons) do
         if dungeon.name == dungeonName then
-            for _, encounter in ipairs(dungeon) do
+            for _, encounter in ipairs(InstanceService.GetEncounters(dungeon)) do
                 if type(encounter) == "table" and encounter.name then
                     table.insert(filteredEncounters, {
                         name = encounter.name,
@@ -82,10 +134,10 @@ function EncounterObjective.CheckEncounterDefeated(bossName)
     if not bossName then return end
     local dungeonName = GetInstanceInfo()
 
-    local dungeons = InstanceService.GetDungeons()
+    local dungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(dungeons) do
         if dungeon.name == dungeonName then
-            for i, encounter in ipairs(dungeon) do
+            for i, encounter in ipairs(InstanceService.GetEncounters(dungeon)) do
                 if type(encounter) == "table" and encounter.name == bossName then
                     EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
                     return
@@ -94,10 +146,10 @@ function EncounterObjective.CheckEncounterDefeated(bossName)
         end
     end
 
-    local raids = InstanceService.GetRaids()
+    local raids = InstanceService.GetClientRaids()
     for _, raid in ipairs(raids) do
         if raid.name == dungeonName then
-            for i, encounter in ipairs(raid) do
+            for i, encounter in ipairs(InstanceService.GetEncounters(raid)) do
                 if type(encounter) == "table" and encounter.name == bossName then
                     EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
                     return
@@ -112,11 +164,17 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
         return
     end
 
-    local instanceDungeons = InstanceService.GetDungeons()
+    -- Reached on every kill through TriggerDefeatNotification, normally after
+    -- MarkEncounterDefeatedInInstanceData has already set the flag and notified,
+    -- so the tracker is told only when this actually changes something.
+    local changed = false
+
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
-            for i, encounter in ipairs(dungeon) do
+            for i, encounter in ipairs(InstanceService.GetEncounters(dungeon)) do
                 if type(encounter) == "table" and encounter.name == bossName then
+                    if encounter.defeated ~= 1 then changed = true end
                     encounter.defeated = 1
                 end
             end
@@ -124,16 +182,21 @@ function EncounterObjective.MarkEncounterAsDefeated(dungeonName, bossName)
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
-            for i, encounter in ipairs(raid) do
+            for i, encounter in ipairs(InstanceService.GetEncounters(raid)) do
                 if type(encounter) == "table" and encounter.name == bossName then
+                    if encounter.defeated ~= 1 then changed = true end
                     encounter.defeated = 1
                 end
             end
             break
         end
+    end
+
+    if changed then
+        DungeonTrackerService.NotifyChanged()
     end
 end
 
@@ -156,31 +219,48 @@ local function TriggerDefeatNotification(encounterName)
     return true
 end
 
-local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
-    local instanceDungeons = InstanceService.GetDungeons()
+--[[
+    quiet is for bulk marking (AGC_MarkInstanceDefeated): the record is the same,
+    but no kill is announced to the tracker, so seven bosses do not all animate at
+    once. A boss that was already marked is not announced either, which is what
+    stops ENCOUNTER_END, BOSS_KILL and the combat log announcing one kill three
+    times.
+]]
+local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName, quiet)
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == dungeonName then
-            for i = 1, #dungeon do
-                local enc = dungeon[i]
+            for _, enc in ipairs(InstanceService.GetEncounters(dungeon)) do
                 if type(enc) == "table" and enc.name == encounterName then
+                    local fresh = enc.defeated ~= 1
                     enc.defeated = 1
                     ProgressService.MarkDefeated(dungeon.name, enc)
+                    DungeonTrackerService.RecordKill(dungeon.name, enc.name)
+                    if fresh and not quiet then
+                        DungeonTrackerService.NoteKill(dungeon.name, enc.name)
+                    end
                     DebugPrint("Marked defeated in dungeon data:", encounterName)
+                    DungeonTrackerService.NotifyChanged()
                     return true
                 end
             end
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == dungeonName then
-            for i = 1, #raid do
-                local enc = raid[i]
+            for _, enc in ipairs(InstanceService.GetEncounters(raid)) do
                 if type(enc) == "table" and enc.name == encounterName then
+                    local fresh = enc.defeated ~= 1
                     enc.defeated = 1
                     ProgressService.MarkDefeated(raid.name, enc)
+                    DungeonTrackerService.RecordKill(raid.name, enc.name)
+                    if fresh and not quiet then
+                        DungeonTrackerService.NoteKill(raid.name, enc.name)
+                    end
                     DebugPrint("Marked defeated in raid data:", encounterName)
+                    DungeonTrackerService.NotifyChanged()
                     return true
                 end
             end
@@ -188,6 +268,23 @@ local function MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
     end
 
     return false
+end
+
+--[[
+    What every detection path does once it has matched a boss: record the kill (the
+    flag, saved progress, the run split and the tracker redraw), flag the journal for
+    a refresh, then the toast and sound.
+
+    Only the toast is debounced, inside TriggerDefeatNotification. The record is
+    not: marking twice is harmless and RecordKill keeps the first split.
+
+    Returns whether the boss was found in the data and whether the toast fired.
+]]
+local function HandleKill(dungeonName, encounterName)
+    local marked = MarkEncounterDefeatedInInstanceData(dungeonName, encounterName)
+    _G.AdventureGuideClassic_UI_Encounters_Refresh = true
+    local notified = TriggerDefeatNotification(encounterName)
+    return marked, notified
 end
 
 local function OnEncounterEnd(encounterID, encounterName, difficultyID, groupSize, success)
@@ -208,9 +305,7 @@ local function OnEncounterEnd(encounterID, encounterName, difficultyID, groupSiz
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     end
 end
 
@@ -229,9 +324,7 @@ local function OnBossKill(encounterID, encounterName)
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     end
 end
 
@@ -249,11 +342,11 @@ local function OnUnitDied(destGUID, destName)
 
     DebugPrint("UNIT_DIED:", destName, "NPC ID:", npcId or "nil", "Instance:", dungeonName)
 
-    local npcLookup = BuildNpcLookup(dungeonName)
+    local npcLookup, byNpcId = BuildNpcLookup(dungeonName)
     local encounter = nil
 
-    if npcId and npcLookup[npcId] then
-        encounter = npcLookup[npcId]
+    if npcId and byNpcId[npcId] then
+        encounter = byNpcId[npcId]
         DebugPrint("Found by NPC ID:", encounter.name)
     elseif destName and npcLookup[destName] then
         encounter = npcLookup[destName]
@@ -261,9 +354,7 @@ local function OnUnitDied(destGUID, destName)
     end
 
     if encounter then
-        MarkEncounterDefeatedInInstanceData(dungeonName, encounter.name)
-        _G.AdventureGuideClassic_UI_Encounters_Refresh = true
-        TriggerDefeatNotification(encounter.name)
+        HandleKill(dungeonName, encounter.name)
     else
         DebugPrint("No encounter match found for:", destName)
     end
@@ -283,7 +374,7 @@ end
 
 local function ResetEncountersForInstance(instanceName)
     local found = false
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         if dungeon.name == instanceName then
             for i = 1, #dungeon do
@@ -297,7 +388,7 @@ local function ResetEncountersForInstance(instanceName)
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         if raid.name == instanceName then
             for i = 1, #raid do
@@ -318,16 +409,26 @@ local function ResetEncountersForInstance(instanceName)
         it back on the next login.
     ]]
     local cleared = ProgressService.ClearInstance(instanceName)
-    if found or cleared then
+    -- A run with nothing killed yet still has a clock to clear.
+    local runCleared = DungeonTrackerService.ClearRun(instanceName)
+    if found or cleared or runCleared then
         _G.AdventureGuideClassic_UI_Encounters_Refresh = true
+        DungeonTrackerService.NotifyChanged()
         DebugPrint("Reset encounters for:", instanceName)
     end
 
     return found or cleared
 end
 
+--[[
+    The same reset an instance-reset message triggers, for the tracker's fresh run
+    on re-entering a cleared dungeon: ticks, saved progress and the run all go, and
+    the tracker redraws. Nothing here announces a kill.
+]]
+EncounterObjective.ResetEncountersForInstance = ResetEncountersForInstance
+
 local function ResetAllEncounters()
-    local instanceDungeons = InstanceService.GetDungeons()
+    local instanceDungeons = InstanceService.GetClientDungeons()
     for _, dungeon in ipairs(instanceDungeons) do
         for i = 1, #dungeon do
             local enc = dungeon[i]
@@ -337,7 +438,7 @@ local function ResetAllEncounters()
         end
     end
 
-    local instanceRaids = InstanceService.GetRaids()
+    local instanceRaids = InstanceService.GetClientRaids()
     for _, raid in ipairs(instanceRaids) do
         for i = 1, #raid do
             local enc = raid[i]
@@ -348,7 +449,9 @@ local function ResetAllEncounters()
     end
 
     ProgressService.ClearAll()
+    DungeonTrackerService.ClearRun(nil)
     _G.AdventureGuideClassic_UI_Encounters_Refresh = true
+    DungeonTrackerService.NotifyChanged()
     DebugPrint("All instance encounters have been reset")
 end
 
@@ -480,6 +583,36 @@ _G.AGC_MarkDefeated = function(instanceName, bossName)
     end
 end
 
+--[[
+    A kill without the fight: the whole sequence a real one runs, toast and sound
+    included, where AGC_MarkDefeated records quietly. The boss is matched the way
+    the detection paths match it, through BuildNpcLookup, so a name they would
+    not find is not found here either.
+
+    The toast is debounced as a real kill's is: the same boss again within
+    DEBOUNCE_TIME is recorded but not announced, which is what keeps the three
+    detection paths from toasting one kill three times. Simulating that is part of
+    the point, so it is left in and said.
+]]
+_G.AGC_SimulateKill = function(instanceName, bossName)
+    if not instanceName or not bossName then
+        print("|cffff9900[AGC]|r Usage: AGC_SimulateKill(\"Instance\", \"Boss\")")
+        return
+    end
+    local encounter = BuildNpcLookup(instanceName)[bossName]
+    if not encounter then
+        print(("|cffff5555[AGC]|r No boss named %s in %s"):format(tostring(bossName), instanceName))
+        return
+    end
+    local _, notified = HandleKill(instanceName, encounter.name)
+    if notified then
+        print(("|cff00ff00[AGC]|r Simulated a kill of %s in %s"):format(encounter.name, instanceName))
+    else
+        print(("|cff00ff00[AGC]|r Simulated a kill of %s in %s; toast debounced (same boss within %ds)")
+            :format(encounter.name, instanceName, DEBOUNCE_TIME))
+    end
+end
+
 _G.AGC_MarkInstanceDefeated = function(instanceName)
     local instance = instanceName and InstanceService.GetInstanceByName(instanceName)
     if not instance then
@@ -487,14 +620,15 @@ _G.AGC_MarkInstanceDefeated = function(instanceName)
         return
     end
     local marked = 0
-    for _, encounter in ipairs(instance) do
-        if encounter.name and MarkEncounterDefeatedInInstanceData(instance.name, encounter.name) then
+    local encounters = InstanceService.GetEncounters(instance)
+    for _, encounter in ipairs(encounters) do
+        if encounter.name and MarkEncounterDefeatedInInstanceData(instance.name, encounter.name, true) then
             marked = marked + 1
         end
     end
     _G.AdventureGuideClassic_UI_Encounters_Refresh = true
     print(("|cff00ff00[AGC]|r Marked %d of %d in %s as defeated")
-        :format(marked, #instance, instance.name))
+        :format(marked, #encounters, instance.name))
 end
 
 --[[
@@ -508,7 +642,7 @@ end
 ]]
 _G.AGC_ResetAllDungeons = function()
     local cleared, skipped = 0, 0
-    for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+    for _, dungeon in ipairs(InstanceService.GetClientDungeons()) do
         if dungeon.name then
             if IsInstanceSaved(dungeon.name) then
                 skipped = skipped + 1

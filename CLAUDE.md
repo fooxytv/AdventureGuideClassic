@@ -109,7 +109,8 @@ claimant is `Spell` or `Ability` — claimed by *something* was not a strong eno
 
 - **An instance table *is* its array of encounters**, and also carries `name`. So
   `for _, encounter in ipairs(instance)` walks the bosses. There is no
-  `instance.encounters`.
+  `instance.encounters`. To walk only the bosses this client has, use
+  `InstanceService.GetEncounters(instance)` (see *Encounter tags*).
 - Loot categories on an encounter: `loot`, `sharedLoot`, `rareLoot`, `veryRareLoot`,
   `extremelyRareLoot`.
 - `AdventureGuideNavigationService.GetEncounterLoot([encounter])` returns **item IDs**
@@ -381,6 +382,7 @@ the same thing:
 | `classic` | Era and SoD, not TBC |
 | `tbc` | TBC only |
 | `forever` | Forever (1.60.x) only |
+| `noforever` | everywhere *except* Forever |
 | `exclusive` | legacy spelling of `sod` |
 | `restricted` | legacy: everywhere *except* SoD |
 
@@ -394,6 +396,36 @@ loot = {
     { id = 27448, filter = "tbc", difficulty = "heroic" },  -- TBC heroic only
 }
 ```
+
+### Encounter tags
+
+A boss (an entry in an instance's array) may carry `filter` too, but **only `forever`
+and `noforever` are read** there: a boss only Forever has, and one Forever removed or
+merged. Any other value, or none, means the boss is on every client that shows the
+instance. Tag rather than delete: Era still needs the boss Forever dropped.
+
+`InstanceService.IsEncounterIncluded(encounter)` is the one decision, and
+`InstanceService.GetEncounters(instance)` is the filtered list. **Walk that, not
+`ipairs(instance)`**, anywhere a boss is shown, counted or detected: the journal list,
+loot, discovery, the tracker, kill detection, map markers, search, suggestions and the
+wishlist all do. The deliberate exceptions are the portrait studio, which needs every
+boss, and resets, where clearing a boss the client cannot see is harmless.
+
+```lua
+{
+    name = "Miner Johnson",
+    filter = "forever",          -- Forever only
+    encounterID = 1234,          -- illustrative; matched by ENCOUNTER_END / BOSS_KILL
+    loot = { { id = 273289, filter = "forever" } },
+},
+```
+
+`optional = true` marks a boss a full clear routinely skips -- summoned, sought out,
+or behind an event (Forever's Jarien and Sothos, Isalien, Gahz'rilla). The dungeon
+tracker does not wait for it: a run ends, and re-entry counts as a fresh run, with it
+still standing. Rare spawns (`classification` containing "Rare") are already treated
+that way. A boss that is neither counts, so leave the tag off anything a clear must
+include: on a boss that should hold the run open it ends the clock early.
 
 ### `side`, for the two faction-locked instances
 
@@ -433,12 +465,15 @@ it to be read.
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
 | `AGC_ToggleDebug()` | encounter-detection debug printing |
 | `AGC_MarkDefeated("Deadmines", "Mr. Smite")` | mark one boss beaten without beating it |
+| `AGC_SimulateKill("The Deadmines", "Mr. Smite")` | everything a real kill does: the mark, the split, the journal refresh, then the toast and sound (debounced like a real kill: the same boss again within 5s is recorded but not toasted) |
 | `AGC_MarkInstanceDefeated("Deadmines")` | mark every boss in an instance |
 | `AGC_ResetInstance("Deadmines")` | clear defeated marks for one instance |
 | `AGC_ResetAllEncounters()` | clear them everywhere, raids included |
 | `AGC_ResetAllDungeons()` | clear every dungeon, leaving instances you are saved to alone |
 | `AGC_SetLeftOff("Hillsbrad Foothills", 32, 3)` | fake the levelling reminder: zone, level, and how many days ago |
 | `AGC_ProgressDump()` | every defeat stored for this character, as `Instance\|Boss` |
+| `AGC_PreviewTracker("The Deadmines")` | show the dungeon tracker for that instance outside it; no argument goes back to the real one |
+| `AGC_StartTrackerRun()` | start the tracker's run clock for the current or previewed instance without a pull; `AGC_MarkDefeated` then records split times |
 | `AGC_Wishlist()` | print the wishlist |
 | `AGC_CheckEquipped()` | re-run the equipped-item wishlist sweep |
 | `AGC_ModelDump()` | what the model preset asks for next to what the model reports back |

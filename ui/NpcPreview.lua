@@ -157,7 +157,7 @@ local READ_INTERVAL = 2
 
 local function SelectedInstanceNpcs()
 	local list = {}
-	for _, encounter in ipairs(AdventureGuideNavigationService.GetInstance() or {}) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(AdventureGuideNavigationService.GetInstance())) do
 		for _, npc in ipairs(encounter.npcs or {}) do
 			list[#list + 1] = { npc = npc, key = encounter.encounterID, name = encounter.name }
 		end

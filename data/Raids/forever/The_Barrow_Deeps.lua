@@ -12,5 +12,147 @@ InstanceService.AddRaid({
 	splash = 527422,
 	seasonFilter = "forever",
 	groupSize = 10,
-	overview = "Encounter and loot details for this instance are not yet available. They will be added as Forever's dungeons and raids are documented.",
+	overview = "A raid found only on Forever, with 8 bosses. Loot comes from community-recorded drops and may be incomplete.",
+	{
+		name = "Chillhowl",
+		defeated = 0,
+		encounterID = 3491,
+		loot = {
+			{ id = 278555, filter = "forever" }, -- Deepscar Knucklebreaker
+			{ id = 278607, filter = "forever" }, -- Auroral Epaulets
+			{ id = 278611, filter = "forever" }, -- Legguards of Bitter Cold
+			{ id = 278615, filter = "forever" }, -- Crown of the Hollow Queen
+			{ id = 278616, filter = "forever" }, -- Winterhide Cinch
+			{ id = 278656, filter = "forever" }, -- Snowrunners
+			{ id = 278657, filter = "forever" }, -- Deepwell Armguards
+			{ id = 278666, filter = "forever" }, -- Crystalstring Hornbow
+			{ id = 279493, filter = "forever" }, -- Chillhowl's Dominion
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259867 },
+	},
+	{
+		name = "Elder Tangleclaw",
+		defeated = 0,
+		encounterID = 3486,
+		loot = {
+			{ id = 278668, filter = "forever" }, -- The Tangleclaw
+			{ id = 278669, filter = "forever" }, -- Blackmaw Chopper
+			{ id = 278947, filter = "forever" }, -- Hands of the Ancestors
+			{ id = 278958, filter = "forever" }, -- Greatbear Legguards
+			{ id = 278959, filter = "forever" }, -- Skyhowl Spaulder
+			{ id = 278960, filter = "forever" }, -- Crown of the Blackmaw
+			{ id = 278961, filter = "forever" }, -- Earthshaker Sabatons
+			{ id = 278962, filter = "forever" }, -- Omenfur Pelt
+			{ id = 278963, filter = "forever" }, -- Totem of Elders
+			{ id = 279497, filter = "forever" }, -- Warbelt of the Wildlord
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259904 },
+	},
+	{
+		name = "Khalith the Dreadspinner",
+		defeated = 0,
+		encounterID = 3489,
+		loot = {
+			{ id = 278659, filter = "forever" }, -- Webwoven Sash
+			{ id = 278660, filter = "forever" }, -- Twin Fang Mantle
+			{ id = 278664, filter = "forever" }, -- Gallowsbough
+			{ id = 278934, filter = "forever" }, -- Dreadspun Legwraps
+			{ id = 278935, filter = "forever" }, -- Scarletfang Vest
+			{ id = 278936, filter = "forever" }, -- Mask of the Dreadmother
+			{ id = 278938, filter = "forever" }, -- Venomclasp Gauntlets
+			{ id = 278939, filter = "forever" }, -- The Hanging Thread
+			{ id = 278942, filter = "forever" }, -- Gravesilk Mantle
+			{ id = 279496, filter = "forever" }, -- Broodweaver's Sabatons
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259902 },
+	},
+	{
+		name = "Well of Sorrow",
+		defeated = 0,
+		encounterID = 3483,
+		loot = {
+			{ id = 278661, filter = "forever" }, -- Hexcalibur
+			{ id = 278667, filter = "forever" }, -- Sorrow's Reflection
+			{ id = 278927, filter = "forever" }, -- Purified Loop
+			{ id = 278928, filter = "forever" }, -- Manaflow Bracers
+			{ id = 278929, filter = "forever" }, -- Moonmist Mask
+			{ id = 278930, filter = "forever" }, -- Stillwater Striders
+			{ id = 278931, filter = "forever" }, -- Breastplate of the Drowned Moon
+			{ id = 278932, filter = "forever" }, -- Undertow Legplates
+			{ id = 278933, filter = "forever" }, -- Riptide Pendant
+			{ id = 279495, filter = "forever" }, -- Leggings of Overwhelming Power
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259866 },
+	},
+	{
+		name = "Amethrax",
+		defeated = 0,
+		encounterID = 3484,
+		loot = {
+			{ id = 278614, filter = "forever" }, -- Strataspike
+			{ id = 278658, filter = "forever" }, -- Crystalline Rampart
+			{ id = 278662, filter = "forever" }, -- Garb of Endless Gleam
+			{ id = 278663, filter = "forever" }, -- Cabochon-Stitched Leggings
+			{ id = 278914, filter = "forever" }, -- Crystalheart Skullcap
+			{ id = 278918, filter = "forever" }, -- Gemcutter's Grips
+			{ id = 278919, filter = "forever" }, -- Pulsewalker Boots
+			{ id = 278920, filter = "forever" }, -- Talusguard Legplates
+			{ id = 278921, filter = "forever" }, -- Ring of Violet Diamonds
+			{ id = 279494, filter = "forever" }, -- Vambraces of Echoing Stone
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259907 },
+	},
+	{
+		name = "Del'lynar Songwood",
+		defeated = 0,
+		encounterID = 3487,
+		loot = {}, -- no loot data yet
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259911 },
+	},
+	{
+		name = "Ravus and Darlissa",
+		defeated = 0,
+		encounterID = 3485,
+		loot = {}, -- no loot data yet
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259905 },
+	},
+	{
+		name = "Sonya Darkhallow",
+		defeated = 0,
+		encounterID = 3490,
+		loot = {}, -- no loot data yet
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259912 },
+	},
 })

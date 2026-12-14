@@ -10,5 +10,8 @@ CLAUDE.local.md
 .lua/
 .luarocks/
 
+# Downloads and reports from tools/forever_loot_tool.py.
+tools/.cache/
+
 # Left behind by importing ci/tests/smoke_test.py from a throwaway script.
 __pycache__/
