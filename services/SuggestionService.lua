@@ -82,6 +82,25 @@ local UPGRADE_WEIGHT = 1
 local UPGRADE_CAP = 4
 
 --[[
+	Which instances have their upgrades counted at all.
+
+	Counting reads every drop's item level, and for an item the client has not
+	cached that read is a request to the server, so counting every instance on a
+	first open asked about several hundred items at once. Only content the player
+	could sensibly run is worth the question: inside the band or within three levels
+	of it, which at the cap is the raids and the cap dungeons. An instance with no
+	band -- Forever's own -- is counted at the cap only, which is where its unknown
+	position puts it. Anything else scores no upgrades and asks about nothing.
+]]
+local UPGRADE_NEAR = 3
+
+local function WorthCountingUpgrades(instance, playerLevel)
+	local distance = LevelDistance(instance, playerLevel)
+	if distance then return distance <= UPGRADE_NEAR end
+	return playerLevel >= Compat.GetMaxPlayerLevel()
+end
+
+--[[
 	Items still wanted, by the instance they were taken from.
 
 	Keyed on the instance *name*, because that is all a wishlist entry stores.
@@ -231,9 +250,10 @@ function SuggestionService.GetRanked()
 			score = score - math.min(wanted, WANTED_CAP) * WANTED_WEIGHT
 			local quests, questSample = OutstandingQuests(instance, playerLevel)
 			score = score - math.min(quests, QUEST_CAP) * QUEST_WEIGHT
-			-- Zero on a client with no item-level API, so the term drops out there.
+			-- Zero on a client with no item-level API, so the term drops out there,
+			-- and zero without asking for anything far outside the band.
 			local upgrades, upgradeItem = 0, nil
-			if UpgradeService then
+			if UpgradeService and WorthCountingUpgrades(instance, playerLevel) then
 				upgrades, upgradeItem = UpgradeService.CountForInstance(instance)
 			end
 			score = score - math.min(upgrades, UPGRADE_CAP) * UPGRADE_WEIGHT

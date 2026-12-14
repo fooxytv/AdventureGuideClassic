@@ -2758,6 +2758,26 @@ PROBE = """
     end
 
     --[[
+        The level cap, which "at the cap" means everywhere on the Suggested Content
+        page. The client's answer on the Classic line, the flavour's on Forever (whose
+        mainline-derived answer is unverified) and when pretending; the flavour's too
+        when the client has no API.
+    ]]
+    do
+        local apiWas = _G.GetMaxPlayerLevel
+        local parts = { tostring(Compat.GetMaxPlayerLevel()) }
+        _G.GetMaxPlayerLevel = function() return 62 end
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        _G.GetMaxPlayerLevel = nil
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        _G.GetMaxPlayerLevel = apiWas
+        Compat.SetPretend("tbc")
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        Compat.ClearPretend()
+        out.maxPlayerLevel = table.concat(parts, ",")
+    end
+
+    --[[
         Upgrades for you. The stub's item table is filled for this block and
         emptied after it, so every assertion before it ran against a client that
         knows no items -- which is also the page as it was before upgrades existed.
@@ -3104,17 +3124,196 @@ PROBE = """
             WishlistService.ClearAll()
             first.levelRange = { 28, 32 }
 
+            -- A raid far out of band is not even counted -- counting would ask the
+            -- server about every item it drops -- so it cannot climb on upgrades.
             reset()
             local raidMade = makeUpgrades(raid, 50)
             local raidEntry, raidRank = entryFor(raid)
             _, firstRank = entryFor(first)
             out.upgradeRaidStaysOutOfBand = (raidMade > 0 and raidEntry
-                and raidEntry.upgrades == raidMade and firstRank < raidRank) and 1 or 0
+                and raidEntry.upgrades == 0 and firstRank < raidRank) and 1 or 0
+
+            -- Three levels outside the band still counts; four does not.
+            reset()
+            makeUpgrades(second, 1)
+            second.levelRange = { 33, 36 }
+            local nearEntry = entryFor(second)
+            second.levelRange = { 34, 36 }
+            UpgradeService.Invalidate()
+            local farEntry = entryFor(second)
+            out.upgradeNearBandOnly = tostring(nearEntry and nearEntry.upgrades) .. ","
+                .. tostring(farEntry and farEntry.upgrades)
+
+            -- No range at all (Forever's own instances): counted only at the cap.
+            second.levelRange = nil
+            UpgradeService.Invalidate()
+            local unknownLow = entryFor(second)
+            as("WARRIOR", Compat.GetMaxPlayerLevel())
+            local unknownCap = entryFor(second)
+            out.upgradeUnknownRangeAtCapOnly = tostring(unknownLow and unknownLow.upgrades) .. ","
+                .. tostring(unknownCap and unknownCap.upgrades)
+            as("WARRIOR", 30)
+            second.levelRange = { 28, 32 }
 
             for _, inst in ipairs({ first, second, raid }) do
                 inst.minLevel, inst.levelRange, inst.side = was[inst][1], was[inst][2], was[inst][3]
             end
             _G.AGC_TEST_COMPLETED_QUESTS = {}
+        end
+
+        --[[
+            How many items a first open of the page asks the server about.
+
+            The worst first open there is: every item every instance drops is gear
+            anyone can wear (a neck) and none of it is cached, so each item-level
+            read is a request. Counted as distinct ids reaching GetItemInfo or the
+            item-level calls. The ceiling is UpgradeService's in-flight budget, 20:
+            a first GetRanked may ask about at most that many, and only for
+            instances in or near the band -- never one far outside it.
+
+            Then the refresh: the server answers each request, but with nothing
+            usable (the item stays uncached), which is the case that would redraw
+            for ever if an answer could re-trigger the same request. Each round
+            answers what was asked and runs the timers as the page would. It must
+            settle -- a round with no redraw and nothing new asked -- within one
+            round per budget's worth of items, plus two. Then the same with a
+            server that never answers at all, where time passing must free the
+            budget instead.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            ProgressService.ClearAll()
+            local BUDGET = 20
+            local looked = {}
+            local function counting(fn)
+                if not fn then return nil end
+                return function(id, ...)
+                    if id then looked[tonumber(id) or id] = true end
+                    return fn(id, ...)
+                end
+            end
+            local saved = { GetItemInfo = _G.GetItemInfo,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo,
+                cGetItemInfo = C_Item.GetItemInfo,
+                cDetailed = C_Item.GetDetailedItemLevelInfo, GetTime = _G.GetTime }
+            _G.GetItemInfo = counting(saved.GetItemInfo)
+            _G.GetDetailedItemLevelInfo = counting(saved.GetDetailedItemLevelInfo)
+            C_Item.GetItemInfo = counting(saved.cGetItemInfo)
+            C_Item.GetDetailedItemLevelInfo = counting(saved.cDetailed)
+            setmetatable(ITEMS, { __index = function(_, id)
+                if type(id) ~= "number" then return nil end
+                return { equipLoc = "INVTYPE_NECK", classID = 4, subclassID = 0,
+                    ilvl = 30, minLevel = 1, uncached = true }
+            end })
+
+            local function lootIds(inst)
+                local ids = {}
+                for _, encounter in ipairs(InstanceService.GetEncounters(inst)) do
+                    local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, inst.name)
+                    for _, key in ipairs({ "loot", "sharedLoot", "rareLoot", "veryRareLoot",
+                            "extremelyRareLoot" }) do
+                        for _, id in ipairs(loot[key] or {}) do ids[id] = true end
+                    end
+                end
+                return ids
+            end
+            -- The instances the rule allows, worked out here rather than asked of the
+            -- service: in or within three levels of the band, or no band at the cap.
+            local function allowed(level)
+                local ids, total = {}, 0
+                for _, entry in ipairs(SuggestionService.GetRanked()) do
+                    local range, near = entry.instance.levelRange, false
+                    if range then
+                        near = level >= range[1] - 3 and level <= range[2] + 3
+                    else
+                        near = level >= Compat.GetMaxPlayerLevel()
+                    end
+                    if near then
+                        for id in pairs(lootIds(entry.instance)) do
+                            if not ids[id] then ids[id] = true total = total + 1 end
+                        end
+                    end
+                end
+                return ids, total
+            end
+            local function count(set)
+                local n = 0
+                for _ in pairs(set) do n = n + 1 end
+                return n
+            end
+            local function firstOpen(class, level)
+                as(class, level)
+                local allowedIds, candidates = allowed(level)
+                -- allowed() ran GetRanked too: forget it and start cold.
+                UpgradeService.ResetRequests()
+                UpgradeService.Invalidate()
+                looked = {}
+                SuggestionService.GetRanked()
+                local strays = 0
+                for id in pairs(looked) do
+                    if not allowedIds[id] then strays = strays + 1 end
+                end
+                return count(looked), strays, candidates
+            end
+
+            local lowN, lowStrays, lowCandidates = firstOpen("MAGE", 20)
+            local capN, capStrays, capCandidates = firstOpen("WARRIOR", Compat.GetMaxPlayerLevel())
+            out.upgradeLookupsLow = (lowN > 0 and lowN <= BUDGET) and 1 or 0
+            out.upgradeLookupsCap = (capN > 0 and capN <= BUDGET) and 1 or 0
+            out.upgradeLookupsStayInBand = lowStrays + capStrays
+            out.upgradeLookupNumbers = ("low %d of %d, cap %d of %d"):format(
+                lowN, lowCandidates, capN, capCandidates)
+
+            -- Answers that leave the item unknown: settles, one wave per budget.
+            local active, redraws = true, 0
+            UpgradeService.RegisterChangeListener(function()
+                if active then
+                    redraws = redraws + 1
+                    SuggestionService.GetRanked()
+                end
+            end)
+            local answered = {}
+            local function settle(answer, maxRounds)
+                for round = 1, maxRounds do
+                    local before, fresh = redraws, 0
+                    for id in pairs(looked) do
+                        if not answered[id] then
+                            answered[id] = true
+                            fresh = fresh + 1
+                            if answer then
+                                _G.__FireEvent("GET_ITEM_INFO_RECEIVED", id, true)
+                            end
+                        end
+                    end
+                    if not answer then
+                        local now = _G.GetTime() + 60
+                        _G.GetTime = function() return now end
+                    end
+                    _G.__RunTimers()
+                    if fresh == 0 and redraws == before then return round end
+                end
+                return -1
+            end
+            local maxRounds = math.ceil(capCandidates / BUDGET) + 2
+            local rounds = settle(true, maxRounds)
+            out.upgradeRefreshSettles = (rounds > 0 and count(looked) == capCandidates) and 1 or 0
+
+            UpgradeService.ResetRequests()
+            UpgradeService.Invalidate()
+            looked, answered = {}, {}
+            SuggestionService.GetRanked()
+            rounds = settle(false, maxRounds)
+            out.upgradeSilentServerSettles = (rounds > 0 and count(looked) == capCandidates) and 1 or 0
+            active = false
+
+            setmetatable(ITEMS, nil)
+            _G.GetItemInfo = saved.GetItemInfo
+            _G.GetDetailedItemLevelInfo = saved.GetDetailedItemLevelInfo
+            C_Item.GetItemInfo = saved.cGetItemInfo
+            C_Item.GetDetailedItemLevelInfo = saved.cDetailed
+            _G.GetTime = saved.GetTime
+            UpgradeService.ResetRequests()
         end
 
         reset()
@@ -3404,6 +3603,16 @@ UPGRADE_EXPECTED = {
     "upgradeEntryFields": 1,
     "upgradeWishlistOutweighs": 1,
     "upgradeRaidStaysOutOfBand": 1,
+    # 3 levels outside the band counts, 4 does not; no band counts only at the cap.
+    "upgradeNearBandOnly": "1,0",
+    "upgradeUnknownRangeAtCapOnly": "0,1",
+    # A cold first GetRanked asks about at most 20 items (the in-flight budget), at
+    # level 20 and at the cap, and none from an instance far outside the band.
+    "upgradeLookupsLow": 1,
+    "upgradeLookupsCap": 1,
+    "upgradeLookupsStayInBand": 0,
+    "upgradeRefreshSettles": 1,
+    "upgradeSilentServerSettles": 1,
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -4185,6 +4394,18 @@ EXPECTED = {
         "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
 }
+
+# Compat.GetMaxPlayerLevel: as the client stands, with the API answering 62, with
+# no API, and pretending to be TBC. Forever ignores the API's answer.
+MAX_PLAYER_LEVEL = {
+    "era": "60,62,60,70",
+    "sod": "60,62,60,70",
+    "tbc": "70,62,70,70",
+    "forever": "60,60,60,70",
+    "forever_old": "60,60,60,70",
+}
+for _client, _expected in EXPECTED.items():
+    _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
 
 
 def main():

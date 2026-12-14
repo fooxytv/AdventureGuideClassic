@@ -510,3 +510,22 @@ function Compat.GetPlayerLevel()
 	if pretendLevel then return pretendLevel end
 	return (UnitLevel and UnitLevel("player")) or 1
 end
+
+--[[
+	The level cap, for "at the cap" on the Suggested Content page.
+
+	The client's own GetMaxPlayerLevel on the Classic line, where its meaning is
+	settled. Not on Forever: that client is mainline-derived and what its copy of the
+	API answers has not been checked, while its cap is known to be vanilla's. Not
+	while pretending either, because the pretend client's cap is the point. The
+	flavour's cap stands in for all of those and for a client with no API.
+]]
+local MAX_LEVEL_BY_FLAVOR = { era = 60, forever = 60, tbc = 70, wrath = 80, cata = 85 }
+
+function Compat.GetMaxPlayerLevel()
+	if not Compat.pretending and Compat.isClassicLine and _G.GetMaxPlayerLevel then
+		local level = _G.GetMaxPlayerLevel()
+		if type(level) == "number" and level > 0 then return level end
+	end
+	return MAX_LEVEL_BY_FLAVOR[Compat.flavor] or 60
+end

@@ -86,9 +86,33 @@ local LOOT_KEYS = { "loot", "sharedLoot", "rareLoot", "veryRareLoot", "extremely
 
 local verdicts = { }
 local counts = { }
-local pending = { }
 local signature
 local listeners = { }
+
+--[[
+	Asking the server, kept to a trickle.
+
+	Reading an uncached item's level is a request to the server, and a first open of
+	Suggested Content at the cap reaches hundreds of items. So at most REQUEST_BUDGET
+	requests are out at once; an item past that waits its turn, reported as not
+	known yet, and is asked about once earlier answers free the budget. A request
+	not answered within REQUEST_TIMEOUT seconds is given up on, so a server that
+	never answers cannot hold the budget for ever.
+
+	An item's answer refreshes the page once, never twice. Without that, an item the
+	server answers while still giving no item level would be asked about again on the
+	redraw, answered again, and redraw again, for as long as the page is open.
+
+	None of this is cleared by Invalidate: it is about the client's item cache, which
+	does not change when the character does.
+]]
+local REQUEST_BUDGET = 20
+local REQUEST_TIMEOUT = 10
+local GAVE_UP = "gave up"
+
+local asked = { }      -- itemID -> GetTime() of the request, while unanswered
+local settled = { }    -- itemID -> true once answered or found cached; GAVE_UP if timed out
+local notified = { }   -- itemID -> true once its answer has refreshed the page
 
 local function PlayerClass()
 	return select(2, UnitClass("player"))
@@ -118,8 +142,14 @@ end
 function UpgradeService.Invalidate()
 	verdicts = { }
 	counts = { }
-	pending = { }
 	signature = nil
+end
+
+-- Forget every request made, as a fresh login would. For tests.
+function UpgradeService.ResetRequests()
+	asked = { }
+	settled = { }
+	notified = { }
 end
 
 local function CheckSignature()
@@ -142,17 +172,66 @@ end
 	so redrawing on each would redraw dozens of times for one change.
 ]]
 local changeScheduled = false
+local retryScheduled = false
+
+local function Changed()
+	UpgradeService.Invalidate()
+	for _, listener in ipairs(listeners) do
+		listener()
+	end
+end
 
 local function ScheduleChanged()
 	if changeScheduled then return end
 	changeScheduled = true
 	C_Timer.After(0.5, function()
 		changeScheduled = false
-		UpgradeService.Invalidate()
-		for _, listener in ipairs(listeners) do
-			listener()
-		end
+		Changed()
 	end)
+end
+
+-- Requests still out, giving up on any older than the timeout.
+local function InFlight()
+	local now, count = GetTime(), 0
+	for itemID, at in pairs(asked) do
+		if now - at > REQUEST_TIMEOUT then
+			asked[itemID] = nil
+			settled[itemID] = GAVE_UP
+		else
+			count = count + 1
+		end
+	end
+	return count
+end
+
+--[[
+	An item's level and required level, within the request budget. The third return
+	is true when the item was not read at all because the budget is spent; a retry
+	is then queued, so the items left waiting are reached even if no answer ever
+	comes. `free` is for what the character is wearing: a handful of items, nearly
+	always cached, that every verdict needs.
+]]
+local function ReadItem(itemID, free)
+	if settled[itemID] == GAVE_UP then return nil, nil end
+	if not (settled[itemID] or asked[itemID] or free) and InFlight() >= REQUEST_BUDGET then
+		if not retryScheduled then
+			retryScheduled = true
+			C_Timer.After(REQUEST_TIMEOUT, function()
+				retryScheduled = false
+				Changed()
+			end)
+		end
+		return nil, nil, true
+	end
+	local level = Compat.GetItemLevel(itemID)
+	local required = Compat.GetItemRequiredLevel(itemID)
+	if level and (required or free) then
+		asked[itemID] = nil
+		settled[itemID] = true
+	elseif not settled[itemID] and not asked[itemID] then
+		asked[itemID] = GetTime()
+	end
+	return level, required
 end
 
 --[[
@@ -162,11 +241,8 @@ end
 local function Worn(slot)
 	local itemID = GetInventoryItemID("player", slot)
 	if not itemID then return 0, nil end
-	local level = Compat.GetItemLevel(itemID)
-	if not level then
-		pending[itemID] = true
-		return nil, nil
-	end
+	local level = ReadItem(itemID, true)
+	if not level then return nil, nil end
 	return level, (Compat.GetEquipLoc(itemID))
 end
 
@@ -249,12 +325,9 @@ local function Judge(itemID)
 	local class, level = PlayerClass(), PlayerLevel()
 	if not CanUse(item, class, level) then return false, "not for this class or level" end
 
-	local itemLevel = Compat.GetItemLevel(itemID)
-	local required = Compat.GetItemRequiredLevel(itemID)
-	if not itemLevel or not required then
-		pending[itemID] = true
-		return false, "not cached yet"
-	end
+	local itemLevel, required, waiting = ReadItem(itemID)
+	if waiting then return false, "waiting its turn to be asked for" end
+	if not itemLevel or not required then return false, "not cached yet" end
 	if required > level then return false, ("needs level %d"):format(required) end
 
 	local baseline, why = Baseline(equipLoc, class, level)
@@ -330,15 +403,21 @@ end
 	that changes a count without the character doing anything, so it is the one that
 	has to be listened for or the page would sit at zero. Both item events, for the
 	reason ui/Loot.lua gives: which one a client raises is not something to guess.
+
+	Only an answer to a request of ours counts, and only once per item (see the
+	budget above). A failed answer still frees the budget, so it refreshes too: the
+	items waiting their turn are asked about on the redraw.
 ]]
 local eventFrame = CreateFrame("Frame")
 Compat.RegisterEvents(eventFrame, "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
 	"GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT")
-eventFrame:SetScript("OnEvent", function(_, event, itemID, success)
+eventFrame:SetScript("OnEvent", function(_, event, itemID)
 	if event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_DATA_LOAD_RESULT" then
-		if not (itemID and pending[itemID]) then return end
-		pending[itemID] = nil
-		if success == false then return end
+		if not itemID or notified[itemID] then return end
+		if not (asked[itemID] or settled[itemID] == GAVE_UP) then return end
+		notified[itemID] = true
+		asked[itemID] = nil
+		settled[itemID] = true
 	end
 	ScheduleChanged()
 end)

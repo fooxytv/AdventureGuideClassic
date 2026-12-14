@@ -123,6 +123,12 @@ function _G.__SetClient(name)
 		return client.version, client.build, "Oct 2026", client.toc
 	end
 
+	-- The level cap: 70 on TBC, 60 everywhere else here. Present on every client,
+	-- Forever included; Compat reads it only on the Classic line.
+	_G.GetMaxPlayerLevel = function()
+		return client.tocFlavor == "tbc" and 70 or 60
+	end
+
 	-- C_Seasons is a Classic-line namespace and is simply absent on Forever, where
 	-- reaching it unguarded is a hard error rather than a nil result. Leaving it nil
 	-- is the whole point: it is what Compat.GetActiveSeason exists to survive.

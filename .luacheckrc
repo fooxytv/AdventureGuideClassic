@@ -167,6 +167,9 @@ read_globals = {
     -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
     -- on every client.
     "GetItemIcon", "QUESTION_MARK_ICON",
+    -- The level cap, read through _G inside Compat.GetMaxPlayerLevel, which has a
+    -- per-flavour fallback, so it does not have to exist on every client.
+    "GetMaxPlayerLevel",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",
     "ITEM_QUALITY_COLORS", "RAID_CLASS_COLORS",
