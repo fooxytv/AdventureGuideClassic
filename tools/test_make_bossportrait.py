@@ -1021,6 +1021,24 @@ DATA = (
     '}\n').replace("\n", "\r\n")
 
 
+class PlaceholderBossesTest(unittest.TestCase):
+    def test_a_boss_with_no_portrait_line_needs_art_too(self):
+        # Hyjal Summit's bosses carry no portrait at all and show the journal's
+        # default, so the worklist must name them alongside the placeholder.
+        bare = ('\t{\r\n\t\tname = "Bare Boss",\r\n\t\tdefeated = 0,\r\n'
+                '\t\tencounterID = 9999,\r\n\t\tloot = {},\r\n\t},\r\n}\r\n')
+        text = DATA[:DATA.rindex("}\r\n")] + bare
+        with tempfile.TemporaryDirectory() as root:
+            folder = os.path.join(root, "data", "Raids", "forever")
+            os.makedirs(folder)
+            with open(os.path.join(folder, "Maw.lua"), "w", newline="",
+                      encoding="utf-8") as fh:
+                fh.write(text)
+            with mock.patch.object(mb, "AG_ROOT", root):
+                found = [boss for _, _, boss in mb.placeholder_bosses()]
+        self.assertEqual(found, ["Tidemistress Ca'zass", "Bare Boss"])
+
+
 def saved_variables(bosses):
     """A SavedVariables file logging a magenta and a green shot per (id, boss)."""
     rows, seq = [], 0

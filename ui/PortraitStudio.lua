@@ -156,9 +156,10 @@ local function SuggestedDisplay(boss)
 	return nil
 end
 
--- Still on the placeholder: the one test for "needs art" everywhere in here.
+-- Still on the placeholder, or with no portrait at all (the journal then draws
+-- its default): the one test for "needs art" everywhere in here.
 local function NeedsArt(encounter)
-	return encounter.portrait == PLACEHOLDER_PORTRAIT
+	return encounter.portrait == nil or encounter.portrait == PLACEHOLDER_PORTRAIT
 end
 
 --[[

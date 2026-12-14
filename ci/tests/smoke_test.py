@@ -2801,7 +2801,10 @@ PROBE = """
         local P = 521744
         local alpha = { name = "Alpha", seasonFilter = "forever",
             { name = "A1", encounterID = 1, portrait = P },
-            { name = "A2", encounterID = 2, portrait = 12345 } }
+            { name = "A2", encounterID = 2, portrait = 12345 },
+            -- No portrait at all: the journal draws its default, so it needs art
+            -- just as much as the placeholder does.
+            { name = "A3", encounterID = 6 } }
         local beta = { name = "Beta", seasonFilter = "all",
             { name = "B1", encounterID = 3, portrait = "Interface/x" } }
         local gamma = { name = "Gamma", seasonFilter = "exclusive",
@@ -2854,6 +2857,16 @@ PROBE = """
         end
         out.studioBlackfathom = GroupOf(dungeonsTab, "Blackfathom Deeps") .. "/"
             .. GroupOf(raidsTab, "Blackfathom Deeps")
+
+        -- Hyjal Summit's bosses carry no portrait field at all, which used to
+        -- count them as done: not N/N, and listed under Missing only.
+        local hyjal = "none"
+        for _, row in ipairs(browse.InstanceRows(raidsTab, true)) do
+            if row.instance and row.instance.name == "Hyjal Summit" then
+                hyjal = (row.done < row.total) and "missing" or "done"
+            end
+        end
+        out.studioHyjalMissing = hyjal
     else
         out.studioRowsAll = "no PortraitStudio component"
     end
@@ -3044,10 +3057,11 @@ FOREVER_RAIDS_PRESENT = {
 # A trailing * marks a boss still on the placeholder.
 STUDIO_EXPECTED = {
     "studioRowsAll": "[Classic],Beta 1/1,[Season of Discovery],Gamma 0/1,"
-                     "[Forever],Aardvark 1/1,Alpha 1/2",
-    "studioRowsMissing": "[Season of Discovery],Gamma 0/1,[Forever],Alpha 1/2",
-    "studioWorkAll": "B1,G1*,Z1,A1*,A2",
-    "studioWorkMissing": "G1*,A1*",
+                     "[Forever],Aardvark 1/1,Alpha 1/3",
+    "studioRowsMissing": "[Season of Discovery],Gamma 0/1,[Forever],Alpha 1/3",
+    "studioWorkAll": "B1,G1*,Z1,A1*,A2,A3*",
+    "studioWorkMissing": "G1*,A1*,A3*",
+    "studioHyjalMissing": "missing",
     "studioTabsCoverAll": 1,
     "studioCountsAgree": 1,
     "studioBlackfathom": "Classic/Season of Discovery",

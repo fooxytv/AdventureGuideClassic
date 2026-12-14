@@ -691,7 +691,8 @@ def read_text(path):
 
 
 def placeholder_bosses():
-    """Every encounter still carrying the placeholder, in file order."""
+    """Every encounter still carrying the placeholder, or no portrait line at
+    all (the journal then draws its default), in file order."""
     found = []
     pattern = os.path.join(AG_ROOT, "data", "*", "*", "*.lua")
     for path in sorted(glob.glob(pattern)):
@@ -701,7 +702,7 @@ def placeholder_bosses():
             continue
         for match in ENCOUNTER_RE.finditer(text):
             portrait = PORTRAIT_RE.search(match.group(2))
-            if portrait and portrait.group(1).strip() == PLACEHOLDER:
+            if not portrait or portrait.group(1).strip() == PLACEHOLDER:
                 found.append((path, instance.group(1), match.group(1)))
     return found
 
@@ -717,7 +718,7 @@ def cmd_worklist(args):
             print("    %s.png" % boss)
         else:
             print("    %-28s -> images/UIEJBoss%s.png" % (boss, art_key(boss)))
-    print("\n%d bosses still on the placeholder." % len(found))
+    print("\n%d bosses still on the placeholder or with no portrait." % len(found))
     if not args.names:
         print("`worklist --names` prints just the filenames to shoot, one per line.")
 
@@ -2128,7 +2129,7 @@ def main():
                         "can be counted -- 242,0,242 for magenta, 0,242,0 for green")
     c.set_defaults(func=cmd_check)
 
-    w = sub.add_parser("worklist", help="bosses still carrying the placeholder")
+    w = sub.add_parser("worklist", help="bosses on the placeholder or with no portrait")
     w.add_argument("--names", action="store_true",
                    help="print just the filenames to shoot, one per line")
     w.set_defaults(func=cmd_worklist)
