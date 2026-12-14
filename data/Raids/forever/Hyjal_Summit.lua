@@ -12,7 +12,7 @@ InstanceService.AddRaid({
 	splash = 527422,
 	seasonFilter = "forever",
 	groupSize = 20,
-	overview = "Encounter and loot details for this instance are not yet available. They will be added as Forever's dungeons and raids are documented.",
+	overview = "A raid found only on Forever, with 13 bosses. Loot comes from community-recorded drops and may be incomplete.",
 	{
 		name = "Bandalar",
 		defeated = 0,
