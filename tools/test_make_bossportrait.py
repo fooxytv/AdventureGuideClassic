@@ -852,6 +852,152 @@ class CandidatesTest(unittest.TestCase):
         self.assertNotIn("top", mb.clipped_sides(alpha))
 
 
+def figure_crop(h, crown=8, centre=60):
+    """The 2:1 crop of figure() `h` tall that puts its crown at row `crown` of
+    the 64 and its middle (x 400) at column `centre` of the 128."""
+    y0 = int(round(FIGURE_HEAD_TOP - crown * h / float(mb.HEIGHT)))
+    x0 = int(round(400 - centre * h / float(mb.HEIGHT)))
+    return (x0, y0, x0 + 2 * h, y0 + h)
+
+
+def guide_from(shot, crop):
+    """A retail-style guide: `crop` of `shot` at 128x64, with no shadow, as
+    retail ships its portraits."""
+    return shot.crop(crop).resize((mb.WIDTH, mb.HEIGHT), Image.LANCZOS)
+
+
+class GuideMetricsTest(unittest.TestCase):
+    def test_a_bust_is_cut_by_the_bottom_edge(self):
+        im = portrait((20, 6, 100, 64))
+        g = mb.guide_metrics(im)
+        self.assertEqual(g["top"], 6)
+        self.assertGreaterEqual(g["crown"], 6)
+        self.assertLessEqual(g["crown"], 8)
+        self.assertTrue(g["cut"])
+        self.assertEqual(g["crown_to_cut"], mb.HEIGHT - g["crown"])
+        self.assertEqual((g["left"], g["right"], g["bottom"]), (20, 100, 64))
+        self.assertAlmostEqual(g["mass_x"], 60, delta=0.5)
+        self.assertAlmostEqual(g["coverage"], mb.measure(im)["coverage"])
+
+    def test_a_full_body_standing_clear_of_the_edge_is_not_cut(self):
+        g = mb.guide_metrics(portrait((40, 10, 80, 50)))
+        self.assertFalse(g["cut"])
+        self.assertIsNone(g["crown_to_cut"])
+        self.assertEqual(g["bottom"], 50)
+        self.assertEqual(g["body_rows"], 50 - g["crown"])
+
+    def test_a_bottom_two_short_of_the_edge_is_still_cut(self):
+        # retail's own portraits stop a row or two short, as the standard allows
+        self.assertTrue(mb.guide_metrics(portrait((20, 6, 100, 62)))["cut"])
+
+    def test_centre_of_mass_is_not_pulled_by_a_thin_weapon(self):
+        im = portrait((30, 6, 90, 64))
+        ImageDraw.Draw(im).rectangle((90, 30, 127, 31), fill=(90, 90, 90, 255))
+        g = mb.guide_metrics(im)
+        self.assertGreater(g["centre_x"], 70)        # the bbox follows the spear
+        self.assertAlmostEqual(g["mass_x"], 61, delta=2)
+
+    def test_faint_pixels_do_not_count_and_empty_is_none(self):
+        im = portrait((20, 6, 100, 64))
+        im.putpixel((2, 1), (0, 0, 0, 100))
+        self.assertEqual(mb.guide_metrics(im)["top"], 6)
+        self.assertIsNone(mb.guide_metrics(Image.new("RGBA", (128, 64), (0, 0, 0, 0))))
+
+
+class LikeFramingTest(unittest.TestCase):
+    def rendered(self, shot, crop):
+        return mb.guide_metrics(guide_from(shot, crop))
+
+    def test_recovers_the_guides_framing_of_the_same_model(self):
+        shot = figure()
+        alpha = shot.getchannel("A")
+        for h in (420, 640):
+            guide = guide_from(shot, figure_crop(h))
+            want = mb.guide_metrics(guide)
+            crop = mb.like_crop(alpha, guide)
+            self.assertAlmostEqual(crop[3] - crop[1], h, delta=0.03 * h)
+            self.assertEqual(crop[2] - crop[0], 2 * (crop[3] - crop[1]))
+            got = self.rendered(shot, crop)
+            self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+            self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=1.5)
+
+    def test_a_tighter_guide_gives_a_tighter_cut(self):
+        shot = figure()
+        alpha = shot.getchannel("A")
+        tight = mb.like_crop(alpha, guide_from(shot, figure_crop(420)))
+        loose = mb.like_crop(alpha, guide_from(shot, figure_crop(640)))
+        self.assertLess(tight[3] - tight[1], loose[3] - loose[1])
+
+    def test_follows_the_guides_crown_and_centre(self):
+        shot = figure()
+        guide = guide_from(shot, figure_crop(500, crown=20, centre=48))
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertAlmostEqual(got["crown"], 20, delta=1)
+        self.assertAlmostEqual(got["mass_x"], mb.guide_metrics(guide)["mass_x"], delta=1.5)
+
+    def test_a_full_body_guide_frames_the_whole_creature(self):
+        # feet at row 56 of 64: the guide is not cut, so neither is the result
+        shot = figure()
+        guide = guide_from(shot, figure_crop(1100, crown=4))
+        want = mb.guide_metrics(guide)
+        self.assertFalse(want["cut"])
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertFalse(got["cut"])
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["bottom"], want["bottom"], delta=1)
+
+    def test_a_different_shape_still_gets_the_guides_crown_and_centre(self):
+        # The trade-off: a guide of another build cannot be matched everywhere.
+        # The crown and the middle always are; the scale is the best overlap.
+        shot = figure()
+        other = bust_figure(shoulders=200)
+        crop = (1920 - 300, BUST_HEAD_TOP - 30, 1920 + 300, BUST_HEAD_TOP + 270)
+        guide = guide_from(other, crop)
+        want = mb.guide_metrics(guide)
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=2)
+        self.assertTrue(got["cut"])
+
+    def test_arms_out_against_arms_down_is_framed_no_wider_than_the_guide(self):
+        # Plunder against retail's Ancient Stone Keeper: one model, arms held
+        # out in our shot and hanging in theirs. Overlap alone ran to a crop of
+        # the face, where arms span the frame like retail's broad shoulders.
+        shot = figure()
+        # half as wide again as the chest: some crop down the legs is narrow enough
+        ImageDraw.Draw(shot).rectangle((100, 480, 699, 540), fill=(120, 90, 60, 255))
+        guide = guide_from(figure(), figure_crop(640))
+        want = mb.guide_metrics(guide)
+        got = self.rendered(shot, mb.like_crop(shot.getchannel("A"), guide))
+        self.assertLessEqual(got["width"], want["width"] + mb.LIKE_WIDTH_SLACK)
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertTrue(got["cut"])
+
+    def test_no_creature_or_empty_guide_gives_none(self):
+        empty = Image.new("RGBA", (800, 1200), (0, 0, 0, 0))
+        guide = guide_from(figure(), figure_crop(500))
+        self.assertIsNone(mb.like_crop(empty.getchannel("A"), guide))
+        self.assertIsNone(mb.like_crop(figure().getchannel("A"),
+                                       Image.new("RGBA", (128, 64), (0, 0, 0, 0))))
+
+    def test_build_like_frames_the_shot_as_the_guide(self):
+        shot = figure()
+        guide = guide_from(shot, figure_crop(500))
+        with tempfile.TemporaryDirectory() as tmp:
+            source = os.path.join(tmp, "shot.png")
+            guide_path = os.path.join(tmp, "UI-EJ-BOSS-Guide.png")
+            Image.alpha_composite(Image.new("RGBA", shot.size, mb.MAGENTA + (255,)),
+                                  shot).convert("RGB").save(source)
+            guide.save(guide_path)
+            out, note = mb.build(source, shadow=False, like=guide_path)
+        self.assertIn("UI-EJ-BOSS-Guide", note)
+        want, got = mb.guide_metrics(guide), mb.guide_metrics(out)
+        self.assertEqual(out.size, (mb.WIDTH, mb.HEIGHT))
+        self.assertAlmostEqual(got["crown"], want["crown"], delta=1)
+        self.assertAlmostEqual(got["mass_x"], want["mass_x"], delta=1.5)
+        self.assertAlmostEqual(got["coverage"], want["coverage"], delta=4)
+
+
 # Two bosses in one Forever-style data file, CRLF as the real ones are. The
 # first still carries the placeholder; the second already has art.
 DATA = (

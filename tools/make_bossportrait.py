@@ -300,7 +300,12 @@ def parse_crop(text):
 
 
 def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
-          erode_px=None, shadow=True, crop=None):
+          erode_px=None, shadow=True, crop=None, like=None):
+    """(128x64 portrait, note) from `source`.
+
+    `like` is a retail portrait to frame the cut by instead of standing the
+    whole model on the bottom edge at `target_height`; see like_crop.
+    """
     im = open_any(source)
     key = None
     if crop:
@@ -333,18 +338,25 @@ def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
     box = im.split()[3].getbbox()
     if not box:
         sys.exit("nothing left after removing the background -- lower --tolerance")
-    model = im.crop(box)
+    if like:
+        # Framed as the retail portrait frames the same model: see like_crop.
+        crop = like_crop(im.getchannel("A"), open_any(like))
+        if crop is None:
+            sys.exit("%s has nothing in it to frame by" % like)
+        out = im.crop(crop).resize((WIDTH, HEIGHT), Image.LANCZOS)
+        note += ", framed like %s" % os.path.splitext(os.path.basename(like))[0]
+    else:
+        model = im.crop(box)
+        scale = target_height / model.height
+        if model.width * scale > WIDTH:
+            scale = WIDTH / model.width
+        model = model.resize((max(1, round(model.width * scale)),
+                              max(1, round(model.height * scale))), Image.LANCZOS)
 
-    scale = target_height / model.height
-    if model.width * scale > WIDTH:
-        scale = WIDTH / model.width
-    model = model.resize((max(1, round(model.width * scale)),
-                          max(1, round(model.height * scale))), Image.LANCZOS)
-
-    out = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-    x = round(centre_x - model.width / 2)
-    x = max(0, min(WIDTH - model.width, x))
-    out.alpha_composite(model, (x, HEIGHT - model.height))
+        out = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+        x = round(centre_x - model.width / 2)
+        x = max(0, min(WIDTH - model.width, x))
+        out.alpha_composite(model, (x, HEIGHT - model.height))
     if shadow:
         out = add_shadow(out)
         note += ", with shadow"
@@ -1483,6 +1495,150 @@ def candidates(rgba):
             return {}
         out[variant] = render_candidate(rgba, crop)
     return out
+
+
+# Framing a cut like a retail portrait.
+#
+# Forever mostly reuses creature models that retail already drew a journal
+# portrait of -- Plunder is the model of retail's Ancient Stone Keeper -- and
+# that portrait is the framing to copy: where the crown sits, where the middle
+# sits, and how much of the creature the bottom edge leaves in. Retail's
+# portraits carry no shadow, so they are measured as they are and the shadow
+# goes on afterwards, as for any other cut.
+
+# A guide's bottom this close to the edge is a cut, not feet: retail's own
+# portraits stop a row or two short, which is why the standard's "bottom" is 62.
+CUT_SLACK = 2
+
+# The scales like_crop tries, as steps of this share of the crop's height; the
+# best is then refined in steps a tenth the size. 2% of a 64-row frame is about
+# a row, which is all the precision there is to want.
+LIKE_STEP = 0.02
+
+# The smallest crop like_crop tries, as a share of the one that cuts at the
+# feet: at a tenth the creature's head alone overfills the frame.
+LIKE_MIN_SHARE = 0.1
+
+# How many columns wider than the guide a framing may draw the creature. The
+# overlap alone is fooled by a pose: Plunder holds his arms out where retail's
+# Ancient Stone Keeper (the same model) hangs them, and the best overlap was a
+# crop of his face, arms spanning the whole frame as the Keeper's shoulders
+# span retail's. Asking for no more width than retail drew rules those out.
+LIKE_WIDTH_SLACK = 2
+
+
+def _mass_x(solid, box):
+    """The solid pixels' mean column within `box`, in `solid`'s own columns."""
+    band = solid.crop(box)
+    columns = list(pixels(band.resize((band.width, 1), Image.BOX)))
+    total = float(sum(columns))
+    if not total:
+        return (box[0] + box[2]) / 2.0
+    return box[0] + sum((x + 0.5) * v for x, v in enumerate(columns)) / total
+
+
+def guide_metrics(im):
+    """What defines a portrait's framing, or None when there is nothing in it.
+
+    `measure`'s numbers (top, bottom, left, width, centre_x, coverage) and:
+
+    - `right`, the bbox's right edge;
+    - `crown`, head_top's crown: the first row wide enough to be a head, so a
+      horn or an ear tip does not set the frame;
+    - `mass_x`, the mean column of the solid pixels: the middle a weapon or
+      an outstretched arm does not drag sideways, as it does the bbox's;
+    - `cut`, whether the bottom edge cuts the creature (a bust) rather than
+      it standing clear of it (a whole body);
+    - `crown_to_cut`, the rows from the crown to the bottom edge for a bust,
+      None for a whole body; `body_rows`, crown to the bottom of the creature.
+    """
+    alpha = im.getchannel("A")
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    m = measure(im)
+    crown = head_top(alpha)
+    crown = box[1] if crown is None else crown
+    cut = box[3] >= im.height - CUT_SLACK
+    m.update(right=box[2], crown=crown, mass_x=_mass_x(solid, box), cut=cut,
+             crown_to_cut=im.height - crown if cut else None,
+             body_rows=box[3] - crown)
+    return m
+
+
+def like_crop(alpha, guide):
+    """(x0, y0, x1, y1) of the 2:1 crop of a shot framing the creature as the
+    128x64 `guide` frames its own, or None if either is empty.
+
+    The crown always lands on the guide's crown row and the middle (mass_x) on
+    the guide's. The scale is what has to be found: a bust is cut off by the
+    bottom edge, so the guide alone does not say how much of the creature its
+    `crown_to_cut` rows are. Each scale from a crop cut at the creature's feet
+    down to LIKE_MIN_SHARE of that is tried, and the one whose silhouette
+    overlaps the guide's most (intersection over union, solid pixels) wins,
+    among those drawing it no wider than the guide (LIKE_WIDTH_SLACK); only if
+    none is that narrow is every scale in the running. For the same model in
+    the same pose that is the guide's own framing.
+
+    The trade-off, when the proportions differ -- another pose, arms out where
+    retail's hang, a bigger weapon: crown and middle still match exactly, but
+    no scale matches everywhere. The width rule then decides: a creature
+    spread wider than retail's comes out smaller than retail's (cut lower down
+    the body), and the overlap settles the rest. A guide that stands clear
+    of the bottom edge is matched without a search: crown to feet takes the
+    guide's crown-to-bottom rows.
+    """
+    g = guide_metrics(guide)
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if g is None or not box:
+        return None
+    top = head_top(alpha)
+    top = box[1] if top is None else top
+    height = box[3] - top
+    guide_solid = _solid(guide.getchannel("A")).resize((WIDTH, HEIGHT))
+
+    def frame(h):
+        h = max(2, int(round(h)))
+        y0 = int(round(top - g["crown"] * h / float(HEIGHT)))
+        band = solid.crop((0, max(0, y0), solid.width,
+                           min(solid.height, y0 + h))).getbbox()
+        if band:
+            middle = _mass_x(solid, (band[0], max(0, y0) + band[1],
+                                     band[2], max(0, y0) + band[3]))
+        else:
+            middle = (box[0] + box[2]) / 2.0
+        # 2h shot pixels across 128 columns: h/64 of them to a column.
+        x0 = int(round(middle - g["mass_x"] * h / float(HEIGHT)))
+        return (x0, y0, x0 + 2 * h, y0 + h)
+
+    if not g["cut"]:
+        return frame(height * HEIGHT / float(max(1, g["body_rows"])))
+
+    def overlap(crop):
+        """(intersection over union with the guide, whether no wider than it)."""
+        shown = _solid(alpha.crop(crop).resize((WIDTH, HEIGHT), Image.BILINEAR))
+        both = ImageChops.multiply(shown, guide_solid).histogram()[255]
+        either = ImageChops.lighter(shown, guide_solid).histogram()[255]
+        box = shown.getbbox()
+        narrow = bool(box) and box[2] - box[0] <= g["width"] + LIKE_WIDTH_SLACK
+        return (both / float(either) if either else 0.0), narrow
+
+    def best(heights):
+        scored = [overlap(frame(h)) + (h,) for h in heights]
+        fits = [s for s in scored if s[1]] or scored
+        return max((iou, -h, h) for iou, _, h in fits)[2]
+
+    longest = height * HEIGHT / float(g["crown_to_cut"])
+    heights, h = [], longest
+    while h >= max(2, longest * LIKE_MIN_SHARE):
+        heights.append(h)
+        h *= 1 - LIKE_STEP
+    found = best(heights)
+    fine = LIKE_STEP / 10
+    found = best([found * (1 + fine * k) for k in range(-10, 11)])
+    return frame(found)
 
 
 # Picking, the contact sheet and wiring.
