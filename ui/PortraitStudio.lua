@@ -543,6 +543,15 @@ local function UpdateGuide()
 	local entry, loaded
 	if PortraitGuide then
 		entry, loaded = PortraitGuide.SetEncounter(boss and boss.encounterID)
+		-- The retail portrait is drawn inside the box, and the box starts hidden:
+		-- left like that, a boss with a guide showed only its bare model. So a
+		-- guide that is on and has something to draw brings the box with it.
+		-- Unticking Guide is how to keep both away.
+		if entry and loaded ~= false and PortraitGuide.IsEnabled()
+			and not guide:IsShown() then
+			guide:Show()
+			if studio.guideButton then studio.guideButton:SetText("Box on") end
+		end
 	end
 	guide.matchLabel:SetText(GuideLabel(entry, loaded,
 		PortraitGuide ~= nil and PortraitGuide.IsEnabled()))
