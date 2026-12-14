@@ -3053,6 +3053,40 @@ PROBE = """
                 .. "|" .. (notified > 0 and 1 or 0)
         end
 
+        --[[
+            An answer for one item re-judges that item and keeps every settled
+            verdict: the warm item is not looked at again after the cold one's data
+            arrives. Changing equipment does re-judge everything. Looks are counted
+            at Compat.GetEquipLoc, the first thing a verdict reads.
+        ]]
+        do
+            reset()
+            as("WARRIOR", 60)
+            local warm = armour(990410, "INVTYPE_HEAD", PLATE, 40)
+            local cold = armour(990411, "INVTYPE_LEGS", PLATE, 40, { uncached = true })
+            UpgradeService.IsUpgrade(warm)
+            UpgradeService.IsUpgrade(cold)
+            ITEMS[cold].uncached = nil
+            _G.__FireEvent("GET_ITEM_INFO_RECEIVED", cold, true)
+            _G.__RunTimers()
+            local looks = {}
+            local getWas = Compat.GetEquipLoc
+            Compat.GetEquipLoc = function(id, ...)
+                looks[id] = (looks[id] or 0) + 1
+                return getWas(id, ...)
+            end
+            local w = UpgradeService.IsUpgrade(warm) and 1 or 0
+            local c = UpgradeService.IsUpgrade(cold) and 1 or 0
+            local afterAnswer = { looks[warm] or 0, (looks[cold] or 0) > 0 and 1 or 0 }
+            looks = {}
+            _G.__FireEvent("PLAYER_EQUIPMENT_CHANGED", 1, true)
+            _G.__RunTimers()
+            UpgradeService.IsUpgrade(warm)
+            Compat.GetEquipLoc = getWas
+            out.upgradeKeepsSettledVerdicts = ("%d,%d|%d,%d|%d"):format(w, c,
+                afterAnswer[1], afterAnswer[2], (looks[warm] or 0) > 0 and 1 or 0)
+        end
+
         -- An instance's count and its best upgrade, and the loot filter's say.
         local probeInstance = {
             name = "Upgrade Halls",
@@ -4000,6 +4034,9 @@ UPGRADE_EXPECTED = {
         " H:thrown=0,xbow=1 Hb:thrown=0,gun=1"
     ),
     "upgradeUncached": "0,0|1,1|1",
+    # both upgrades | after the cold item's answer: warm not looked at again, cold
+    # re-judged | after an equipment change: warm re-judged
+    "upgradeKeepsSettledVerdicts": "1,1|0,1|1",
     "upgradeCount": "2:990502",
     "upgradeHonoursFilter": 0,
     "upgradeDebugHelper": 1,

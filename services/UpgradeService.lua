@@ -213,26 +213,50 @@ function UpgradeService.RegisterChangeListener(listener)
 end
 
 --[[
-	Drop the counts and tell the page, once, shortly after the last of a burst.
+	Drop what is stale and tell the page, once, shortly after the last of a burst.
 	Equipping fires one event per slot and a cold cache answers one item at a time,
 	so redrawing on each would redraw dozens of times for one change.
+
+	How much is stale depends on what happened. Equipment or level changes every
+	verdict. Item data arriving changes only the verdicts of the items that arrived,
+	plus the pending ones -- an item that was waiting its turn to be asked, or one
+	whose worn counterpart was not cached -- since the answer may be what they were
+	waiting for. Every settled verdict is kept, so a wave of answers does not make
+	the page re-judge hundreds of items it already had answers for. The counts are
+	always dropped; rebuilding them from kept verdicts is cheap.
 ]]
 local changeScheduled = false
 local retryScheduled = false
+local fullChange = false
+local arrived = { }
 
-local function Changed()
-	UpgradeService.Invalidate()
+local function Changed(full)
+	if full then
+		UpgradeService.Invalidate()
+	else
+		for itemID in pairs(arrived) do
+			verdicts[itemID] = nil
+		end
+		for itemID, verdict in pairs(verdicts) do
+			if verdict.pending then verdicts[itemID] = nil end
+		end
+		counts = { }
+	end
+	arrived = { }
 	for _, listener in ipairs(listeners) do
 		listener()
 	end
 end
 
-local function ScheduleChanged()
+local function ScheduleChanged(full)
+	if full then fullChange = true end
 	if changeScheduled then return end
 	changeScheduled = true
 	C_Timer.After(0.5, function()
 		changeScheduled = false
-		Changed()
+		local wasFull = fullChange
+		fullChange = false
+		Changed(wasFull)
 	end)
 end
 
@@ -422,11 +446,24 @@ local function Judge(itemID)
 	return true, ("item level %d over %d"):format(itemLevel, baseline), itemLevel - baseline
 end
 
+--[[
+	The reasons that are about item data not being here yet rather than about the
+	item. A verdict with one of these is pending: it is judged again whenever any
+	item's data arrives, where a settled verdict is kept (see Changed).
+]]
+local PENDING_REASONS = {
+	["waiting its turn to be asked for"] = true,
+	["not cached yet"] = true,
+	["the worn item is not cached yet"] = true,
+	["the worn weapon is not cached yet"] = true,
+}
+
 local function Verdict(itemID)
 	local cached = verdicts[itemID]
 	if not cached then
 		local isUpgrade, reason, margin = Judge(itemID)
-		cached = { isUpgrade = isUpgrade, reason = reason, margin = margin or 0 }
+		cached = { isUpgrade = isUpgrade, reason = reason, margin = margin or 0,
+			pending = PENDING_REASONS[reason] == true }
 		verdicts[itemID] = cached
 	end
 	return cached
@@ -502,8 +539,12 @@ eventFrame:SetScript("OnEvent", function(_, event, itemID)
 		notified[itemID] = true
 		asked[itemID] = nil
 		settled[itemID] = true
+		arrived[itemID] = true
+		ScheduleChanged(false)
+		return
 	end
-	ScheduleChanged()
+	-- Equipment or level: every verdict depends on those.
+	ScheduleChanged(true)
 end)
 
 -- The pinned filter reads the wishlist, so a wishlist change can change a verdict.
