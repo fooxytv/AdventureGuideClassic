@@ -209,6 +209,60 @@ function Compat.GetItemIcon(itemID)
 end
 
 --[[
+	An item's level, or nil when the client cannot say.
+
+	Which item-level call each client carries is not settled -- /agcprobe reports it --
+	so every candidate is tried in turn: GetDetailedItemLevelInfo from C_Item and as a
+	global, then the fourth return of GetItemInfo, C_Item first. nil both for an item
+	the client has not cached yet and for a client with none of these, so a caller
+	treats "unknown" as unknown rather than as zero.
+]]
+function Compat.GetItemLevel(item)
+	if not item then return nil end
+
+	local detailed = (C_Item and C_Item.GetDetailedItemLevelInfo) or _G.GetDetailedItemLevelInfo
+	if detailed then
+		local level = detailed(item)
+		if level and level > 0 then return level end
+	end
+
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if getInfo then
+		local _, _, _, level = getInfo(item)
+		if level and level > 0 then return level end
+	end
+
+	return nil
+end
+
+--[[
+	The level a character needs to equip an item: GetItemInfo's fifth return, C_Item
+	first. nil until the item is cached, like the item level beside it.
+]]
+function Compat.GetItemRequiredLevel(item)
+	if not item then return nil end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if not getInfo then return nil end
+	local name, _, _, _, minLevel = getInfo(item)
+	if not name then return nil end
+	return minLevel or 0
+end
+
+--[[
+	Where an item goes and what kind it is: equipLoc ("INVTYPE_HEAD"), classID and
+	subclassID, from GetItemInfoInstant -- static client data, so it answers for an
+	item the client has never seen. C_Item's first, then the global. nil when neither
+	exists or the item is unknown.
+]]
+function Compat.GetEquipLoc(item)
+	if not item then return nil end
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+	if not instant then return nil end
+	local _, _, _, equipLoc, _, classID, subclassID = instant(item)
+	return equipLoc, classID, subclassID
+end
+
+--[[
 	The spell's own description text, which is what the Abilities tab falls back to
 	when an ability carries no written body.
 

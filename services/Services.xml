@@ -23,6 +23,7 @@
     <Script file="services/QuestService.lua" />
     <Script file="services/TierTokenService.lua" />
     <Script file="services/LootFilterService.lua" />
+    <Script file="services/UpgradeService.lua" />
     <Script file="services/CreatureModelService.lua" />
     <Script file="services/ModelPresetService.lua" />
     <Script file="services/LeatrixMapsService.lua" />

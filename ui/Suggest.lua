@@ -242,6 +242,14 @@ local function Describe(suggestion)
 	elseif quests > 1 then
 		lines[#lines + 1] = ("%d quests here are still open."):format(quests)
 	end
+	-- Each further reason is a line of its own, after the ones above, so a dungeon
+	-- with several reasons reads as one card rather than several.
+	local upgrades = suggestion.upgrades or 0
+	if upgrades == 1 then
+		lines[#lines + 1] = "An upgrade for you drops here."
+	elseif upgrades > 1 then
+		lines[#lines + 1] = ("%d upgrades for you drop here."):format(upgrades)
+	end
 	return table.concat(lines, "\n")
 end
 
@@ -383,10 +391,11 @@ local function RewardOnLeave()
 end
 
 --[[
-	The reward corner: the one wishlist item that pulled this instance up.
+	The reward corner: the one wishlist item that pulled this instance up, or else
+	its best upgrade.
 
-	Shown only for a wishlist suggestion, because on any other kind the ring would
-	be making a promise the ranking never made.
+	Shown only when one of those is there, because otherwise the ring would be
+	making a promise the ranking never made.
 ]]
 local function BuildReward(pane)
 	pane.reward = CreateFrame("Frame", nil, pane)
@@ -516,7 +525,37 @@ local function ShowBadge(pane, badge)
 	pane.reward.itemLink = badge.itemLink
 	pane.reward.tooltipTitle = badge.title
 	pane.reward.tooltipLines = badge.lines
+	-- Only the big pane labels its ring, and the label says why the item is there.
+	if pane.reward.label then
+		pane.reward.label:SetText(badge.label or "Still wanted")
+	end
 	pane.reward:Show()
+end
+
+--[[
+	What an instance's ring holds: the wishlist item if one pulled it up, since the
+	player chose that, otherwise the best upgrade. Nothing for any other entry, so the
+	ring never makes a promise the ranking did not.
+]]
+local function InstanceBadge(entry)
+	local item = entry.kind == "wishlist" and entry.wantedItem
+	if item then
+		return {
+			icon = Compat.GetItemIcon(item.itemID),
+			itemLink = item.itemLink,
+			label = "Still wanted",
+		}
+	end
+	if entry.upgradeItem then
+		return {
+			icon = Compat.GetItemIcon(entry.upgradeItem),
+			-- A bare item string is enough for SetHyperlink, and is all a cold
+			-- cache can offer.
+			itemLink = "item:" .. entry.upgradeItem,
+			label = "Upgrade",
+		}
+	end
+	return nil
 end
 
 local function FillPane(pane, entry)
@@ -541,11 +580,7 @@ local function FillPane(pane, entry)
 	pane.description:SetText(Describe(entry))
 	pane.button:SetText(ButtonLabel(entry))
 	pane.button:Show()
-	local item = entry.kind == "wishlist" and entry.wantedItem
-	ShowBadge(pane, item and {
-		icon = Compat.GetItemIcon(item.itemID),
-		itemLink = item.itemLink,
-	} or nil)
+	ShowBadge(pane, InstanceBadge(entry))
 end
 
 local function Step(by)
@@ -668,6 +703,12 @@ function component.Init(components_)
 		slot, which is why this registers rather than assigns.
 	]]
 	WishlistService.RegisterChangeListener(function()
+		if suggest:IsShown() then component.Refresh() end
+	end)
+
+	-- Upgrades change with what is worn and fill in as item data arrives, so the
+	-- panes follow them for the same reason.
+	UpgradeService.RegisterChangeListener(function()
 		if suggest:IsShown() then component.Refresh() end
 	end)
 

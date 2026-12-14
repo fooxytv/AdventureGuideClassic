@@ -102,6 +102,15 @@ local function MaxArmorFor(class, level)
 end
 
 --[[
+	The armour subclass a class should be wearing at a level: the heaviest it can,
+	so plate for a level-40 Warrior and mail below that. UpgradeService holds armour
+	pieces to it, so a Warrior is never told a cloth robe is an upgrade.
+]]
+function LootFilterService.GetMaxArmor(classToken, playerLevel)
+	return MaxArmorFor(classToken, playerLevel)
+end
+
+--[[
 	Unknown is not the same as unusable. An item whose class or subclass we cannot
 	read, or one of a kind no rule here covers, passes -- colouring a row red on a
 	guess is worse than leaving it plain.

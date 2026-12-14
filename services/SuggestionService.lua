@@ -73,6 +73,15 @@ local QUEST_WEIGHT = 2
 local QUEST_CAP = 4
 
 --[[
+	Drops that would be an upgrade, the weakest pull of all: inferred from item level
+	rather than chosen, so one wishlist item outweighs three of them. Capped like the
+	rest, and low enough that a raid the player is far below cannot use upgrades to
+	jump the dungeon they belong in -- four levels' worth at most.
+]]
+local UPGRADE_WEIGHT = 1
+local UPGRADE_CAP = 4
+
+--[[
 	Items still wanted, by the instance they were taken from.
 
 	Keyed on the instance *name*, because that is all a wishlist entry stores.
@@ -222,6 +231,12 @@ function SuggestionService.GetRanked()
 			score = score - math.min(wanted, WANTED_CAP) * WANTED_WEIGHT
 			local quests, questSample = OutstandingQuests(instance, playerLevel)
 			score = score - math.min(quests, QUEST_CAP) * QUEST_WEIGHT
+			-- Zero on a client with no item-level API, so the term drops out there.
+			local upgrades, upgradeItem = 0, nil
+			if UpgradeService then
+				upgrades, upgradeItem = UpgradeService.CountForInstance(instance)
+			end
+			score = score - math.min(upgrades, UPGRADE_CAP) * UPGRADE_WEIGHT
 			table.insert(ranked, {
 				instance = instance,
 				name = instance.name,
@@ -231,6 +246,8 @@ function SuggestionService.GetRanked()
 				wantedItem = samples[instance.name],
 				quests = quests,
 				questName = questSample and questSample.name,
+				upgrades = upgrades,
+				upgradeItem = upgradeItem,
 				defeated = defeated,
 				total = total,
 				levelRange = instance.levelRange,

@@ -2758,6 +2758,371 @@ PROBE = """
     end
 
     --[[
+        Upgrades for you. The stub's item table is filled for this block and
+        emptied after it, so every assertion before it ran against a client that
+        knows no items -- which is also the page as it was before upgrades existed.
+    ]]
+    do
+        local ITEMS, EQUIPPED = _G.AGC_TEST_ITEMS, _G.AGC_TEST_EQUIPPED
+        local classWas, levelWas = _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL
+        local CLOTH, LEATHER, MAIL, PLATE, SHIELD = 1, 2, 3, 4, 6
+        local LIBRAM, TOTEM = 7, 9
+        local AXE2H, MACE1H, SWORD1H, SWORD2H, STAFF, DAGGER, WAND = 1, 4, 7, 8, 10, 15, 19
+        local function reset()
+            for key in pairs(ITEMS) do ITEMS[key] = nil end
+            for key in pairs(EQUIPPED) do EQUIPPED[key] = nil end
+            UpgradeService.Invalidate()
+        end
+        local function armour(id, equipLoc, subclass, ilvl, extra)
+            ITEMS[id] = { equipLoc = equipLoc, classID = 4, subclassID = subclass,
+                ilvl = ilvl or 30, minLevel = 1 }
+            for key, value in pairs(extra or {}) do ITEMS[id][key] = value end
+            return id
+        end
+        local function weapon(id, equipLoc, subclass, ilvl)
+            ITEMS[id] = { equipLoc = equipLoc, classID = 2, subclassID = subclass,
+                ilvl = ilvl or 30, minLevel = 1 }
+            return id
+        end
+        local function verdict(id)
+            UpgradeService.Invalidate()
+            return UpgradeService.IsUpgrade(id) and 1 or 0
+        end
+        local function as(class, level)
+            _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL = class, level
+            UpgradeService.Invalidate()
+        end
+
+        -- Compat.GetItemLevel and Compat.GetEquipLoc through each path in turn,
+        -- then none: nil, never an error.
+        do
+            reset()
+            armour(990001, "INVTYPE_CHEST", PLATE, 44)
+            local problems = {}
+            local function levelIs(label, want)
+                local got = Compat.GetItemLevel(990001)
+                if got ~= want then
+                    problems[#problems + 1] = label .. "=" .. tostring(got) .. " want " .. tostring(want)
+                end
+            end
+            local function locIs(label, want)
+                local got = Compat.GetEquipLoc(990001)
+                if got ~= want then
+                    problems[#problems + 1] = label .. "=" .. tostring(got) .. " want " .. tostring(want)
+                end
+            end
+            levelIs("native", 44)
+            locIs("native", "INVTYPE_CHEST")
+            local _, nativeClass, nativeSub = Compat.GetEquipLoc(990001)
+            if nativeClass ~= 4 or nativeSub ~= PLATE then problems[#problems + 1] = "nativeClass" end
+            if Compat.GetItemLevel(nil) ~= nil then problems[#problems + 1] = "nilId" end
+            if Compat.GetItemLevel(424242) ~= nil then problems[#problems + 1] = "unknownId" end
+            ITEMS[990001].uncached = true
+            levelIs("uncached", nil)
+            locIs("uncachedStatic", "INVTYPE_CHEST")
+            ITEMS[990001].uncached = nil
+
+            local saved = { C_Item = _G.C_Item, GetItemInfo = _G.GetItemInfo,
+                GetItemInfoInstant = _G.GetItemInfoInstant,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo }
+            local function only(fields, globals)
+                _G.C_Item = fields
+                _G.GetItemInfo = globals.GetItemInfo
+                _G.GetItemInfoInstant = globals.GetItemInfoInstant
+                _G.GetDetailedItemLevelInfo = globals.GetDetailedItemLevelInfo
+            end
+            local function ret(n) return function() return n, false, n end end
+            local function info(n) return function() return "x", "l", 1, n end end
+            only({ GetDetailedItemLevelInfo = ret(71) }, {})
+            levelIs("C_Item.GetDetailedItemLevelInfo", 71)
+            only({}, { GetDetailedItemLevelInfo = ret(72) })
+            levelIs("GetDetailedItemLevelInfo", 72)
+            only({ GetItemInfo = info(73) }, {})
+            levelIs("C_Item.GetItemInfo", 73)
+            only({}, { GetItemInfo = info(74) })
+            levelIs("GetItemInfo", 74)
+            only({}, {})
+            levelIs("none", nil)
+            local function instant() return 990001, "A", "B", "INVTYPE_HEAD", 1, 4, 1 end
+            only({ GetItemInfoInstant = instant }, {})
+            locIs("C_Item.GetItemInfoInstant", "INVTYPE_HEAD")
+            only({}, { GetItemInfoInstant = instant })
+            locIs("GetItemInfoInstant", "INVTYPE_HEAD")
+            only({}, {})
+            locIs("none", nil)
+            only(saved.C_Item, saved)
+            out.upgradeCompatProblems = table.concat(problems, "; ")
+        end
+
+        -- What each class can take, nothing equipped, so only the equip rule speaks.
+        do
+            reset()
+            local plateChest = armour(990101, "INVTYPE_CHEST", PLATE)
+            local mailChest = armour(990102, "INVTYPE_CHEST", MAIL)
+            local clothChest = armour(990103, "INVTYPE_CHEST", CLOTH)
+            local leatherChest = armour(990104, "INVTYPE_CHEST", LEATHER)
+            local clothCloak = armour(990105, "INVTYPE_CLOAK", CLOTH)
+            local shield = armour(990106, "INVTYPE_SHIELD", SHIELD)
+            local libram = armour(990107, "INVTYPE_RELIC", LIBRAM)
+            local totem = armour(990108, "INVTYPE_RELIC", TOTEM)
+            local sword2h = weapon(990109, "INVTYPE_2HWEAPON", SWORD2H)
+            local wand = weapon(990110, "INVTYPE_RANGEDRIGHT", WAND)
+            local staff = weapon(990111, "INVTYPE_2HWEAPON", STAFF)
+            local mace1h = weapon(990112, "INVTYPE_WEAPON", MACE1H)
+            local offDagger = weapon(990113, "INVTYPE_WEAPONOFFHAND", DAGGER)
+            local axe2h = weapon(990114, "INVTYPE_2HWEAPON", AXE2H)
+            local shirt = armour(990115, "INVTYPE_BODY", 0)
+            local function row(label, ids)
+                local parts = {}
+                for _, pair in ipairs(ids) do
+                    parts[#parts + 1] = pair[1] .. "=" .. verdict(pair[2])
+                end
+                return label .. ":" .. table.concat(parts, ",")
+            end
+            local rows = {}
+            as("WARRIOR", 60)
+            rows[#rows + 1] = row("W60", { { "plate", plateChest }, { "mail", mailChest },
+                { "cloth", clothChest }, { "cloak", clothCloak }, { "shield", shield },
+                { "2h", sword2h }, { "wand", wand }, { "shirt", shirt } })
+            as("WARRIOR", 30)
+            rows[#rows + 1] = row("W30", { { "plate", plateChest }, { "mail", mailChest } })
+            as("MAGE", 60)
+            rows[#rows + 1] = row("M60", { { "cloth", clothChest }, { "leather", leatherChest },
+                { "staff", staff }, { "mace", mace1h }, { "shield", shield }, { "wand", wand } })
+            as("PALADIN", 60)
+            rows[#rows + 1] = row("P60", { { "libram", libram }, { "totem", totem },
+                { "staff", staff } })
+            as("ROGUE", 60)
+            rows[#rows + 1] = row("R60", { { "leather", leatherChest }, { "offhand", offDagger },
+                { "axe2h", axe2h } })
+            as("PRIEST", 60)
+            rows[#rows + 1] = row("Pr60", { { "offhand", offDagger } })
+            out.upgradeEquipRules = table.concat(rows, " ")
+        end
+
+        -- Item level against what is worn: higher counts, equal does not; rings and
+        -- trinkets against the lower of the pair; an empty slot is beaten by anything.
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[5] = armour(990201, "INVTYPE_CHEST", PLATE, 50)
+            local same = armour(990202, "INVTYPE_CHEST", PLATE, 50)
+            local better = armour(990203, "INVTYPE_CHEST", PLATE, 51)
+            EQUIPPED[11] = armour(990204, "INVTYPE_FINGER", 0, 60)
+            EQUIPPED[12] = armour(990205, "INVTYPE_FINGER", 0, 40)
+            local midRing = armour(990206, "INVTYPE_FINGER", 0, 50)
+            local lowRing = armour(990207, "INVTYPE_FINGER", 0, 39)
+            EQUIPPED[13] = armour(990208, "INVTYPE_TRINKET", 0, 60)
+            local trinket = armour(990209, "INVTYPE_TRINKET", 0, 10)
+            local tooHigh = armour(990210, "INVTYPE_HEAD", PLATE, 70, { minLevel = 61 })
+            out.upgradeItemLevel = table.concat({
+                verdict(same), verdict(better), verdict(midRing), verdict(lowRing),
+                verdict(trinket), verdict(tooHigh),
+            }, ",")
+        end
+
+        -- Weapons: a two-hander must beat both hands it replaces, a one-hander does
+        -- not count against a worn two-hander, a dual wielder's one-hander is held
+        -- against the weaker hand, and a caster's against the main hand alone.
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[16] = weapon(990301, "INVTYPE_2HWEAPON", SWORD2H, 50)
+            local oneHand = weapon(990302, "INVTYPE_WEAPON", SWORD1H, 60)
+            local twoHand = weapon(990303, "INVTYPE_2HWEAPON", AXE2H, 55)
+            local shieldUp = armour(990304, "INVTYPE_SHIELD", SHIELD, 70)
+            local v1 = { verdict(oneHand), verdict(twoHand), verdict(shieldUp) }
+            EQUIPPED[16] = weapon(990305, "INVTYPE_WEAPON", SWORD1H, 50)
+            EQUIPPED[17] = armour(990306, "INVTYPE_SHIELD", SHIELD, 55)
+            weapon(990307, "INVTYPE_2HWEAPON", AXE2H, 54)
+            weapon(990308, "INVTYPE_2HWEAPON", AXE2H, 56)
+            local v2 = { verdict(990307), verdict(990308) }
+            EQUIPPED[17] = weapon(990309, "INVTYPE_WEAPON", SWORD1H, 40)
+            weapon(990310, "INVTYPE_WEAPON", SWORD1H, 45)
+            local v3 = { verdict(990310) }
+            as("MAGE", 60)
+            EQUIPPED[16] = weapon(990311, "INVTYPE_WEAPON", DAGGER, 50)
+            EQUIPPED[17] = armour(990312, "INVTYPE_HOLDABLE", 0, 40)
+            weapon(990313, "INVTYPE_WEAPON", DAGGER, 45)
+            v3[#v3 + 1] = verdict(990313)
+            out.upgradeWeapons = table.concat(v1, ",") .. "|" .. table.concat(v2, ",")
+                .. "|" .. table.concat(v3, ",")
+        end
+
+        -- Uncached is skipped, not guessed -- the candidate or what is worn -- and
+        -- counts once the data arrives, without anything else having to happen.
+        do
+            reset()
+            as("WARRIOR", 60)
+            local notified = 0
+            UpgradeService.RegisterChangeListener(function() notified = notified + 1 end)
+            local cold = armour(990401, "INVTYPE_HEAD", PLATE, 40, { uncached = true })
+            EQUIPPED[3] = armour(990402, "INVTYPE_SHOULDER", PLATE, 20, { uncached = true })
+            local shoulders = armour(990403, "INVTYPE_SHOULDER", PLATE, 40)
+            local before = { UpgradeService.IsUpgrade(cold) and 1 or 0,
+                UpgradeService.IsUpgrade(shoulders) and 1 or 0 }
+            ITEMS[990401].uncached = nil
+            ITEMS[990402].uncached = nil
+            _G.__FireEvent("GET_ITEM_INFO_RECEIVED", 990401, true)
+            _G.__FireEvent("ITEM_DATA_LOAD_RESULT", 990402, true)
+            _G.__RunTimers()
+            local after = { UpgradeService.IsUpgrade(cold) and 1 or 0,
+                UpgradeService.IsUpgrade(shoulders) and 1 or 0 }
+            out.upgradeUncached = table.concat(before, ",") .. "|" .. table.concat(after, ",")
+                .. "|" .. (notified > 0 and 1 or 0)
+        end
+
+        -- An instance's count and its best upgrade, and the loot filter's say.
+        local probeInstance = {
+            name = "Upgrade Halls",
+            { name = "First Boss", loot = { { id = 990501 }, { id = 990502 } } },
+            { name = "Second Boss", loot = { { id = 990503 }, { id = 990501 } } },
+        }
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[1] = armour(990500, "INVTYPE_HEAD", PLATE, 40)
+            armour(990501, "INVTYPE_HEAD", PLATE, 45)
+            armour(990502, "INVTYPE_HEAD", PLATE, 52)
+            armour(990503, "INVTYPE_HEAD", CLOTH, 60)
+            local count, sample = UpgradeService.CountForInstance(probeInstance)
+            out.upgradeCount = tostring(count) .. ":" .. tostring(sample)
+            LootFilterService.SetClassFilter("MAGE")
+            UpgradeService.Invalidate()
+            out.upgradeHonoursFilter = UpgradeService.CountForInstance(probeInstance)
+            LootFilterService.ClearFilters()
+            UpgradeService.Invalidate()
+
+            -- /run AGC_DebugUpgrades(): one line per item with its reason, then the total.
+            local printWas, printed = _G.print, {}
+            _G.print = function(...)
+                local parts = {}
+                for index = 1, select("#", ...) do parts[#parts + 1] = tostring((select(index, ...))) end
+                printed[#printed + 1] = table.concat(parts, " ")
+            end
+            local instanceWas = AdventureGuideNavigationService.GetInstance()
+            AdventureGuideNavigationService.SetInstance(probeInstance)
+            local debugOk = pcall(_G.AGC_DebugUpgrades)
+            AdventureGuideNavigationService.SetInstance(instanceWas)
+            _G.print = printWas
+            local joined = table.concat(printed, "\\n")
+            out.upgradeDebugHelper = (debugOk and #printed == 4
+                and joined:find("item level 52 over 40", 1, true)
+                and joined:find("not for this class or level", 1, true)
+                and joined:find("2 upgrade", 1, true)) and 1 or 0
+
+            -- No item level anywhere: nothing counts, rather than everything.
+            local saved = { C_Item = _G.C_Item, GetItemInfo = _G.GetItemInfo,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo }
+            _G.C_Item = { GetItemInfoInstant = saved.C_Item.GetItemInfoInstant }
+            _G.GetItemInfo, _G.GetDetailedItemLevelInfo = nil, nil
+            UpgradeService.Invalidate()
+            out.upgradeNoneWithoutApi = UpgradeService.CountForInstance(probeInstance)
+            _G.C_Item, _G.GetItemInfo = saved.C_Item, saved.GetItemInfo
+            _G.GetDetailedItemLevelInfo = saved.GetDetailedItemLevelInfo
+            UpgradeService.Invalidate()
+        end
+
+        --[[
+            The score. Two in-band dungeons, unvisited, quests handed in, so only
+            the new term can separate them; then a wishlist item against an upgrade;
+            then a raid far out of band with as many upgrades as count.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            ProgressService.ClearAll()
+            as("WARRIOR", 30)
+            local first, second, raid
+            for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+                if #InstanceService.GetEncounters(dungeon) > 0 then
+                    if not first then first = dungeon elseif not second then second = dungeon end
+                end
+            end
+            for _, candidate in ipairs(InstanceService.GetRaids()) do
+                if not raid and #InstanceService.GetEncounters(candidate) > 0 then raid = candidate end
+            end
+            local was = {}
+            for _, inst in ipairs({ first, second, raid }) do
+                was[inst] = { inst.minLevel, inst.levelRange, inst.side }
+                for _, quest in ipairs(QuestService.GetQuests(inst.name)) do
+                    _G.AGC_TEST_COMPLETED_QUESTS[quest.id] = true
+                end
+            end
+            first.minLevel, first.levelRange, first.side = 1, { 28, 32 }, nil
+            second.minLevel, second.levelRange, second.side = 1, { 28, 32 }, nil
+            raid.minLevel, raid.levelRange, raid.side = 1, { 55, 60 }, nil
+            -- Every item an instance drops, so a test can make some of them upgrades.
+            local function lootOf(inst)
+                local ids, seen = {}, {}
+                for _, encounter in ipairs(InstanceService.GetEncounters(inst)) do
+                    local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, inst.name)
+                    for _, key in ipairs({ "loot", "sharedLoot", "rareLoot", "veryRareLoot",
+                            "extremelyRareLoot" }) do
+                        for _, id in ipairs(loot[key] or {}) do
+                            if not seen[id] then seen[id] = true ids[#ids + 1] = id end
+                        end
+                    end
+                end
+                return ids
+            end
+            local function makeUpgrades(inst, n)
+                local made = 0
+                for _, id in ipairs(lootOf(inst)) do
+                    if made >= n then break end
+                    armour(id, "INVTYPE_NECK", 0, 30)
+                    made = made + 1
+                end
+                UpgradeService.Invalidate()
+                return made
+            end
+            local function entryFor(inst)
+                for index, entry in ipairs(SuggestionService.GetRanked()) do
+                    if entry.instance == inst then return entry, index end
+                end
+                return nil, math.huge
+            end
+
+            local firstEntry = entryFor(first)
+            out.upgradeNoneByDefault = (firstEntry and firstEntry.upgrades == 0
+                and firstEntry.upgradeItem == nil) and 1 or 0
+            local made = makeUpgrades(second, 1)
+            local secondEntry, secondRank = entryFor(second)
+            local _, firstRank = entryFor(first)
+            out.upgradeLiftsInBand = (made == 1 and secondRank < firstRank) and 1 or 0
+            out.upgradeEntryFields = (secondEntry and secondEntry.upgrades == 1
+                and secondEntry.upgradeItem == lootOf(second)[1]
+                and secondEntry.kind == "unvisited") and 1 or 0
+
+            -- A level out of band as well, so a tie cannot fall to the name: one
+            -- wishlist item must beat one upgrade plus a level of fit.
+            first.levelRange = { 31, 36 }
+            WishlistService.AddItem(990601, "link", "Item", "Boss", first.name)
+            _, firstRank = entryFor(first)
+            _, secondRank = entryFor(second)
+            out.upgradeWishlistOutweighs = (firstRank < secondRank) and 1 or 0
+            WishlistService.ClearAll()
+            first.levelRange = { 28, 32 }
+
+            reset()
+            local raidMade = makeUpgrades(raid, 50)
+            local raidEntry, raidRank = entryFor(raid)
+            _, firstRank = entryFor(first)
+            out.upgradeRaidStaysOutOfBand = (raidMade > 0 and raidEntry
+                and raidEntry.upgrades == raidMade and firstRank < raidRank) and 1 or 0
+
+            for _, inst in ipairs({ first, second, raid }) do
+                inst.minLevel, inst.levelRange, inst.side = was[inst][1], was[inst][2], was[inst][3]
+            end
+            _G.AGC_TEST_COMPLETED_QUESTS = {}
+        end
+
+        reset()
+        _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL = classWas, levelWas
+        UpgradeService.Invalidate()
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -3010,6 +3375,37 @@ PROBE_EXPECTED = {
     "probeReportsAbsent": "",
 }
 
+# Upgrades for you. Driven from the stub's item table, so the same on every client;
+# what differs per client is only which namespace answers, which
+# upgradeCompatProblems covers.
+UPGRADE_EXPECTED = {
+    "upgradeCompatProblems": "",
+    "upgradeEquipRules": (
+        "W60:plate=1,mail=0,cloth=0,cloak=1,shield=1,2h=1,wand=0,shirt=0"
+        " W30:plate=0,mail=1"
+        " M60:cloth=1,leather=0,staff=1,mace=0,shield=0,wand=1"
+        " P60:libram=1,totem=0,staff=0"
+        " R60:leather=1,offhand=1,axe2h=0"
+        " Pr60:offhand=0"
+    ),
+    # equal, higher, ring over the weaker ring, ring under both, trinket into an
+    # empty slot, item above the character's level
+    "upgradeItemLevel": "0,1,1,0,1,0",
+    # vs a worn 2H: 1H, better 2H, shield | vs 1H + shield: 2H between, 2H above both
+    # | dual wielder's 1H vs weaker hand, caster's 1H vs main hand
+    "upgradeWeapons": "0,1,0|0,1|1,0",
+    "upgradeUncached": "0,0|1,1|1",
+    "upgradeCount": "2:990502",
+    "upgradeHonoursFilter": 0,
+    "upgradeDebugHelper": 1,
+    "upgradeNoneWithoutApi": 0,
+    "upgradeNoneByDefault": 1,
+    "upgradeLiftsInBand": 1,
+    "upgradeEntryFields": 1,
+    "upgradeWishlistOutweighs": 1,
+    "upgradeRaidStaysOutOfBand": 1,
+}
+
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
 # Every consumer sees the untagged boss plus whichever tagged one the client has.
 ENCOUNTER_TAGS_NOT_FOREVER = {
@@ -3194,6 +3590,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3333,6 +3730,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3472,6 +3870,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -3630,6 +4029,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -3773,6 +4173,7 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.

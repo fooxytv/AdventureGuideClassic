@@ -36,7 +36,7 @@ globals = {
     "SearchService", "SettingsService", "SpellsByLevelService",
     "LevellingService",
     "SeasonalService", "SuggestionService",
-    "TierTokenService", "TokenizedTextService", "WishlistService",
+    "TierTokenService", "TokenizedTextService", "UpgradeService", "WishlistService",
 
     -- Frames and widget mixins the addon creates. EncounterJournal is in here
     -- rather than read_globals because the addon builds its entire frame tree
@@ -81,7 +81,7 @@ globals = {
     -- Slash commands and the debug/test entry points driven from todo.md
     "SLASH_ADVENTUREGUIDECLASSIC1", "SLASH_AGCTEST1",
     "AdventureGuideClassic_DebugEvents",
-    "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
+    "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_DebugUpgrades", "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
