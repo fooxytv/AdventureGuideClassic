@@ -2721,26 +2721,24 @@ PROBE = """
     end
 
     --[[
-        Overview text drew as one "..." line after the Loot tab and back, or after
-        clicking the boss already shown. Release left each text widget 1 wide; its
-        OnSizeChanged re-measured it there, and the redraw handed the same frame the
-        same string, which a font string does not wrap again. The stub's frames
-        cannot make a font string, so Text's Construct gets a hand-made region that
-        records what the text is set to.
+        Overview text drew as one "..." line: the font string wrapped when its text
+        was set, at whatever width its anchors had resolved to by then -- none on a
+        first draw, a stale one on a redraw from the pool. Text now gives the font
+        string its width explicitly, from the width SetAnchors works out, before
+        setting the text. The stub's frames cannot make a font string, so Text's
+        Construct gets a hand-made region that logs the width and text calls in order.
+        The widths are the panel's: the root is SetSize 320 wide.
     ]]
     do
         local createFrameWas = CreateFrame
         local function Region()
-            local r = { shown = true, width = 300, sets = { } }
+            local r = { shown = true, width = 1, log = { }, scripts = { } }
             return setmetatable(r, { __index = function(_, key)
-                if key == "SetText" then return function(self, s) table.insert(self.sets, s); self.value = s end end
-                if key == "GetText" then return function(self) return self.value end end
+                if key == "SetText" then return function(self, s) table.insert(self.log, "text:" .. s) end end
+                if key == "SetWidth" then return function(self, w) table.insert(self.log, "width:" .. w) end end
                 if key == "GetWidth" then return function(self) return self.width end end
                 if key == "GetStringHeight" then return function() return 12 end end
-                if key == "SetScript" then return function(self, name, fn) self[name] = fn end end
-                if key == "Show" then return function(self) self.shown = true end end
-                if key == "Hide" then return function(self) self.shown = false end end
-                if key == "IsShown" then return function(self) return self.shown end end
+                if key == "SetScript" then return function(self, name, fn) self.scripts[name] = fn end end
                 if key == "GetParent" then return function(self) return self.parent end end
                 if key == "CreateFontString" or key == "CreateTexture" then
                     return function() return Region() end
@@ -2751,22 +2749,26 @@ PROBE = """
         CreateFrame = function() return Region() end
         local textType = Widgets.GetTypeForContent({ text = "x" })
         local root = Region(); root.widgetType = { name = "Root" }; root.type = root.widgetType
-        root.widgets = { }
+        root.widgets = { }; root.width = 320
         local widget = textType:Construct(root)
         widget.parent = root
-        widget.idx = 1
+        root.widgets[1] = widget; widget.idx = 1
+        out.textNoSizeHook = (widget.scripts.OnSizeChanged == nil) and 1 or 0
         textType:SetContents(widget, { text = "Same words" })
-        -- Released: hidden and 1 wide. It must not be measured there.
-        widget:Hide()
-        widget.width = 1
-        widget.text.sets = { }
-        widget.OnSizeChanged(widget, 1)
-        out.textReleasedSkipsMeasure = (#widget.text.sets == 0) and 1 or 0
-        -- Acquired again with the same string: it has to be set afresh, not left as is.
-        widget:Show()
-        widget.width = 300
+        -- 320 less the 2 and 12 margins, set before the text, not after.
+        out.textWidthBeforeText = table.concat(widget.text.log, "|")
+        -- Drawn again with the same string: set afresh, not left as it was.
+        widget.text.log = { }
         textType:SetContents(widget, { text = "Same words" })
-        out.textSameStringRewraps = (widget.text.sets[1] == "" and widget.text.sets[2] == "Same words") and 1 or 0
+        out.textSameStringRewraps = table.concat(widget.text.log, "|")
+        -- A role row's bulleted line: the section is inset 10, the bullet 18 more.
+        local section = Region(); section.widgetType = { name = "Role" }; section.type = section.widgetType
+        section.parent = root; section.widgets = { }; section.layoutWidth = 320
+        local line = textType:Construct(section)
+        line.parent = section
+        section.widgets[1] = line; line.idx = 1
+        textType:SetContents(line, { text = "Bulleted" }, true)
+        out.textBulletedWidth = line.text.log[1]
         CreateFrame = createFrameWas
     end
 
@@ -2778,8 +2780,10 @@ PROBE = """
 # same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
 # set per client below.
 TEXT_WIDGET_EXPECTED = {
-    "textReleasedSkipsMeasure": 1,
-    "textSameStringRewraps": 1,
+    "textNoSizeHook": 1,
+    "textWidthBeforeText": "width:306|text:|text:Same words",
+    "textSameStringRewraps": "width:306|text:|text:Same words",
+    "textBulletedWidth": "width:278",
 }
 
 TRACKER_EXPECTED = {
