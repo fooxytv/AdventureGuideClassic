@@ -83,7 +83,12 @@ WIDGET_FILES = (
 # two Init passes run in is not something an in-game look checks cheaply. Getting it
 # wrong took the whole journal out -- the landing tab's click reached a component
 # registered after it, before that component had built anything.
-REGISTRY_FILES = ("ui/UI.lua",)
+#
+# The portrait studio rides along, with ui/Component.lua for its CreateComponent:
+# its file scope makes only bare frames, and its browser's instance grouping and
+# done/total counting are plain functions on component.Browse. Its frames are
+# built on first open, which nothing here does.
+REGISTRY_FILES = ("ui/UI.lua", "ui/Component.lua", "ui/PortraitStudio.lua")
 
 
 def check(name, actual, expected):
@@ -2720,6 +2725,82 @@ PROBE = """
         ProgressService.ClearAll()
     end
 
+    --[[
+        The portrait studio's browser: which client heading an instance goes under,
+        its done/total, and what Missing only leaves.
+
+        Made-up instances first, so the verdicts are exact and the same on every
+        client: headings in Classic, SoD, TBC, Forever order, instances by name
+        under each, a heading with nothing under it dropped, an instance with no
+        bosses never listed, and an instance with nothing missing hidden by
+        Missing only. Then the real data, for what must hold whatever art has
+        landed: the two tabs between them list every instance once, the counts
+        agree with the worklist, and the SoD Blackfathom raid is not filed with
+        the Era dungeon of the same name.
+    ]]
+    local studio = UI.GetComponent("PortraitStudio")
+    local browse = studio and studio.Browse
+    if browse then
+        local P = 521744
+        local alpha = { name = "Alpha", seasonFilter = "forever",
+            { name = "A1", encounterID = 1, portrait = P },
+            { name = "A2", encounterID = 2, portrait = 12345 } }
+        local beta = { name = "Beta", seasonFilter = "all",
+            { name = "B1", encounterID = 3, portrait = "Interface/x" } }
+        local gamma = { name = "Gamma", seasonFilter = "exclusive",
+            { name = "G1", encounterID = 4, portrait = P } }
+        local empty = { name = "Delta", seasonFilter = "tbc" }
+        local aardvark = { name = "Aardvark", seasonFilter = "forever",
+            { name = "Z1", encounterID = 5, portrait = 777 } }
+        local made = { alpha, beta, gamma, empty, aardvark }
+        local function Describe(rows)
+            local parts = { }
+            for _, row in ipairs(rows) do
+                parts[#parts + 1] = row.heading and ("[" .. row.heading .. "]")
+                    or (row.instance.name .. " " .. row.done .. "/" .. row.total)
+            end
+            return table.concat(parts, ",")
+        end
+        local function Names(bosses)
+            local parts = { }
+            for _, boss in ipairs(bosses) do
+                parts[#parts + 1] = boss.name .. (boss.needsArt and "*" or "")
+            end
+            return table.concat(parts, ",")
+        end
+        out.studioRowsAll = Describe(browse.InstanceRows(made, false))
+        out.studioRowsMissing = Describe(browse.InstanceRows(made, true))
+        out.studioWorkAll = Names(browse.WorkList(browse.InstanceRows(made, false), false))
+        out.studioWorkMissing = Names(browse.WorkList(browse.InstanceRows(made, true), true))
+
+        local dungeonsTab = browse.TabInstances("dungeons")
+        local raidsTab = browse.TabInstances("raids")
+        out.studioTabsCoverAll =
+            (#dungeonsTab + #raidsTab == #InstanceService.GetAllInstances()) and 1 or 0
+        local agree = 1
+        for _, tab in ipairs({ dungeonsTab, raidsTab }) do
+            local rows = browse.InstanceRows(tab, false)
+            local done, total = 0, 0
+            for _, row in ipairs(rows) do
+                if row.instance then done, total = done + row.done, total + row.total end
+            end
+            local work = browse.WorkList(rows, false)
+            local missing = browse.WorkList(browse.InstanceRows(tab, true), true)
+            if total == 0 or #work ~= total or #missing ~= total - done then agree = 0 end
+        end
+        out.studioCountsAgree = agree
+        local function GroupOf(tab, name)
+            for _, instance in ipairs(tab) do
+                if instance.name == name then return browse.ClientGroup(instance) end
+            end
+            return "none"
+        end
+        out.studioBlackfathom = GroupOf(dungeonsTab, "Blackfathom Deeps") .. "/"
+            .. GroupOf(raidsTab, "Blackfathom Deeps")
+    else
+        out.studioRowsAll = "no PortraitStudio component"
+    end
+
     return out
 
 """
@@ -2887,11 +2968,26 @@ FOREVER_RAIDS_PRESENT = {
     "badEncounterTags": "",
 }
 
+# The portrait studio's browser. The same on every client: it lists every
+# instance unfiltered, so that Forever's bosses can be shot on an Era client.
+# A trailing * marks a boss still on the placeholder.
+STUDIO_EXPECTED = {
+    "studioRowsAll": "[Classic],Beta 1/1,[Season of Discovery],Gamma 0/1,"
+                     "[Forever],Aardvark 1/1,Alpha 1/2",
+    "studioRowsMissing": "[Season of Discovery],Gamma 0/1,[Forever],Alpha 1/2",
+    "studioWorkAll": "B1,G1*,Z1,A1*,A2",
+    "studioWorkMissing": "G1*,A1*",
+    "studioTabsCoverAll": 1,
+    "studioCountsAgree": 1,
+    "studioBlackfathom": "Classic/Season of Discovery",
+}
+
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
         **FOREVER_RAIDS_ABSENT,
+        **STUDIO_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -3030,6 +3126,7 @@ EXPECTED = {
     },
     "sod": {
         **FOREVER_RAIDS_ABSENT,
+        **STUDIO_EXPECTED,
         "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -3168,6 +3265,7 @@ EXPECTED = {
     },
     "tbc": {
         **FOREVER_RAIDS_ABSENT,
+        **STUDIO_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
@@ -3325,6 +3423,7 @@ EXPECTED = {
     # Barrow Deeps; Onyxia's Lair, its third, is unregistered in data/Data.xml.
     "forever": {
         **FOREVER_RAIDS_PRESENT,
+        **STUDIO_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
@@ -3467,6 +3566,7 @@ EXPECTED = {
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
         **FOREVER_RAIDS_PRESENT,
+        **STUDIO_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,

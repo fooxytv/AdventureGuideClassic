@@ -476,6 +476,11 @@ _G.Mixin = function(object, ...)
 	return object
 end
 
+-- ui/Component.lua builds every component with it.
+_G.CreateFromMixins = function(...)
+	return _G.Mixin({}, ...)
+end
+
 _G.strsplit = function(sep, text)
 	local out = {}
 	for piece in tostring(text):gmatch("([^" .. sep .. "]+)") do
