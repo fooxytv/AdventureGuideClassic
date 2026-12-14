@@ -1,6 +1,15 @@
 {
   "picks": [
     {
+      "key": "ArcaneAnomaly",
+      "encounterID": 3298,
+      "boss": "Arcane Anomaly",
+      "variant": "medium",
+      "forced": true,
+      "on_head": false,
+      "sha256": "1e82ff406bdc504fd98a6815b2cab9ab6ce5ba0144c8830f63dae83dd8012d81"
+    },
+    {
       "key": "AtrexisTheGraveKnight",
       "encounterID": 3311,
       "boss": "Atrexis the Grave Knight",
@@ -60,6 +69,15 @@
       "note": "auto pick (1ab4df7)"
     },
     {
+      "key": "HandlerAshka",
+      "encounterID": 3453,
+      "boss": "Handler Ashka",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "745634bbb8891e05c7a824c9cd67c02835d767f17c96fd2b1901af33b1e7d8a2"
+    },
+    {
       "key": "ImpaanTheImprisoner",
       "encounterID": 3316,
       "boss": "Impaan the Imprisoner",
@@ -99,6 +117,33 @@
       "note": "re-cut from a hand-framed shot (8e1db07)"
     },
     {
+      "key": "ManaDevourer",
+      "encounterID": 3300,
+      "boss": "Mana Devourer",
+      "variant": "loose",
+      "forced": true,
+      "on_head": false,
+      "sha256": "12d631265bf86d2cb406dfc9d4cb4e026c297d7fd565686b9b9fd0a296143f64"
+    },
+    {
+      "key": "ManaWraith",
+      "encounterID": 3312,
+      "boss": "Mana Wraith",
+      "variant": "like",
+      "forced": false,
+      "on_head": true,
+      "sha256": "675084cb5481505564d8211e769969ec4d4a6bdb38576ff18fd987805fe71d59"
+    },
+    {
+      "key": "NarGurk",
+      "encounterID": 3449,
+      "boss": "Nar'gurk",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "4cb0915e09d80b72f2dc2604e9f2af2a504f727ba218f3a827940e774dc99425"
+    },
+    {
       "key": "OperaBoss",
       "encounterID": 238010,
       "boss": "Opera Boss",
@@ -107,6 +152,15 @@
       "on_head": false,
       "sha256": "b29d55a77dae24fad03b4451c522b1ddf3e2519870d1fc815f784dcdfde58e14",
       "note": "built by hand from the model and shipped before auto (0dfadd3)"
+    },
+    {
+      "key": "OverseerMugg",
+      "encounterID": 3451,
+      "boss": "Overseer Mugg",
+      "variant": "like",
+      "forced": false,
+      "on_head": true,
+      "sha256": "1ee06fff7abb17ecfbef44f33cfdb1b7983f353ee83ad9b6bd7929131406cca6"
     },
     {
       "key": "OverseerWrex",
@@ -138,6 +192,15 @@
       "sha256": "221f43edc471ef7914791659700e215bb4b73dd2ee739658d594ff8b6c185378"
     },
     {
+      "key": "SlavecrusherGrox",
+      "encounterID": 3450,
+      "boss": "Slavecrusher Grox",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "c3123c0d362b09494b6163be7d6e71cda100901c90b19a5057f36ab84d9e27d2"
+    },
+    {
       "key": "TheQuestioner",
       "encounterID": 3415,
       "boss": "The Questioner",
@@ -156,6 +219,15 @@
       "on_head": false,
       "sha256": "a1aca62e278bf8df1c0bd8a0138cec7a85cb2f35482c45ec470f2f386c885942",
       "note": "loose crop, the maintainer's pick (60a27a1)"
+    },
+    {
+      "key": "TwilightCommanderZarmok",
+      "encounterID": 3452,
+      "boss": "Twilight Commander Zarmok",
+      "variant": "medium",
+      "forced": false,
+      "on_head": false,
+      "sha256": "82bfc9e457dab41547f37c5164c2e09e04c6a56733625b6ed16e257e3cffb713"
     },
     {
       "key": "UnboundSpirit",

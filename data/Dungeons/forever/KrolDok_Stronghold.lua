@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Slavecrusher Grox",
 		defeated = 0,
 		encounterID = 3450,
-		portrait = 521744,
+		portrait = I.UIEJBossSlavecrusherGrox,
 		loot = {
 			{ id = 273101, filter = "forever" }, -- Blueprint: Expert Campfire
 			{ id = 274995, filter = "forever" }, -- Slavecrusher Scepter
@@ -55,7 +55,7 @@ InstanceService.AddDungeon({
 		name = "Twilight Commander Zarmok",
 		defeated = 0,
 		encounterID = 3452,
-		portrait = 521744,
+		portrait = I.UIEJBossTwilightCommanderZarmok,
 		loot = {
 			{ id = 274998, filter = "forever" }, -- Shadowlight Athame
 			{ id = 274999, filter = "forever" }, -- Shadecaster's Leggings
@@ -91,7 +91,7 @@ InstanceService.AddDungeon({
 		name = "Handler Ashka",
 		defeated = 0,
 		encounterID = 3453,
-		portrait = 521744,
+		portrait = I.UIEJBossHandlerAshka,
 		loot = {
 			{ id = 275001, filter = "forever" }, -- Bloodied Gutslicer
 			{ id = 275002, filter = "forever" }, -- War Handler's Gaze
@@ -127,7 +127,7 @@ InstanceService.AddDungeon({
 		name = "Nar'gurk",
 		defeated = 0,
 		encounterID = 3449,
-		portrait = 521744,
+		portrait = I.UIEJBossNarGurk,
 		loot = {
 			{ id = 267104, filter = "forever" }, -- Tome of Twilight
 			{ id = 275004, filter = "forever" }, -- Chain of the Corruptor
@@ -165,7 +165,7 @@ InstanceService.AddDungeon({
 		name = "Overseer Mugg",
 		defeated = 0,
 		encounterID = 3451,
-		portrait = 521744,
+		portrait = I.UIEJBossOverseerMugg,
 		loot = {
 			{ id = 267086, filter = "forever" }, -- Eye of Mugg
 			{ id = 271721, filter = "forever" }, -- Krol'dok Ogre Key
