@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Faldrim Anvilmar",
 		defeated = 0,
 		encounterID = 3493,
-		portrait = 521744,
+		portrait = I.UIEJBossFaldrimAnvilmar,
 		loot = {
 			{ id = 270227, filter = "forever" }, -- Ephemeral Choker
 			{ id = 271096, filter = "forever" }, -- Aetherwisp Bracers
@@ -55,7 +55,7 @@ InstanceService.AddDungeon({
 		name = "Infurnus",
 		defeated = 0,
 		encounterID = 3495,
-		portrait = 521744,
+		portrait = I.UIEJBossInfurnus,
 		loot = {
 			{ id = 270230, filter = "forever" }, -- Kindlegem Girdle
 			{ id = 270231, filter = "forever" }, -- Flamefist Grips
@@ -92,7 +92,7 @@ InstanceService.AddDungeon({
 		name = "Plunder",
 		defeated = 0,
 		encounterID = 3494,
-		portrait = 521744,
+		portrait = I.UIEJBossPlunder,
 		loot = {
 			{ id = 270228, filter = "forever" }, -- Golemheart Stave
 			{ id = 270229, filter = "forever" }, -- Treads of the Protector Golem
@@ -128,7 +128,7 @@ InstanceService.AddDungeon({
 		name = "Durgen Dirgehammer",
 		defeated = 0,
 		encounterID = 3496,
-		portrait = 521744,
+		portrait = I.UIEJBossDurgenDirgehammer,
 		loot = {
 			{ id = 270256, filter = "forever" }, -- Durgen's Crescent Axe
 			{ id = 270260, filter = "forever" }, -- Direhammer Leggings

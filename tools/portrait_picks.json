@@ -41,6 +41,15 @@
       "note": "loose crop (727b674, re-cut 1ab4df7)"
     },
     {
+      "key": "DurgenDirgehammer",
+      "encounterID": 3496,
+      "boss": "Durgen Dirgehammer",
+      "variant": "medium",
+      "forced": false,
+      "on_head": true,
+      "sha256": "1e4d05afe5565233ff55e95523f0a497fb17935b5e1dc6670b98674bb4dc1624"
+    },
+    {
       "key": "ElderShamanBloodmane",
       "encounterID": 3327,
       "boss": "Elder Shaman Bloodmane",
@@ -59,6 +68,15 @@
       "on_head": false,
       "sha256": "833940922e73f35c80352068f35a3c8517611e9c9fc5d7246d62de5b3c363944",
       "note": "loose crop, the maintainer's pick (98c8a0a)"
+    },
+    {
+      "key": "Infurnus",
+      "encounterID": 3495,
+      "boss": "Infurnus",
+      "variant": "loose",
+      "forced": true,
+      "on_head": true,
+      "sha256": "7803be098ffeff4e7b3fd3d6da4662d968ae58ef72685f792865d0452fa3cd8b"
     },
     {
       "key": "KaterinaTheCleaner",
@@ -99,6 +117,15 @@
       "on_head": true,
       "sha256": "737a36ca84cb4a3306f6eab0d04e0dfef8ceb8a455defc2bd6cd155bb6e78b5d",
       "note": "auto pick framed on the head, re-cut at the 85 cap (9761107)"
+    },
+    {
+      "key": "Plunder",
+      "encounterID": 3494,
+      "boss": "Plunder",
+      "variant": "medium",
+      "forced": true,
+      "on_head": false,
+      "sha256": "62558a4dc8834aadfa6ae692afd1d5b1c6e7960d0a8e3daf3e4cc28c13d6e65b"
     },
     {
       "key": "ShadeOfTheArchmage",
