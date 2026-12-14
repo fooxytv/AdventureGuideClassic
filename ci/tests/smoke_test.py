@@ -53,7 +53,6 @@ SKIP = (
     "SlashCommands.lua",
     "Bindings.lua",
     "Main.lua",
-    "Probe.lua",
 )
 
 failures = []
@@ -2758,6 +2757,125 @@ PROBE = """
         ProgressService.ClearAll()
     end
 
+    --[[
+        /agcprobe's three unknowns: the saved-instance API, the skill-line API and
+        item level. Which of them each client has is exactly what is not known, so
+        the probe is run twice per client -- every one of those APIs present, then
+        every one absent -- and must finish without error both times and say what
+        it found. Output is captured from print rather than shown.
+    ]]
+    do
+        local PROBE_APIS = {
+            "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo",
+            "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions",
+            "GetProfessionInfo", "C_TradeSkillUI", "GetDetailedItemLevelInfo",
+            "C_Item", "GetItemInfo", "GetItemInfoInstant", "GetInventoryItemID",
+        }
+        local saved = {}
+        for _, name in ipairs(PROBE_APIS) do saved[name] = _G[name] end
+        local printWas = _G.print
+        local lines
+        _G.print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do
+                parts[#parts + 1] = tostring((select(index, ...)))
+            end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+        local function run()
+            lines = {}
+            local ok, err = pcall(function()
+                _G.AGC_Probe()
+                _G.__RunTimers()
+            end)
+            return ok and "ok" or ("error: " .. tostring(err))
+        end
+        local function anyLine(...)
+            local needles = { ... }
+            for _, line in ipairs(lines) do
+                local all = true
+                for _, needle in ipairs(needles) do
+                    if not line:find(needle, 1, true) then all = false break end
+                end
+                if all then return 1 end
+            end
+            return 0
+        end
+
+        local askedRaidInfo = false
+        local function ItemInfo(itemID)
+            return "Item " .. tostring(itemID), "link", 4, 63, 55, "Weapon",
+                "Two-Handed Swords", 1, "INVTYPE_2HWEAPON"
+        end
+        local function Instant(itemID)
+            return itemID, "Weapon", "Two-Handed Swords", "INVTYPE_2HWEAPON", 1, 2, 8
+        end
+        local function Detailed() return 66, false, 66 end
+        local SKILLS = {
+            { "Professions", true },
+            { "Mining", false, nil, 150, 0, 0, 300 },
+            { "Cooking", false, nil, 75, 0, 0, 150 },
+        }
+        _G.GetNumSavedInstances = function() return 1 end
+        _G.GetSavedInstanceInfo = function(index)
+            if index ~= 1 then return nil end
+            return "Molten Core", 409, 3600, 9, true, false, 0, true, 40
+        end
+        _G.RequestRaidInfo = function() askedRaidInfo = true end
+        _G.GetNumSkillLines = function() return #SKILLS end
+        _G.GetSkillLineInfo = function(index)
+            local row = SKILLS[index]
+            if not row then return nil end
+            return table.unpack(row, 1, 7)
+        end
+        _G.GetProfessions = function() return 1, nil, nil, nil, 2 end
+        _G.GetProfessionInfo = function(index)
+            if index == 1 then return "Alchemy", 1, 200, 300 end
+            if index == 2 then return "Cooking", 1, 75, 150 end
+            return nil
+        end
+        _G.C_TradeSkillUI = {}
+        _G.GetDetailedItemLevelInfo = Detailed
+        _G.C_Item = {
+            GetItemInfo = ItemInfo,
+            GetItemInfoInstant = Instant,
+            GetDetailedItemLevelInfo = Detailed,
+        }
+        _G.GetItemInfo = ItemInfo
+        _G.GetItemInfoInstant = Instant
+        _G.GetInventoryItemID = function(_, slot)
+            if slot == 16 then return 19019 end
+            return nil
+        end
+        out.probeWithApis = run()
+        out.probeAsksRaidInfo = askedRaidInfo and 1 or 0
+        out.probeListsSaved = anyLine("Molten Core")
+        out.probeListsSkill = anyLine("Mining", "150/300")
+        out.probeListsProfession = anyLine("Alchemy", "200/300")
+        out.probeSkipsSkillHeaders = 1 - anyLine("Professions", "/")
+        out.probeMainHandLevel = anyLine("main hand", "19019", "63")
+        out.probeForeverItemLevel = anyLine("Forever item", "63")
+        out.probeDetailedLevel = anyLine("66")
+
+        for _, name in ipairs(PROBE_APIS) do _G[name] = nil end
+        out.probeWithoutApis = run()
+        local unreported = {}
+        for _, name in ipairs({
+            "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo",
+            "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions",
+            "GetProfessionInfo", "C_TradeSkillUI", "GetDetailedItemLevelInfo",
+            "C_Item.GetDetailedItemLevelInfo",
+        }) do
+            if anyLine(name .. ":", "absent") == 0 then
+                unreported[#unreported + 1] = name
+            end
+        end
+        out.probeReportsAbsent = table.concat(unreported, ",")
+
+        for _, name in ipairs(PROBE_APIS) do _G[name] = saved[name] end
+        _G.print = printWas
+    end
+
     return out
 
 """
@@ -2874,6 +2992,22 @@ TRACKER_EXPECTED = {
     "trackerKillSignalSingleMark": 1,
     "trackerKillSignalNotBulk": 1,
     "trackerKillSignalNotHydrate": 1,
+}
+
+# /agcprobe, run with every saved-instance, skill-line and item-level API present
+# and then with none. Same on every client: the stub decides what exists here.
+PROBE_EXPECTED = {
+    "probeWithApis": "ok",
+    "probeAsksRaidInfo": 1,
+    "probeListsSaved": 1,
+    "probeListsSkill": 1,
+    "probeListsProfession": 1,
+    "probeSkipsSkillHeaders": 1,
+    "probeMainHandLevel": 1,
+    "probeForeverItemLevel": 1,
+    "probeDetailedLevel": 1,
+    "probeWithoutApis": "ok",
+    "probeReportsAbsent": "",
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -3059,6 +3193,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **PROBE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3197,6 +3332,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **PROBE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3335,6 +3471,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **PROBE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -3492,6 +3629,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **PROBE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -3634,6 +3772,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **PROBE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.

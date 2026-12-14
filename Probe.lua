@@ -97,6 +97,180 @@ local function ProbeJournal()
 	end)
 end
 
+--[[
+	The three things Suggested Content's next reasons depend on and nobody can read
+	from outside the game: raid lockouts, professions and item level. Each section says
+	which of the candidate APIs exist and what they return, so one login on each client
+	decides which branch Compat takes there.
+
+	Raw reads through _G on purpose -- this is the file that asks the client directly,
+	and an API that is missing has to read as "absent" rather than error.
+]]
+local function Presence(value)
+	return value ~= nil and "present" or "absent"
+end
+
+-- An API call that may not behave on a beta client. A thrown error is reported as
+-- the answer rather than ending the probe half-way: ok, then the results or the error.
+local Try = pcall
+
+local function ListSavedInstances(label)
+	local ok, count = Try(_G.GetNumSavedInstances)
+	if not ok then
+		Line(label .. "saved instances", "error: " .. tostring(count))
+		return
+	end
+	Line(label .. "saved instances", count)
+	if type(_G.GetSavedInstanceInfo) ~= "function" then return end
+	for index = 1, tonumber(count) or 0 do
+		local gotInfo, name, _, reset, _, locked, _, _, isRaid = Try(_G.GetSavedInstanceInfo, index)
+		if gotInfo then
+			print(("    %s -- locked %s, raid %s, resets in %ss"):format(
+				tostring(name), tostring(locked), tostring(isRaid), tostring(reset)))
+		else
+			print("    " .. index .. ": error: " .. tostring(name))
+		end
+	end
+end
+
+local function ProbeLockouts()
+	Line("GetNumSavedInstances", Presence(_G.GetNumSavedInstances))
+	Line("GetSavedInstanceInfo", Presence(_G.GetSavedInstanceInfo))
+	Line("RequestRaidInfo", Presence(_G.RequestRaidInfo))
+	if type(_G.GetNumSavedInstances) ~= "function" then return end
+	ListSavedInstances("")
+	-- The list is only fresh once the server has answered RequestRaidInfo, which
+	-- arrives as UPDATE_INSTANCE_INFO. Ask, then read it again shortly.
+	if type(_G.RequestRaidInfo) == "function" then
+		Try(_G.RequestRaidInfo)
+		C_Timer.After(3, function()
+			Header("Saved instances, 3s after RequestRaidInfo")
+			ListSavedInstances("delayed: ")
+		end)
+	end
+end
+
+local function ProbeProfessions()
+	Line("GetNumSkillLines", Presence(_G.GetNumSkillLines))
+	Line("GetSkillLineInfo", Presence(_G.GetSkillLineInfo))
+	Line("GetProfessions", Presence(_G.GetProfessions))
+	Line("GetProfessionInfo", Presence(_G.GetProfessionInfo))
+	Line("C_TradeSkillUI", Presence(_G.C_TradeSkillUI))
+
+	-- The Classic skill list: header rows ("Professions", "Secondary Skills") with
+	-- the skills beneath. A collapsed header hides its rows, so a short list here
+	-- may only mean a header is folded in the skills pane.
+	if type(_G.GetNumSkillLines) == "function" and type(_G.GetSkillLineInfo) == "function" then
+		local ok, count = Try(_G.GetNumSkillLines)
+		Line("skill lines", ok and count or ("error: " .. tostring(count)))
+		for index = 1, ok and (tonumber(count) or 0) or 0 do
+			local gotLine, name, isHeader, _, rank, _, _, maxRank = Try(_G.GetSkillLineInfo, index)
+			if gotLine and not isHeader then
+				print(("    %s %s/%s"):format(tostring(name), tostring(rank), tostring(maxRank)))
+			elseif not gotLine then
+				print("    " .. index .. ": error: " .. tostring(name))
+			end
+		end
+	end
+
+	-- The mainline shape: up to six indices -- two professions, archaeology, fishing,
+	-- cooking, first aid -- any of them nil, each read through GetProfessionInfo.
+	if type(_G.GetProfessions) == "function" and type(_G.GetProfessionInfo) == "function" then
+		local results = { Try(_G.GetProfessions) }
+		if not results[1] then
+			Line("GetProfessions()", "error: " .. tostring(results[2]))
+		else
+			local any = false
+			for slot = 2, 7 do
+				local index = results[slot]
+				if index then
+					any = true
+					local gotInfo, name, _, rank, maxRank = Try(_G.GetProfessionInfo, index)
+					print(gotInfo
+						and ("    %s %s/%s"):format(tostring(name), tostring(rank), tostring(maxRank))
+						or ("    " .. tostring(index) .. ": error: " .. tostring(name)))
+				end
+			end
+			if not any then Line("GetProfessions()", "none") end
+		end
+	end
+end
+
+-- An item that exists only on Forever, from our own loot tables, so the question
+-- "does item level come back for Forever's custom items" has a real subject.
+local function ForeverItemID()
+	for _, instance in ipairs(InstanceService.GetAllInstances()) do
+		for _, encounter in ipairs(instance) do
+			for _, item in ipairs(encounter.loot or { }) do
+				if (item.filter or item.seasonFilter) == "forever" then return item.id end
+			end
+		end
+	end
+	return nil
+end
+
+local function DescribeItemLevel(itemID)
+	local parts = { }
+	local getInfo = (_G.C_Item and _G.C_Item.GetItemInfo) or _G.GetItemInfo
+	if getInfo then
+		local ok, name, _, _, itemLevel, minLevel = Try(getInfo, itemID)
+		if not ok then
+			parts[#parts + 1] = "GetItemInfo error: " .. tostring(name)
+		elseif name then
+			parts[#parts + 1] = ("GetItemInfo ilvl %s, req %s"):format(tostring(itemLevel), tostring(minLevel))
+		else
+			parts[#parts + 1] = "GetItemInfo uncached"
+		end
+	end
+	for _, source in ipairs({
+		{ "C_Item.GetDetailedItemLevelInfo", _G.C_Item and _G.C_Item.GetDetailedItemLevelInfo },
+		{ "GetDetailedItemLevelInfo", _G.GetDetailedItemLevelInfo },
+	}) do
+		if source[2] then
+			local ok, level = Try(source[2], itemID)
+			parts[#parts + 1] = source[1] .. " " .. (ok and tostring(level) or ("error: " .. tostring(level)))
+		end
+	end
+	local instant = (_G.C_Item and _G.C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+	if instant then
+		local ok, _, _, _, equipLoc, _, classID, subclassID = Try(instant, itemID)
+		parts[#parts + 1] = ok
+			and ("instant %s %s/%s"):format(tostring(equipLoc), tostring(classID), tostring(subclassID))
+			or ("instant error: " .. tostring(equipLoc))
+	end
+	return table.concat(parts, "; ")
+end
+
+local MAIN_HAND_SLOT = 16
+
+local function ReportItems(label)
+	local mainHand = _G.GetInventoryItemID and _G.GetInventoryItemID("player", MAIN_HAND_SLOT)
+	if mainHand then
+		Line(label .. "main hand " .. mainHand, DescribeItemLevel(mainHand))
+	else
+		Line(label .. "main hand", "empty")
+	end
+	local foreverItem = ForeverItemID()
+	if foreverItem then
+		Line(label .. "Forever item " .. foreverItem, DescribeItemLevel(foreverItem))
+	end
+end
+
+local function ProbeItemLevel()
+	Line("GetItemInfo", Presence(_G.GetItemInfo))
+	Line("C_Item.GetItemInfo", Presence(_G.C_Item and _G.C_Item.GetItemInfo))
+	Line("GetItemInfoInstant", Presence(_G.GetItemInfoInstant))
+	Line("C_Item.GetItemInfoInstant", Presence(_G.C_Item and _G.C_Item.GetItemInfoInstant))
+	Line("GetDetailedItemLevelInfo", Presence(_G.GetDetailedItemLevelInfo))
+	Line("C_Item.GetDetailedItemLevelInfo", Presence(_G.C_Item and _G.C_Item.GetDetailedItemLevelInfo))
+	ReportItems("")
+	-- The first read of an uncached item asks the server for it, so look again.
+	C_Timer.After(3, function()
+		Header("Item level, 3s later")
+		ReportItems("delayed: ")
+	end)
+end
+
 local function Probe()
 	Header("Client")
 	Line("addon version", (C_AddOns and C_AddOns.GetAddOnMetadata
@@ -134,6 +308,15 @@ local function Probe()
 
 	Header("Encounter Journal API")
 	ProbeJournal()
+
+	Header("Saved instances")
+	ProbeLockouts()
+
+	Header("Professions")
+	ProbeProfessions()
+
+	Header("Item level")
+	ProbeItemLevel()
 
 	Header("Events")
 	local events = {
