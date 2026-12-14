@@ -119,15 +119,6 @@
       "note": "auto pick framed on the head, re-cut at the 85 cap (9761107)"
     },
     {
-      "key": "Plunder",
-      "encounterID": 3494,
-      "boss": "Plunder",
-      "variant": "medium",
-      "forced": true,
-      "on_head": false,
-      "sha256": "62558a4dc8834aadfa6ae692afd1d5b1c6e7960d0a8e3daf3e4cc28c13d6e65b"
-    },
-    {
       "key": "ShadeOfTheArchmage",
       "encounterID": 3303,
       "boss": "Shade of the Archmage",
