@@ -31,7 +31,7 @@ globals = {
     "EncounterObjective",
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
-    "InstanceService", "LeatrixMapsService", "LootFilterService",
+    "InstanceService", "LeatrixMapsService", "LockoutService", "LootFilterService",
     "ModelPresetService", "NPCService",
     "SearchService", "SettingsService", "SpellsByLevelService",
     "LevellingService",
@@ -139,6 +139,9 @@ read_globals = {
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",
     "EJ_GetInstanceByIndex", "EJ_GetNumTiers",
     "GetNumSavedInstances", "GetSavedInstanceInfo", "INSTANCE_RESET_SUCCESS",
+    -- Asks the server for the saved list again. Read through _G in Compat, which
+    -- does without it.
+    "RequestRaidInfo",
     -- The classic-line half of Compat.GetQuestLogEntry. Both are gone on the
     -- mainline family, where C_QuestLog answers instead, so each call site
     -- tests for them.

@@ -205,13 +205,38 @@ end
 	instance with no range -- Forever's -- simply has one line fewer rather than a
 	sentence with a hole in it.
 ]]
+local function WantedLine(count)
+	return count == 1
+			and "An item you are still hunting drops here."
+			or ("%d items you are still hunting drop here."):format(count)
+end
+
+-- "Saved. Resets in 2 days." -- days while there are some, then hours.
+local function SavedLine(seconds)
+	seconds = seconds or 0
+	local days = math.floor(seconds / 86400)
+	if days >= 2 then return ("Saved. Resets in %d days."):format(days) end
+	if days == 1 then return "Saved. Resets in 1 day." end
+	local hours = math.ceil(seconds / 3600)
+	if hours > 1 then return ("Saved. Resets in %d hours."):format(hours) end
+	if hours == 1 then return "Saved. Resets within the hour." end
+	return "Saved this week."
+end
+
 local function Describe(suggestion)
 	local lines = { }
 	if suggestion.kind == "wishlist" then
-		local count = suggestion.wanted
-		lines[1] = count == 1
-				and "An item you are still hunting drops here."
-				or ("%d items you are still hunting drop here."):format(count)
+		lines[1] = WantedLine(suggestion.wanted)
+	elseif suggestion.kind == "lockout" then
+		--[[
+			The right-hand card at the cap: a raid this character could walk into
+			this week, and why. The wishlist line is said here because this card's
+			kind is not "wishlist"; an upgrade line follows below as on any card.
+		]]
+		lines[1] = "Not saved this week."
+		if (suggestion.wanted or 0) > 0 then
+			lines[2] = WantedLine(suggestion.wanted)
+		end
 	elseif suggestion.kind == "locked" then
 		-- The door, which is the one thing the other three panes never mention:
 		-- they only ever show what can be entered today.
@@ -222,6 +247,10 @@ local function Describe(suggestion)
 		lines[1] = ("%d of %d bosses defeated."):format(suggestion.defeated, suggestion.total)
 	else
 		lines[1] = ("All %d bosses defeated."):format(suggestion.total)
+	end
+	-- A raid this character is saved to says so, whichever card it is on.
+	if suggestion.saved then
+		lines[#lines + 1] = SavedLine(suggestion.resetsIn)
 	end
 	local range = suggestion.levelRange
 	if range then
@@ -535,10 +564,11 @@ end
 --[[
 	What an instance's ring holds: the wishlist item if one pulled it up, since the
 	player chose that, otherwise the best upgrade. Nothing for any other entry, so the
-	ring never makes a promise the ranking did not.
+	ring never makes a promise the ranking did not. Asked of the count rather than the
+	kind, because the lockout card carries a wishlist item under its own kind.
 ]]
 local function InstanceBadge(entry)
-	local item = entry.kind == "wishlist" and entry.wantedItem
+	local item = (entry.wanted or 0) > 0 and entry.wantedItem
 	if item then
 		return {
 			icon = Compat.GetItemIcon(item.itemID),
@@ -628,6 +658,9 @@ function component.Refresh()
 end
 
 function component.Show()
+	-- A fresh saved list; its answer redraws through the listener in Init. Asked
+	-- here and not in Refresh, which that answer calls.
+	LockoutService.Request()
 	component.Refresh()
 	components.EncounterJournal.SetCurrentView(suggest)
 	components.NavBar.Reset()
@@ -709,6 +742,11 @@ function component.Init(components_)
 	-- Upgrades change with what is worn and fill in as item data arrives, so the
 	-- panes follow them for the same reason.
 	UpgradeService.RegisterChangeListener(function()
+		if suggest:IsShown() then component.Refresh() end
+	end)
+
+	-- And lockouts, when the server's answer to LockoutService.Request arrives.
+	LockoutService.RegisterChangeListener(function()
 		if suggest:IsShown() then component.Refresh() end
 	end)
 

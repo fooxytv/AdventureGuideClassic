@@ -527,8 +527,27 @@ _G.GetItemInfo = ItemInfo
 _G.GetItemInfoInstant = ItemInfoInstant   -- moved to C_Item by __SetClient on Forever
 _G.GetNumLootItems = function() return 0 end
 _G.GetLootSlotLink = function() return nil end
-_G.GetNumSavedInstances = function() return 0 end
-_G.GetSavedInstanceInfo = function() return nil end
+--[[
+	Saved instances, settable: AGC_TEST_SAVED = { { name = "Molten Core", locked = true,
+	resetsIn = 3600, isRaid = true } }. Empty by default, which is a character saved to
+	nothing -- what every earlier assertion was written against. RequestRaidInfo only
+	counts its calls; the server's answer, UPDATE_INSTANCE_INFO, is fired by a test.
+
+	Present on every client. Whether Forever has these is what /agcprobe is there to
+	find out, so a client without them is driven inside the test by removing them.
+]]
+_G.AGC_TEST_SAVED = {}
+_G.AGC_TEST_RAID_INFO_REQUESTS = 0
+_G.GetNumSavedInstances = function() return #_G.AGC_TEST_SAVED end
+_G.GetSavedInstanceInfo = function(index)
+	local saved = _G.AGC_TEST_SAVED[index]
+	if not saved then return nil end
+	return saved.name, index, saved.resetsIn or 0, 9, saved.locked == true,
+		saved.extended == true, 0, saved.isRaid == true, 40
+end
+_G.RequestRaidInfo = function()
+	_G.AGC_TEST_RAID_INFO_REQUESTS = _G.AGC_TEST_RAID_INFO_REQUESTS + 1
+end
 _G.CombatLogGetCurrentEventInfo = function() return nil end
 _G.PlaySoundFile = function() end
 _G.GetTime = function() return 1000.0 end

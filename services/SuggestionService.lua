@@ -94,6 +94,10 @@ local UPGRADE_CAP = 4
 ]]
 local UPGRADE_NEAR = 3
 
+-- Saved to a raid this week: nothing to be had there until it resets, so it sinks as
+-- far as a cleared instance does, for the same reason.
+local SAVED_PENALTY = 25
+
 local function WorthCountingUpgrades(instance, playerLevel)
 	local distance = LevelDistance(instance, playerLevel)
 	if distance then return distance <= UPGRADE_NEAR end
@@ -232,6 +236,7 @@ end
 function SuggestionService.GetRanked()
 	local playerLevel = PlayerLevel()
 	local counts, samples = WantedByInstance()
+	local raids = RaidNames()
 	local ranked = { }
 
 	for _, instance in ipairs(AllInstances()) do
@@ -257,6 +262,13 @@ function SuggestionService.GetRanked()
 				upgrades, upgradeItem = UpgradeService.CountForInstance(instance)
 			end
 			score = score - math.min(upgrades, UPGRADE_CAP) * UPGRADE_WEIGHT
+			-- Raids only. nil on a client with no saved-instance API, so neither the
+			-- field nor the penalty exists there.
+			local lockout = raids[instance.name] and LockoutService
+				and LockoutService.Get(instance.name)
+			if lockout and lockout.saved then
+				score = score + SAVED_PENALTY
+			end
 			table.insert(ranked, {
 				instance = instance,
 				name = instance.name,
@@ -268,6 +280,8 @@ function SuggestionService.GetRanked()
 				questName = questSample and questSample.name,
 				upgrades = upgrades,
 				upgradeItem = upgradeItem,
+				saved = lockout and lockout.saved,
+				resetsIn = lockout and lockout.resetsIn,
 				defeated = defeated,
 				total = total,
 				levelRange = instance.levelRange,
@@ -339,18 +353,59 @@ end
 	other place on the page -- and the arrows now move the big pane alone, which
 	left this one showing the runner-up for ever.
 
-	What is next to unlock, then. A character with nothing left to unlock is at the
-	level cap, where the raids are the content they have not run, so the best-ranked
-	one stands in. Takes the ranked list rather than asking for it again, because
-	the caller has just built one.
+	One rule, in this order:
+
+	- Levelling: what is next to unlock.
+	- At the level cap (Compat's, not a number here): the lockout card -- the
+	  best-ranked raid the character is not saved to this week and has a reason to
+	  run -- then the station card.
+	- Then, as before either existed: the unlock if there somehow is one, else the
+	  best-ranked raid, the content a capped character has not run.
+
+	Takes the ranked list rather than asking for it again, because the caller has
+	just built one.
 ]]
+
+-- An entry shown as another kind of card: the same instance and reasons, its own
+-- kind, so the view words it as that card.
+local function AsCard(entry, kind)
+	local card = { }
+	for key, value in pairs(entry) do card[key] = value end
+	card.kind = kind
+	return card
+end
+
+--[[
+	The best-ranked raid not saved this week with something to go for: a wishlist
+	item or an upgrade. Nothing on a client that cannot say what is saved, because
+	"not saved this week" would be a claim the client never backed.
+]]
+local function LockoutCard(ranked, raids)
+	if not (LockoutService and LockoutService.IsAvailable()) then return nil end
+	for _, entry in ipairs(ranked) do
+		if raids[entry.name] and entry.saved == false
+				and ((entry.wanted or 0) > 0 or (entry.upgrades or 0) > 0) then
+			return AsCard(entry, "lockout")
+		end
+	end
+	return nil
+end
+
 function SuggestionService.GetCompanion(ranked)
 	ranked = ranked or SuggestionService.GetRanked()
 
 	local unlock = SuggestionService.GetNextUnlock()
-	if unlock then return unlock end
+	local atCap = PlayerLevel() >= Compat.GetMaxPlayerLevel()
+	if unlock and not atCap then return unlock end
 
 	local raids = RaidNames()
+	if atCap then
+		local lockout = LockoutCard(ranked, raids)
+		if lockout then return lockout end
+	end
+
+	if unlock then return unlock end
+
 	for _, entry in ipairs(ranked) do
 		if raids[entry.name] then return entry end
 	end

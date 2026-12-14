@@ -3322,6 +3322,179 @@ PROBE = """
     end
 
     --[[
+        Raid lockouts. The stub's saved list is filled for this block and emptied
+        after it. Whether a client has the saved-instance API at all is not known
+        for Forever, so every assertion that matters is also run with the three
+        functions removed, which must leave the page exactly as it was.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SAVED = _G.AGC_TEST_SAVED
+        local API = { "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo" }
+        local apiWas = {}
+        for _, name in ipairs(API) do apiWas[name] = _G[name] end
+        local function withoutApi(fn)
+            for _, name in ipairs(API) do _G[name] = nil end
+            local ok, a, b = pcall(fn)
+            for _, name in ipairs(API) do _G[name] = apiWas[name] end
+            if not ok then return "error: " .. tostring(a) end
+            return a, b
+        end
+        local function save(list)
+            for key in pairs(SAVED) do SAVED[key] = nil end
+            for index, entry in ipairs(list or {}) do SAVED[index] = entry end
+        end
+
+        -- Compat: the list as the client gives it, extended counting as saved; nil
+        -- without the API.
+        save({ { name = "Molten Core", locked = true, resetsIn = 3600, isRaid = true },
+            { name = "Zul'Gurub", extended = true, resetsIn = 60, isRaid = true },
+            { name = "Shadow Labyrinth", locked = true, resetsIn = 5, isRaid = false } })
+        local parts = {}
+        for _, entry in ipairs(Compat.GetSavedInstances() or {}) do
+            parts[#parts + 1] = ("%s:%s:%d:%s"):format(entry.name, tostring(entry.locked),
+                entry.resetsIn, tostring(entry.isRaid))
+        end
+        out.lockoutCompat = table.concat(parts, ",") .. "|"
+            .. tostring(withoutApi(Compat.GetSavedInstances))
+
+        --[[
+            The client's names against ours: case-insensitive, plus the aliases where
+            they differ. A dungeon lockout (a TBC heroic) and an expired one are not
+            a saved raid; a name that matches nothing is simply not saved.
+        ]]
+        save({ { name = "Ahn'Qiraj Temple", locked = true, resetsIn = 100, isRaid = true },
+            { name = "MOLTEN CORE", locked = true, resetsIn = 200, isRaid = true },
+            { name = "Tempest Keep", locked = true, isRaid = true },
+            { name = "Hyjal Summit", locked = true, isRaid = true },
+            { name = "Sunken Temple", locked = true, isRaid = true },
+            { name = "Naxxramas", locked = false, isRaid = true },
+            { name = "Zul'Gurub", locked = true, isRaid = false },
+            { name = "Nowhere Keep", locked = true, isRaid = true } })
+        parts = {}
+        for _, name in ipairs({ "Temple of Ahn'Qiraj", "Molten Core", "The Eye",
+                "The Battle for Mount Hyjal", "Hyjal Summit", "The Temple of Atal'hakkar",
+                "Naxxramas", "Zul'Gurub", "Blackwing Lair" }) do
+            local lockout = LockoutService.Get(name)
+            parts[#parts + 1] = lockout and (lockout.saved and "1" or "0") or "nil"
+        end
+        out.lockoutNames = table.concat(parts, ",")
+        local aq = LockoutService.Get("Temple of Ahn'Qiraj")
+        out.lockoutResetsIn = aq and aq.resetsIn
+        out.lockoutAbsentIsNil = withoutApi(function()
+            return (LockoutService.Get("Molten Core") == nil
+                and LockoutService.IsAvailable() == false) and 1 or 0
+        end)
+
+        -- Two raids that fit equally at the cap, so only a lockout can part them.
+        local cap = Compat.GetMaxPlayerLevel()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        UpgradeService.Invalidate()
+        local a, b
+        for _, raid in ipairs(InstanceService.GetRaids()) do
+            if #InstanceService.GetEncounters(raid) > 0 then
+                if not a then a = raid elseif not b then b = raid end
+            end
+        end
+        local was = {}
+        for _, inst in ipairs({ a, b }) do
+            was[inst] = { inst.minLevel, inst.levelRange, inst.side }
+            inst.minLevel, inst.levelRange, inst.side = 1, { cap, cap }, nil
+            for _, quest in ipairs(QuestService.GetQuests(inst.name)) do
+                _G.AGC_TEST_COMPLETED_QUESTS[quest.id] = true
+            end
+        end
+        local function entryFor(inst)
+            for index, entry in ipairs(SuggestionService.GetRanked()) do
+                if entry.instance == inst then return entry, index end
+            end
+            return nil, math.huge
+        end
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                names[#names + 1] = entry.name
+            end
+            return table.concat(names, "|")
+        end
+        local function companion()
+            return SuggestionService.GetCompanion(SuggestionService.GetRanked())
+        end
+
+        -- Saved to nothing ranks as before lockouts existed; so does no API, whose
+        -- entries carry no saved field at all.
+        save({})
+        local emptyOrder = order()
+        local entryA = entryFor(a)
+        local absentOrder, absentSaved = withoutApi(function()
+            local entry = entryFor(a)
+            return order(), entry and entry.saved
+        end)
+        out.lockoutAbsentLeavesRanking = (entryA and entryA.saved == false
+            and absentOrder == emptyOrder and absentSaved == nil) and 1 or 0
+
+        -- Saved: flagged, carries its reset, and drops below the raid it tied with.
+        local _, rankA = entryFor(a)
+        local _, rankB = entryFor(b)
+        local first, second = a, b
+        if rankB < rankA then first, second = b, a end
+        save({ { name = first.name, locked = true, resetsIn = 2 * 86400 + 5, isRaid = true } })
+        local savedEntry, savedRank = entryFor(first)
+        local _, otherRank = entryFor(second)
+        out.lockoutSavedPenalty = (savedEntry and savedEntry.saved == true
+            and savedEntry.resetsIn == 2 * 86400 + 5 and savedRank > otherRank) and 1 or 0
+
+        --[[
+            The right-hand card at the cap: the best raid not saved that has a reason
+            to go. Saved to it, no reason, no API, or below the cap: no lockout card,
+            and the page falls back to what it showed before.
+        ]]
+        save({})
+        WishlistService.AddItem(990701, "link", "Item", "Boss", second.name)
+        local card = companion()
+        parts = { (card and card.kind == "lockout" and card.instance == second
+            and card.wanted == 1 and card.saved == false) and "lockout"
+            or ("got " .. tostring(card and card.kind)) }
+        save({ { name = second.name, locked = true, resetsIn = 10, isRaid = true } })
+        card = companion()
+        parts[2] = (card and card.kind ~= "lockout") and "fallback" or "lockout"
+        save({})
+        WishlistService.ClearAll()
+        card = companion()
+        parts[3] = (card and card.kind ~= "lockout") and "fallback" or "lockout"
+        WishlistService.AddItem(990701, "link", "Item", "Boss", second.name)
+        card = withoutApi(companion)
+        parts[4] = (type(card) == "table" and card.kind ~= "lockout") and "fallback" or "lockout"
+        _G.AGC_TEST_LEVEL = cap - 5
+        card = companion()
+        parts[5] = (card and card.kind ~= "lockout") and "levelling" or "lockout"
+        out.lockoutCompanion = table.concat(parts, ",")
+        _G.AGC_TEST_LEVEL = cap
+
+        -- Ranking never asks the server; Request does; the answer tells listeners.
+        local before = _G.AGC_TEST_RAID_INFO_REQUESTS
+        companion()
+        local byRanking = _G.AGC_TEST_RAID_INFO_REQUESTS - before
+        LockoutService.Request()
+        local byRequest = _G.AGC_TEST_RAID_INFO_REQUESTS - before - byRanking
+        local notified = 0
+        LockoutService.RegisterChangeListener(function() notified = notified + 1 end)
+        _G.__FireEvent("UPDATE_INSTANCE_INFO")
+        local absentRequest = withoutApi(function() LockoutService.Request() return "ok" end)
+        out.lockoutRefresh = byRanking .. "," .. byRequest .. "," .. notified .. "," .. absentRequest
+
+        for _, inst in ipairs({ a, b }) do
+            inst.minLevel, inst.levelRange, inst.side = was[inst][1], was[inst][2], was[inst][3]
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS = {}
+        WishlistService.ClearAll()
+        save({})
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -3613,6 +3786,25 @@ UPGRADE_EXPECTED = {
     "upgradeLookupsStayInBand": 0,
     "upgradeRefreshSettles": 1,
     "upgradeSilentServerSettles": 1,
+}
+
+# Raid lockouts. Driven from the stub's saved list, so the same on every client.
+LOCKOUT_EXPECTED = {
+    "lockoutCompat": (
+        "Molten Core:true:3600:true,Zul'Gurub:true:60:true,"
+        "Shadow Labyrinth:true:5:false|nil"
+    ),
+    # AQ40, case, Tempest Keep, Hyjal Summit (alias on TBC), Hyjal Summit (Forever's
+    # own), Sunken Temple, expired, a dungeon lockout, not saved
+    "lockoutNames": "1,1,1,1,1,1,0,0,0",
+    "lockoutResetsIn": 100,
+    "lockoutAbsentIsNil": 1,
+    "lockoutAbsentLeavesRanking": 1,
+    "lockoutSavedPenalty": 1,
+    # with a reason | saved to it | no reason | no API | below the cap
+    "lockoutCompanion": "lockout,fallback,fallback,fallback,levelling",
+    # requests made by ranking, by Request, listeners told, Request without the API
+    "lockoutRefresh": "0,1,1,ok",
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -4406,6 +4598,7 @@ MAX_PLAYER_LEVEL = {
 }
 for _client, _expected in EXPECTED.items():
     _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
+    _expected.update(LOCKOUT_EXPECTED)
 
 
 def main():
