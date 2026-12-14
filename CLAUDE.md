@@ -479,6 +479,7 @@ it to be read.
 | `AGC_ModelDump()` | what the model preset asks for next to what the model reports back |
 | `AGC_ModelPoke()` | drive each model camera control in turn, two seconds apart, to find which one the client honours |
 | `AGC_NpcPreview(id)` | show an NPC model |
+| `AGC_PortraitGuide(encounterID)` | print the retail portrait guide entry for a boss |
 | `AGC_NpcDisplays()` | the display id behind each npc id in the open instance, as `HAND_PICKED` lines; or pass npc ids |
 | `AGC_PortraitShotsClear()` | empty the portrait studio's Shoot all log, `SavedVariables.PortraitShots` |
 | `TestLevelUpToast()`, `TestLevelUpToastAt(level)` | level-up toast |
