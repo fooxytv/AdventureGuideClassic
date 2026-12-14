@@ -336,6 +336,40 @@ encounter the matches do cover, put "override" in its trailing comment
 (`-- Bjork, override: frames him better`). Everything else the matches cover is
 rewritten, so a second run on the same input changes nothing.
 
+### Guide catalog and the average guide
+
+Two more outputs from the same tool, for bosses the matching found no guide for:
+
+```bash
+python tools/gen_portrait_guides.py --catalog <ej-boss.csv> --names <JournalEncounterCreature.csv>
+python tools/gen_portrait_guides.py --average <folder of UI-EJ-BOSS-*.blp>
+```
+
+`--catalog` writes `data/PortraitGuideCatalog.lua`: every retail journal
+portrait, `{ file, name, boss }` sorted by boss, for the studio's guide picker.
+`<ej-boss.csv>` is the `id;path` lines of the community listfile under
+`interface/encounterjournal/ui-ej-boss-*`; `--names` (retail's
+`JournalEncounterCreature` table) gives the creature each file shows, else the
+file name does. The default art is left out, and so is everything at or above
+`CATALOG_MAX_FILE_ID` (1,000,000) in the generator: ids are allocated in the
+order art was added and the clients ship old art. That cut rests on four data
+points (607729, 607761 and 607805 load, 5875512 does not), not on any client's
+files, so check a picked guide in game.
+
+`--average` reads the catalog, finds each portrait in the folder by name
+(BLP or PNG, any case), sizes it to 128x64 as `like_crop` does and writes
+`images/PortraitGuideAverage.png`: white, its alpha the mean alpha of all of
+them, an outline of where a typical boss sits, the studio's fallback guide.
+Portraits missing from the folder, or not 2:1, are left out and the count is
+printed.
+
+An in-game pick is stored as `PortraitGuidePicks = { [encounterID] = fileID }`
+in the SavedVariables file. `make_bossportrait.py auto --guides DIR` reads it,
+looks the file id up in the catalog (`--catalog-file` to read another), and
+uses that portrait instead of the generated guide for the boss, trusted for the
+`like` candidate. A pick whose portrait is not in DIR, or whose id is not in the
+catalog, is noted in the row title on the sheet and the run carries on.
+
 ## item_meta.tsv
 
 The filter reads item quality/class/slot from `tools/item_meta.tsv`:

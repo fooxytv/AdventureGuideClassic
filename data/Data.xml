@@ -148,6 +148,8 @@
 
     <!-- Retail portrait per encounter, the portrait studio's guide overlay -->
     <Script file="data/PortraitGuides.lua" />
+    <!-- Every retail portrait the studio's guide picker can offer for any boss -->
+    <Script file="data/PortraitGuideCatalog.lua" />
 
     <!-- Tier-set token -> per-class set piece, for the loot preview -->
     <Script file="data/TierTokens.lua" />
