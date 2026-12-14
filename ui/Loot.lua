@@ -318,9 +318,7 @@ local function ButtonOnClick(self, mouseButton)
 			DressUpItemLink(target)
 		end
 	elseif mouseButton == "LeftButton" then
-		if lootItem.link then
-			ChatEdit_InsertLink(lootItem.link)
-		end
+		UI.LinkItem(lootItem.link)
 	end
 end
 
@@ -675,8 +673,8 @@ end)
 ]]
 local function ShowAcrossInstance(dataProvider, Collect)
 	local instance = AdventureGuideNavigationService.GetInstance()
-	local encounters = instance
-	if not (encounters and #encounters > 0) then
+	local encounters = InstanceService.GetEncounters(instance)
+	if #encounters == 0 then
 		encounters = { AdventureGuideNavigationService.GetEncounter() }
 	end
 
@@ -752,7 +750,7 @@ function component.Show()
 	-- filter already used; only the predicate inside Collect differs.
 	local instance = AdventureGuideNavigationService.GetInstance()
 	local acrossInstance = LootFilterService.GetPinnedFilter()
-		or (not encounter and instance and #instance > 0)
+		or (not encounter and #InstanceService.GetEncounters(instance) > 0)
 
 	if acrossInstance then
 		shownCount = ShowAcrossInstance(dataProvider, Collect)

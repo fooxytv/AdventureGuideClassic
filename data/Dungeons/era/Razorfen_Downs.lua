@@ -67,6 +67,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 10760, seasonFilter = "all" },
 			{ id = 10766, seasonFilter = "all" },
+			{ id = 274380, filter = "forever" }, -- Decaying Flesh Bands
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -180,6 +181,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 10772, seasonFilter = "all" },
 			{ id = 10774, seasonFilter = "all" },
+			{ id = 274385, filter = "forever" }, -- Abomination Chain
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -220,6 +222,7 @@ InstanceService.AddDungeon({
 			{ id = 10764, seasonFilter = "all" },
 			{ id = 10762, seasonFilter = "all" },
 			{ id = 10765, seasonFilter = "all" },
+			{ id = 274381, filter = "forever" }, -- Coldbringer Spine
 		},
 		sharedLoot = {},
 		rareLoot = {},

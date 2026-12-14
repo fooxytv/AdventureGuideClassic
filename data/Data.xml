@@ -104,6 +104,10 @@
     <Script file="data/Raids/tbc/The_Eye.lua" />
 
     <!-- Forever Raids -->
+    <!-- Forever's raids are these two plus Onyxia's Lair: the client's raid
+         achievements (Conqueror of the Wilds, of the Deeps, of the Lair) name no
+         other. Both files are tagged seasonFilter = "forever", so they show on
+         Forever only. -->
     <Script file="data/Raids/forever/Hyjal_Summit.lua" />
     <Script file="data/Raids/forever/The_Barrow_Deeps.lua" />
 
@@ -127,6 +131,16 @@
     <Script file="data/Quests/era/Uldaman.lua" />
     <Script file="data/Quests/era/Wailing_Caverns.lua" />
     <Script file="data/Quests/era/Zul_Farrak.lua" />
+
+    <Script file="data/Quests/forever/Alcaz_Prison.lua" />
+    <Script file="data/Quests/forever/Blackmaw_Hold.lua" />
+    <Script file="data/Quests/forever/City_of_Dalaran.lua" />
+    <Script file="data/Quests/forever/Excavation_Site_Wetlands.lua" />
+    <Script file="data/Quests/forever/KrolDok_Stronghold.lua" />
+    <Script file="data/Quests/forever/Ruins_of_Lordaeron.lua" />
+    <Script file="data/Quests/forever/Shapers_Terrace.lua" />
+    <Script file="data/Quests/forever/The_Drowned_City.lua" />
+    <Script file="data/Quests/forever/The_Hall_of_Thanes.lua" />
 
     <!-- Creature display ids per encounter, for the model viewer -->
     <Script file="data/CreatureModels.lua" />

@@ -220,7 +220,9 @@ local function FindBossFor(instanceName, itemID)
     if not (InstanceService and instanceName) then return nil end
     local instance = InstanceService.GetInstanceByName(instanceName)
     if not instance then return nil end
-    for _, encounter in ipairs(instance) do
+    -- Only the bosses this client has, so an item a Forever-only boss shares with
+    -- an Era one is attributed to the boss the player can actually find.
+    for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
         for _, key in ipairs(LOOT_KEYS) do
             for _, entry in ipairs(encounter[key] or {}) do
                 local id = type(entry) == "table" and entry.id or entry

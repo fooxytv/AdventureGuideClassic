@@ -48,6 +48,88 @@ class item of common quality or better with a real inventory slot.
 That deliberately excludes greys, Badge of Justice and other currency,
 recipes/designs/patterns, quest and attunement items, and fishing junk.
 
+## forever_loot_tool.py
+
+What WoW Forever drops from the original dungeons and raids that the Era data does
+not list, and which bosses Forever has that we lack. It writes a report and a JSON
+file for an apply step; it never touches `data/`.
+
+```bash
+python tools/forever_loot_tool.py run --out <dir>        # fetch what is missing, then report
+python tools/forever_loot_tool.py fetch --refresh        # a new build: re-read the build list
+python tools/forever_loot_tool.py fetch --refetch-missing  # retry tooltips that named no dropper
+python tools/forever_loot_tool.py report --out <dir>     # offline, from the cache only
+python tools/test_forever_loot_tool.py                   # tests for the parsing and the diff
+```
+
+`report.txt` is for reading: per instance, Forever's boss list against ours, the new
+items per boss with drop chance, items of ours whose Forever tooltip names another
+dropper, and counts of items with no dropper. `additions.json` is the same per data
+file: `additions` (boss name to `{id, name, chance}`), `foreverBosses` (each with its
+`encounterID`, `order` and our matching encounter or `null`, plus npc ids, level and
+type for the ones we lack), `oursNotInForever` and `suspects`.
+
+Everything downloaded is cached under `tools/.cache/forever_loot/` (gitignored), so a
+rerun makes no requests and produces the same output. Point `FOREVER_LOOT_CACHE` at
+another directory to keep it elsewhere. Requests go at most three at a time (`--jobs`),
+each worker waiting 0.2 s before a request (`--delay`), with retries and backoff;
+Wowhead's DNS blips are routine. After 25 failures in a row (`--max-failures`, 0 to
+disable) the fetch stops with a message instead of recording thousands; rerun `fetch`
+once the site is back, and what was already downloaded is kept. The build used is the
+highest version in the build list, and NPC search files are named with a short hash of
+the name (an older cache's search files are simply fetched again).
+
+### Where the data comes from
+
+Forever ships no Journal tables, so nothing says "this boss drops this item":
+
+| Source | Gives |
+|---|---|
+| wago.tools `Item`, `wowf` vs `wow_classic_era` | new gear: Weapon/Armor ids Forever has and Era does not |
+| wago.tools `DungeonEncounter` (`wowf`) | each map's boss list, ordered, with encounter ids |
+| wago.tools `Achievement`/`CriteriaTree`/`Criteria` | the Forever raids' boss lists and npc ids |
+| `nether.wowhead.com/forever/tooltip/item/<id>` | "Dropped by" and "Drop Chance" |
+| `www.wowhead.com/forever/search/suggestions-template` | npc ids for a boss name |
+| `nether.wowhead.com/forever/tooltip/npc/<id>` | level, type, classification, subtitle |
+
+**A tooltip names only the top dropper.** An item two bosses share is credited to
+one of them, and an item Wowhead has not seen drop names nobody. Level-60 and raid
+coverage is thin for exactly that reason; `--refetch-missing` is how a later run
+picks up what Wowhead has learned since.
+
+**Only normal-difficulty encounters count.** Blackfathom Deeps, Gnomeregan and
+Sunken Temple also carry their Season of Discovery raid encounters in the same map
+(difficulties 198, 201, 215).
+
+**The Forever raids have no `DungeonEncounter` rows.** Hyjal Summit (map 2981) and
+The Barrow Deeps (3052) are listed only by their "Defeat the following encounters
+in ..." achievements, whose criteria are creature kills (npc ids) or encounter ids.
+
+### Matching a dropper to a boss
+
+By name first, normalised. Then, per instance file:
+
+- `MEMBERS` maps the creatures of a multi-NPC fight to the fight: Ring of Law, The
+  Seven, Lost Dwarves, Edge of Madness, Silithid Royalty, Twin Emperors, the Four
+  Horsemen, Gyth for Rend, and Hyjal's Council of Thorns and Time-Lost Battalion.
+- `RENAMES` maps a `DungeonEncounter` name to ours where they are the same encounter
+  (`Geilhast` and `Gelihast`, `The Seven` and `Chest of The Seven`).
+- A name joined by "and" or "&" is split, so Jarien or Sothos finds "Jarien and
+  Sothos" and Forever's separate Weaver finds our "Weaver and Dreamscythe".
+- A dropper with three or more new items that still matches nothing is looked up
+  by npc id and matched against the ids the achievements and our `npcs` fields
+  carry. That is how "Bandalar, Summit Guardian" finds the achievement's "Bandalar"
+  and Valdrus Blackthorne finds "The Wild King". The report lists every such match.
+
+Only uncommon and better is proposed, and never an item already listed under that
+boss with a tag Forever shows, so applying `additions.json` and rerunning proposes
+nothing. An item already listed under a different boss, or under the right boss with
+a tag Forever hides, is reported instead of proposed.
+
+The instance list is `INSTANCES`, explicit because `mapID` in the Era files is not
+always a map id (Scarlet Monastery says 1004). Forever's own dungeons are indexed only
+so that their bosses' drops are recognised; they are curated by hand already.
+
 ## gen_tier_tokens.py
 
 Regenerates `data/TierTokens.lua` from AtlasLoot's `Token.lua`:
@@ -68,7 +150,12 @@ Corrects `npcs` in the encounter data and regenerates `data/CreatureModels.lua`:
 
 ```bash
 python tools/gen_creature_models.py [--dry-run] [--skip path ...]
+python tools/gen_creature_models.py --models-only   # leave npcs alone
 ```
+
+`--models-only` regenerates the display table and touches no encounter data, which
+is what to use when the point is the models: the `npcs` pass rewrites dozens of
+lines across the data files and does not belong in a change about something else.
 
 Both outputs join on `encounterID`, the one field in our data that is reliable.
 Much of `npcs` was a placeholder (`{2135, 12456, 12314}`) copy-pasted across 156
@@ -81,6 +168,42 @@ copies — 68 entries have mismatched counts, so zipping them by index would
 attach the wrong model to half the heroic encounters.
 
 Use `--skip` to leave files with uncommitted work alone.
+
+### Where AtlasLoot has no model
+
+AtlasLoot carries no `DisplayIDs` for about a quarter of the encounters we ship, and
+those bosses opened the model viewer on an empty frame with nothing to say why — 65
+of them, Ghamoo-ra and Mekgineer Thermaplugg among them. They are filled in from
+`npc_models.tsv`, the CMaNGOS Classic world database, by three joins:
+
+| Join | Fills |
+|---|---|
+| `encounterID` as an npc id, **name agreeing** | 24 |
+| the encounter's own `npcs` list | 3 |
+| the boss's name, when it picks out exactly one creature | 2 |
+
+The first works because **Era encounterIDs are vanilla npc ids** — Ghamoo-ra is
+encounter 4887 and npc 4887.
+
+**The name has to agree, and that is not belt and braces.** Only Era numbers its
+encounters that way; SoD and Forever use a different scheme that lands in the same
+range, so City of Dalaran's Arcane Anomaly is encounter 3298 and npc 3298 is
+Gabrielle Chase. Taking the id on trust fills the table with confidently wrong
+models — an Adder for Mana Devourer, a goblin called Nogg for Bjork — which is
+worse than the empty frame it set out to fix, because nothing about it looks broken.
+Twenty-four such collisions are rejected on exactly this check.
+
+Agreement allows one loosening: a paired encounter is named for both creatures but
+numbered for one, so "Weaver and Dreamscythe" matches npc 5721, Dreamscythe. Either
+half of an `and` counts. Nothing looser, or the collisions come back.
+
+That leaves 15, all invented content with no creature in a Classic database: Demon
+Fall Canyon's six, Karazhan Crypts' six, Atrexis the Grave Knight, Alexei the
+Beastlord, and Reliquary of Souls, which is two spirits and has no single model at
+all. Those need a display id by hand.
+
+New display ids arrive without a measured height and fall back to a neutral camera
+distance, so `creature_heights.tsv` is worth regenerating after a run like this.
 
 ### creature_heights.tsv
 
@@ -112,7 +235,8 @@ https://wago.tools/db2/CreatureModelData/csv?build=<build>
 
 Build ids come from `https://wago.tools/api/builds`. The Era build only covers
 Era creatures, so TBC displays need a later Classic build as well; the committed
-file was built from `5.5.4.68806` with `1.15.9.68808` filling the gaps.
+file was built from `5.5.4.68806` with `1.15.9.68808` filling the gaps. Forever's own
+displays come from the `wowf` product, `1.60.1.70862`.
 
 The camera curve itself lives in `services/CreatureModelService.lua`, not here —
 tune `BASELINE_HEIGHT` there rather than regenerating this file.
@@ -221,3 +345,429 @@ are verified against real files; palettised and BGRA are implemented from the fo
 and have not had a sample to test against. BLP1 is reported rather than guessed at.
 
 Needs Pillow (`pip install pillow`); no other dependency.
+
+## make_lorebg.py
+
+Builds an instance's lore background -- the picture behind the overview text.
+
+Forever publishes no journal, so its dungeons ship no `UI-EJ-LOREBG-*` art and the
+overview falls back to a flat dark panel. Making one by hand in Photoshop is slow and
+hard to repeat; it is also unnecessary, because a lore background is a recipe rather
+than a composition.
+
+```sh
+python tools/make_lorebg.py build <source> CityOfDalaran
+python tools/make_lorebg.py build <source> CityOfDalaran --zoom 1.3 --pan-y 0.3
+```
+
+`build` writes `images/UIEJLoreBG<Name>.png` and prints the `splash` line to paste
+into the instance's data file. The source may be PNG, JPEG or BLP; `--zoom` and
+`--pan-x/--pan-y` choose the crop when the default centre is wrong.
+
+Forever's own loading screens are the best sources and are already the right subject:
+they live in the client under `Interface/GLUES/LOADINGSCREENS/Camelot160/Main/`, as
+2992x1684 painted art. The flat grey bands they are padded with are detected and
+trimmed, so the source can be passed as it comes.
+
+### The frame
+
+`lorebg_mask.png` and `lorebg_frame.png` beside the script are the template, measured
+from the 179 retail lore backgrounds rather than guessed:
+
+- The canvas is 512x512 and the picture occupies exactly (4, 4)-(394, 340).
+- The torn edge is an alpha mask, identical in 99.4% of pixels across all of them.
+- The frame is an overlay, which is why `splash` art cannot simply be a screenshot.
+  Pixels near the edge barely vary between instances -- a luminance spread of about
+  17 six pixels in, against 100 forty pixels in -- so frame and picture separate on
+  that spread.
+
+`python tools/make_lorebg.py frame <dir-of-retail-lore-art>` rebuilds both from a
+folder of `UI-EJ-LOREBG-*` art. That has been run; it is here so the two templates
+are reproducible rather than mystery binaries, and needs running again only if they
+are lost.
+
+## make_bossportrait.py
+
+Builds a boss portrait -- the cut-out of the model on the encounter button.
+
+```sh
+python tools/make_bossportrait.py worklist              # who still needs one
+python tools/make_bossportrait.py worklist --names      # the filenames to shoot
+python tools/make_bossportrait.py batch shots/ --wire   # do the lot
+python tools/make_bossportrait.py build shot.png LynTheIgnored
+python tools/make_bossportrait.py build shot.png LynTheIgnored --tolerance 40 --erode 2
+python tools/make_bossportrait.py check images/UIEJBossLynTheIgnored.png --key 242,0,242
+python tools/make_bossportrait.py check --all           # every portrait, one line each
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua   # contact sheet
+python tools/make_bossportrait.py auto shots/ AdventureGuideClassic.lua --wire
+```
+
+`check` measures the three things that go wrong without looking wrong: backdrop
+left in the picture, a creature too thin to read, and art sitting behind the boss
+name. It also tests the portrait against the standard below and exits 1 if it
+misses, with a `[fail]` line per rule naming the measured value and the allowed
+range. Run it on anything built from a screenshot.
+
+### The standard, from UI-EJ-TEMPLATE.psd
+
+The template is the maintainer's Photoshop file (kept on the NAS at
+`//192.168.1.166/Public/portraits`). It is a 128x64 canvas with **no guides**; what
+it holds is one layer per portrait placed by hand -- 60 of them, each a model
+exported from the game with its background removed, then sized and positioned on
+the canvas. 53 of the shipped PNGs match a layer pixel for pixel. So the standard
+is how those layers sit on the canvas, not a rule anyone wrote down.
+
+Measured the way `check` measures a PNG: pixels with alpha above 128, after the
+drop shadow every shipped portrait carries. Each limit is the template's own
+extreme across all 60 layers, so every placed portrait passes and nothing tighter
+is asked.
+
+| Rule | Measures | Allowed | Template range (60 layers) |
+|---|---|---|---|
+| top | top row of the creature | <= 19 | 0-19, median 6; 16 layers run off the top |
+| bottom | bottom row | >= 62 | 64 on every layer: always a bust cut off by the edge; 2 short allowed because portraits cut from retail art stop a pixel or two above it |
+| width | creature width | >= 58 | 58-128, median 88 |
+| left margin | empty columns on the left | <= 25 | 0-25 |
+| centre | centre of the creature's box, x | 42-67 | 42.5-66.5, median 57 |
+| coverage | % of the 128x64 canvas that is creature | >= 23 | 23.4-62.1, median 37.7; the low end is the two goblins |
+| flat top (warning only) | longest straight run on the top row, when that row is below y 0 | <= 16 | 1-16 |
+
+What the template is telling the artist: frame the head and shoulders, not the
+body. Crown in the top third, chest running off the bottom edge, at least half the
+canvas wide, and sitting left of the middle because the boss name is drawn over
+the right-hand side (the `[warn]` about the name strip still covers x 109 on).
+
+Two failures it cannot measure. A head cut off at the neck still has a top row
+and a width; Unstable Sentinel fails only because what is left sits one row too
+low. A pale fringe from a white backdrop cannot be told apart from light hair by
+pixel colour -- the template's blonde layers have more light edge pixels than
+Arcane Anomaly's fringe -- so that one still needs eyes.
+
+`flat top` is the weakest rule: a long straight edge on the top row is what a cut
+looks like, but horizontal arms or a throne back measure the same way. So it is
+printed as a `[warn]` and never fails a portrait or the exit code; look at the art.
+
+`width` and `left margin` stand in for zoom, which a finished PNG cannot show
+directly: a waist-up figure framed too far out (Atrexis, Lyn, Shade) is narrow and
+sits right. They do not separate that from a slim figure framed correctly --
+Katerina the Cleaner head and shoulders is 53 across. So for a bust `auto` sized on
+the head (below), whose zoom is the template's by construction, they are warnings
+rather than failures; `check` still fails them.
+
+### Shooting one yourself, start to finish
+
+Read this before taking a single screenshot. Everything in it was learned by
+getting it wrong first, and none of the failures announce themselves -- a
+portrait that is wrong still looks like a portrait.
+
+**1. Open the studio.** `/agc portraits`, in game. Pick the boss from the two
+dropdowns. A display id is filled in where the addon knows one; where it does
+not, the boss is marked `no model` in red and you need the id before anything
+else can happen. Type it in the box.
+
+**2. Pick a backdrop the creature cannot contain.** The `Magenta` / `Green`
+button. Magenta suits almost everything -- but it is high red and blue against
+low green, and so is a nerubian spider, so magenta read Creeping Malison's legs
+as backdrop and no tolerance fixed it. A purple, pink or red creature wants
+green. A felguard or anything lime wants magenta.
+
+**3. Frame it.** Zoom, Turn, Lift, Left and Right; the wheel zooms; Shift takes
+bigger steps. Fill the white guide box with the creature, crown on the gold
+line, **and keep the feet out of shot** -- see the two sections below, which are
+the ones that actually decide whether a shot works.
+
+**4. Shoot.** The panel and the guide hide themselves, and the chat line names
+the boss and prints the flags that shot wants:
+
+```
+[AGC] shooting Creeping Malison (Karazhan Crypts)  --crop 1596,813,648,309 --height 55
+```
+
+Screenshots land in the client's `Screenshots` folder as lossless TGA; the studio
+sets that while it is open and puts your setting back when it closes.
+
+**5. Build, with the flags from that line.**
+
+```sh
+python tools/make_bossportrait.py build "<shot>.tga" CreepingMalison --crop 1596,813,648,309
+```
+
+The name takes no spaces and no prefix. Watch the `cleared N% as background`
+line: 40-85% is normal, and it says so itself if it is below 2% or above 97%.
+
+**6. Check it, before believing it.**
+
+```sh
+python tools/make_bossportrait.py check images/UIEJBossCreepingMalison.png --key 242,0,242
+```
+
+This is not optional politeness. A creature covering the plate's top-left corner
+once inverted the key completely -- the model removed, the magenta kept -- and
+the result **scored better on coverage than the real thing**, because the
+backdrop counted as creature. It took a colour check to notice.
+
+**7. Wire and commit.** The build prints the `portrait = I.UIEJBoss<Name>,` line
+for the encounter in `data/`, unless `batch --wire` has already done it. Commit
+the PNG and the data line together.
+
+### Four rules that cost a day each to learn
+
+**Pass `--crop`, always.** Everything after it crops to the outline of whatever
+is not backdrop, so without it a shot framed perfectly inside the guide box is
+still cut to the whole creature. Same plate: 18% solid cropped to the creature,
+36% cropped to the box.
+
+**Panning the model does not move the portrait.** The tool crops to the outline
+and recentres it at x 59, so where the creature stood in the shot makes no
+difference at all to where it lands. To move one, make it narrower with
+`--height` and *then* move it with `--centre-x`.
+
+**Density is a check, not a goal.** A close-up of a spider's legs measured 51%,
+better than anything else shipped, and read as nothing at all. Use the number to
+catch a portrait that is too thin, never to choose between two that both read.
+
+**Measure before theorising.** Twice the obvious explanation was wrong and a
+histogram gave the real one in a minute: Dark Rider's halo looked unkeyable and
+turned out to have a clean valley at tolerance 90, and `--box-alpha` was built
+on a theory about bounding boxes that the numbers flatly refused, then reverted.
+
+### The whole job, three steps
+
+1. `worklist --names` prints one filename per boss still on the placeholder id.
+2. Shoot those models, saving each under the name it printed. Capitalisation,
+   spaces, underscores and apostrophes are all ignored when matching, so
+   `lyn_the_ignored.png` finds Lyn the Ignored.
+3. `batch shots/ --wire` builds every one into `images/` **and** repoints that
+   encounter's `portrait` in `data/`.
+
+`--wire` edits one line per boss and nothing else, preserving the file's line
+endings; `--dry-run` shows what it would do first. Files matching no boss on the
+placeholder are listed rather than guessed at, so a typo is reported instead of
+landing on the wrong encounter.
+
+It writes `images/UIEJBoss<Name>.png` and prints the `portrait` line. The source may
+be PNG, JPEG or BLP; art that is already a 128x64 cut-out is taken as it stands, so
+retail's own `UI-EJ-BOSS-*` files can be used directly.
+
+### Automatic portraits
+
+The studio's "Shoot all" photographs every boss in an instance twice, once on
+magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
+`auto` turns that folder of anonymous screenshots into portraits, in six steps:
+
+1. **Shoot** in the studio, then `/reload` or log out so the log reaches disk.
+   Most models settle facing the right way on their own. One that does not is
+   turned once with Turn in the studio, which saves that turn for its model; Shoot
+   all then uses the saved turn of each model Turn was pressed on, and leaves the
+   rest at their own resting turn -- Zoom or Lift alone saves a pose but not a
+   turn. Zoom, lift and pan are fixed.
+   Shoot all walks the bosses in the studio's current scope, so with "Needs art"
+   on it shoots only the bosses still carrying the placeholder.
+2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
+   pairs each screenshot with its boss by the log, mattes the creature from the
+   two plates, cuts three busts (tight, medium, loose) and writes everything to
+   `<Screenshots>/agc-auto` (or `--work DIR`).
+3. **Look** at `sheet.png`: one row per boss, the three candidates at 3x, the pick
+   outlined in gold. A candidate that misses the standard has the rules it failed
+   in red and any warning (a flat top) in amber below, and the row title says how
+   the matte was made, whether the creature runs off the shot, whether the studio's
+   model frame clipped it (a long straight edge along its top or sides), and
+   whether the boss needs the studio.
+4. **Change** anything you disagree with and look again:
+   `auto ... --pick "Overseer Wrex=loose" --pick "The Questioner=none"`. This
+   redraws the sheet and wires nothing.
+5. **Wire:** `auto <Screenshots> <SavedVariables> --wire` copies the picks into
+   `images/` and repoints each `portrait` in `data/`.
+6. **Clear the log** once the dungeon is wired: `/run AGC_PortraitShotsClear()`.
+   Otherwise the next `auto` processes the old sessions again while their
+   screenshots are still in the folder. A boss you have already wired is left
+   alone (see *Accepted picks* below), but the sheet is cluttered with it.
+
+If the log has shots but none pairs with a screenshot, `auto` stops and prints
+the newest stamps from each side rather than drawing an empty sheet: usually the
+wrong Screenshots folder, or a SavedVariables file copied before the `/reload`.
+
+**How the busts are framed.** The template frames head and shoulders: on its 42
+humanoid layers the head, crown to chin, takes 20-36 of the 64 rows -- quartiles
+24 and 30, median 26.5 -- with the chin at about row 34. Medium is sized to the
+median head, tight to the upper quartile and loose to the lower. The chin cannot be
+found on a shot's silhouette (shoulder armour rises level with the jaw, so the
+narrowest row under the crown is the brow), so the head is taken as 0.135 of the
+creature's height from its crown: 0.130, 0.135 and 0.146 on Katerina the Cleaner,
+The Questioner and Overseer Wrex. That applies to anything taller than it is wide.
+It overstates a short, broad creature's head, so such a bust is then made taller,
+and so smaller, until it is no wider than 85 of the 128 columns (96 tight, 77
+loose): the template's layers are 57-128 wide, median 85, and Blizzard's Blackrock
+Depths male dwarves (Angerforge, Hurley, Thaurissan, Fineous) are 81-85 wide with
+heads of 17-22 rows. Wrex's shoulders filled all 128 and his head took 33 rows to
+The Questioner's 28; a cap of 100 still left him 103 wide with a head of about 26,
+a size larger than those dwarves. At 85 he is 86 wide, head about 19-22 rows. The
+Questioner (84 wide, so 85 is the lowest cap that leaves him alone) and Katerina
+(53) are untouched. A creature wider than tall -- a beast side on, a spider, a dragonhawk with its
+wings out -- has no head to size by, and is sized by its width where the bottom
+edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).
+The crown sits at row 6 and the middle at x 57 either way.
+
+The pick is medium if it meets the standard, else tight, else loose, else none --
+a boss with no pick is left alone and needs the studio. A boss whose current
+portrait already meets the standard is skipped, unless you named it in `--pick`.
+
+**Accepted picks.** `--wire` records every boss it wires in
+`tools/portrait_picks.json` (commit it with the art): art key, encounterID, the
+variant, whether it was forced with `--pick` or framed on the head, and the hash
+of the file it wrote. A recorded portrait counts as passing even where it misses
+the standard -- a later `auto` skips it rather than replacing your choice, and
+`check` reports it as `accepted (forced)` or `accepted (head-framed)` instead of
+FAIL, exiting 0. A head-framed record covers only width and left margin, the two
+rules `auto` relaxes for it. The hash ties a record to that exact file, so a
+portrait changed since is judged afresh.
+
+Two shot bosses whose names give the same art key (one name in two instances)
+would both be wired to `UIEJBoss<Key>.png`, so `auto` refuses that run.
+
+`--wire` shoots, keys and crops nothing. It wires exactly what the latest sheet
+showed, and refuses if any candidate file has changed since (each is hashed in
+`manifest.json`), so nothing reaches `images/` that you have not seen. It cannot
+be combined with `--pick`: change a pick, look at the new sheet, then wire.
+
+### The drop shadow
+
+Every portrait gets one, because every one of the 64 made by hand already had one
+and a new portrait without it reads as pasted on rather than placed. `--no-shadow`
+opts out.
+
+The numbers were recovered rather than guessed: modelling each shipped portrait as
+`opacity * blur(shift(silhouette))` and fitting the four parameters gives the same
+answer on all of them, and applying it to a cut-out with no shadow reproduces that
+fit exactly.
+
+| | |
+|---|---|
+| Offset | 4 right, 0 down |
+| Blur | Gaussian, radius 3 |
+| Opacity | full |
+| Colour | black |
+
+Two things to know. It is applied to the finished 128x64 canvas, blurred on a
+padded copy so a model touching an edge does not have its shadow eaten there. And
+**it doubles if the source already has one**, which nothing can detect — a shadow
+is indistinguishable from dark pixels belonging to the creature — so rebuild from
+the original shot, never from `images/`.
+
+Retail's own art carries a soft halo of its own, symmetrical rather than offset.
+The shadow still goes on, since that halo is not a drop shadow and the result sits
+with ours, but it lands a little heavier than on a clean cut-out.
+
+The format, measured from the 59 shipped and confirmed against retail's (also
+128x64): the model stands on the bottom edge, fills about 60 of the 64 points of
+height and 96 of the 128 across, and centres at x 59 rather than 64.
+
+### Shooting the model
+
+What the script cannot do is produce the model. That still comes from the game,
+through the addon's own viewer -- `/run AGC_NpcPreview(id)`.
+
+**Shoot it against a flat colour the model does not contain.** Magenta or green, for
+the same reason film uses them. The backdrop is removed by flooding in from the
+edges, so a creature sharing the backdrop's colour somewhere in its middle will not
+be punched through. The edges are the hard part: an edge pixel is a genuine blend of
+model and backdrop, and recovering those is what decides whether the result looks
+cut out or looks like it has a coloured rim.
+
+That recovery is a colour-difference key rather than a distance test, because
+distance does not work -- half a dark model mixed into magenta still lands far from
+magenta, so it reads as pure model and keeps its rim. What shrinks in proportion as
+model mixes in is the backdrop's shape: magenta is high red and blue against low
+green. That is what is measured. If a rim survives anyway, raise `--erode`.
+
+### Frame the upper body, not the creature
+
+The single thing that decides whether a shot works, and the one that is least
+obvious: **shoot the head and upper ribcage, not the whole model.**
+
+A portrait is 128x64 and the tool scales the creature to 61 points tall whatever it
+was shot at, so a full-body shot spends that height on legs and thin air. Marrowgar
+is the clearest case -- a cage of bone with gaps -- and the numbers are stark. What
+counts is how much of its own bounding box a portrait fills with solid pixels:
+
+| | fills |
+|---|---|
+| the hand-made portraits | 34-55% |
+| retail's own | 34-37% |
+| full-body shots of the same model | 9-26% |
+| the same four shots, cropped to the guide box | 30-38% |
+
+Below about 25% a creature stops reading as itself and becomes scattered specks.
+Retail frames the same model the same way, which is worth noticing before deciding
+their art is simply better drawn.
+
+**Pass `--height` when the studio prints one.** The tool scales whatever it is
+handed to a fixed 61 points, which throws size away: a kobold and an ogre come out
+level, and which of two undead looks bigger is decided by how much air happened to
+surround them in the shot. The studio draws a gold **crown line** across the guide
+box at the height the creature's own measured model height asks for, and prints the
+matching `--height` beside the shot. Shoot with the crown on the line and two
+creatures the game says are the same size come out the same size, with no race
+table anywhere. A creature with no measured height gets no line and no flag.
+
+**Pass `--crop`.** The white guide box in the studio was advice and nothing more
+until the two halves were joined: the tool crops to the outline of everything that
+is not backdrop, so a shot framed perfectly inside the box was still cut to the
+whole creature, legs and all. The studio now prints the box as a pixel rectangle
+beside each shot -- `--crop 1596,813,648,309` -- and that rectangle is the framing.
+The four Harbinger plates measure 15-25% of their box cropped to the creature and
+30-38% cropped to the guide; they are the same four shots.
+
+Cropping above the feet also loses the **ground glow**, which is the other thing
+that ruins a shot. A model standing in its own light pools that light on the floor,
+and the glow is additive -- it takes the backdrop's colour and keys as creature. On
+a green plate it arrives as a lime mass across the bottom third. No tolerance
+removes it, because the pixels genuinely are part model and part backdrop; keeping
+the feet out of frame is the only thing that works.
+
+One tolerance note. Fire and magenta share red and blue, so a burning model keyed at
+the default 48 keeps magenta inside the flames. Harbinger of Sin needed 75.
+
+## make_dungeonbutton.py
+
+Builds an instance's two smaller pictures: the tile in the instance list, and the
+round portrait on the overview header.
+
+```sh
+python tools/make_dungeonbutton.py build <source> CityOfDalaran
+python tools/make_dungeonbutton.py build <source> CityOfDalaran --pan-x 0.5
+python tools/make_dungeonbutton.py check <source> TheHallOfThanes
+```
+
+`build` writes `images/UIEJDungeonButton<Name>.png` and
+`images/UIEJDungeonPortrait<Name>.png` and prints the `thumbnail` and `icon` lines to
+paste in. Same sources as `make_lorebg.py`, and the same grey bands are trimmed.
+
+An instance with no `thumbnail` gets a plain dark tile rather than a broken one, so a
+missing picture is easy to miss: City of Dalaran shipped without either of these for
+three weeks because nothing says anything is wrong.
+
+### The recipe
+
+Recovered from the five tiles that already shipped, by correlating each against its
+loading screen **on luminance**. The paintings are each a single hue, so a colour
+difference finds nothing and reports art as unrelated when it is a crop of exactly
+that picture -- which is what it did at first.
+
+- Everything is cut from the painted band, never the padded file.
+- The tile is the **left** of the band, at the tile's aspect, full band height. Left
+  rather than centre because these paintings put their subject left of centre, and
+  all five that shipped are anchored there. `--pan-x` overrides it.
+- The picture occupies (3, 3)-(172, 88) of a 256x128 canvas and is transparent
+  outside that. The margin is not decoration: the button draws a frame over the art,
+  and art without a margin runs under it.
+- The portrait is the centre square of that same crop, at 128x128.
+
+`check` rebuilds art that already ships and scores it against what is there, then puts
+the original back. That is how the recipe above was confirmed -- 0.96 on Excavation
+Site: Wetlands. The other two score lower because each was hand-nudged by a few
+percent of zoom, not because the crop is wrong.
+
+The portrait is masked round at runtime, so it must not also carry tex coords -- the
+client errors rather than ignoring one. See commit 642716a, "Crop the art, not the
+quad", which is what the tool's own docstring cites.

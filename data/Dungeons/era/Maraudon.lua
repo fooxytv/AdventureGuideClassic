@@ -103,6 +103,7 @@ InstanceService.AddDungeon({
 			{ id = 17754, seasonFilter = "all" },
 			{ id = 17752, seasonFilter = "all" },
 			{ id = 17755, seasonFilter = "all" },
+			{ id = 275864, filter = "forever" }, -- Putridus Wall
 		},
 		sharedLoot = {},
 		rareLoot = {},

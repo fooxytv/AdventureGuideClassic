@@ -253,7 +253,7 @@ function DungeonMap:RenderBossMarkers(mapID, scaledWidth, scaledHeight)
     local instance = InstanceService.GetInstanceByName(instanceName)
     if not instance then return end
     local visibleIndex = 0
-    for _, boss in ipairs(instance) do
+    for _, boss in ipairs(InstanceService.GetEncounters(instance)) do
         local pos = boss.mapPosition
         if pos and pos.mapID == mapID then
             visibleIndex = visibleIndex + 1

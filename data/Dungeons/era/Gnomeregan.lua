@@ -26,7 +26,9 @@ InstanceService.AddDungeon({
 		classification = "Elite",
 		portrait = 607628,
 		loot = {
-			{ id = 19445, seasonFilter = "all" }
+			{ id = 19445, seasonFilter = "all" },
+			{ id = 274042, filter = "forever" }, -- Skullduggery Belt
+			{ id = 274043, filter = "forever" }, -- Irradiated Shield
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -137,7 +139,8 @@ InstanceService.AddDungeon({
 		portrait = 607572,
 		loot = {
 			{ id = 9449, seasonFilter = "all" },
-			{ id = 9450, seasonFilter = "all" }
+			{ id = 9450, seasonFilter = "all" },
+			{ id = 274068, filter = "forever" }, -- Thermaplugg Medal of Honor
 		},
 		sharedLoot = {},
 		rareLoot = {},

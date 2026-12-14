@@ -310,7 +310,7 @@ function component.ShowSelectedView()
 		component.SelectOverview()
 	end
 
-	if selectedTab == lootTab and (encounter or (instance and #instance > 0)) then
+	if selectedTab == lootTab and (encounter or #InstanceService.GetEncounters(instance) > 0) then
 		components.Loot.Show()
 	elseif selectedTab == questTab and not encounter
 			and instance and QuestService.HasQuests(instance.name) then
@@ -338,7 +338,7 @@ function component.Refresh()
 		-- Enabled on the instance page too, where it lists every boss's loot at once.
 		local lootInstance = AdventureGuideNavigationService.GetInstance()
 		if (AdventureGuideNavigationService.GetEncounter()
-			or (lootInstance and #lootInstance > 0)) then
+			or (lootInstance and #InstanceService.GetEncounters(lootInstance) > 0)) then
 			unselectTab(lootTab)
 		else
 			disableTab(lootTab)

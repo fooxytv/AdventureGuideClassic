@@ -29,7 +29,10 @@ break by accident.
 3. `Compat.lua` — client detection, before anything that branches on the client
 4. `lib/TomCats/Images.lua`, MinimapButton, `DynamicTable.lua`, `Atlas.lua`
 5. `services/Services.xml`, `data/Data.xml`, `ui/UI.xml`, `ui/InstanceSelectTemplates.xml`
-6. `SlashCommands.lua`, `Bindings.lua`, `Main.lua`, `Probe.lua`
+6. `SlashCommands.lua`, `Bindings.lua`, `Main.lua`, `Probe.lua`, `LayerProbe.lua`
+
+Nothing in step 6 depends on the order *within* it: the slash handlers are closures that
+run long after every file has loaded, so a diagnostic added there can go at the end.
 
 ## The global facade — read this before writing any file
 
@@ -106,7 +109,8 @@ claimant is `Spell` or `Ability` — claimed by *something* was not a strong eno
 
 - **An instance table *is* its array of encounters**, and also carries `name`. So
   `for _, encounter in ipairs(instance)` walks the bosses. There is no
-  `instance.encounters`.
+  `instance.encounters`. To walk only the bosses this client has, use
+  `InstanceService.GetEncounters(instance)` (see *Encounter tags*).
 - Loot categories on an encounter: `loot`, `sharedLoot`, `rareLoot`, `veryRareLoot`,
   `extremelyRareLoot`.
 - `AdventureGuideNavigationService.GetEncounterLoot([encounter])` returns **item IDs**
@@ -195,7 +199,7 @@ python ci/scripts/check_globals.py # every global read must be declared
 exists, and a lint nit is not a reason to fail a CurseForge upload.
 
 **`ci/tests/smoke_test.py` is the one to reach for first.** It follows `Script` and
-`Include` from `Main.xml`, loads all 141 files against `ci/tests/wow_stub.lua`, and
+`Include` from `Main.xml`, loads every registered file against `ci/tests/wow_stub.lua`, and
 asserts `Compat`'s flags, the loot filter's verdicts and the instance counts -- once
 each for `era`, `sod`, `tbc`, `forever` and `forever_old`. The stub owns
 `GetBuildInfo`, `WOW_PROJECT_ID` and whether `C_Seasons` exists at all, so a
@@ -378,6 +382,7 @@ the same thing:
 | `classic` | Era and SoD, not TBC |
 | `tbc` | TBC only |
 | `forever` | Forever (1.60.x) only |
+| `noforever` | everywhere *except* Forever |
 | `exclusive` | legacy spelling of `sod` |
 | `restricted` | legacy: everywhere *except* SoD |
 
@@ -391,6 +396,51 @@ loot = {
     { id = 27448, filter = "tbc", difficulty = "heroic" },  -- TBC heroic only
 }
 ```
+
+### Encounter tags
+
+A boss (an entry in an instance's array) may carry `filter` too, but **only `forever`
+and `noforever` are read** there: a boss only Forever has, and one Forever removed or
+merged. Any other value, or none, means the boss is on every client that shows the
+instance. Tag rather than delete: Era still needs the boss Forever dropped.
+
+`InstanceService.IsEncounterIncluded(encounter)` is the one decision, and
+`InstanceService.GetEncounters(instance)` is the filtered list. **Walk that, not
+`ipairs(instance)`**, anywhere a boss is shown, counted or detected: the journal list,
+loot, discovery, the tracker, kill detection, map markers, search, suggestions and the
+wishlist all do. The deliberate exceptions are the portrait studio, which needs every
+boss, and resets, where clearing a boss the client cannot see is harmless.
+
+```lua
+{
+    name = "Miner Johnson",
+    filter = "forever",          -- Forever only
+    encounterID = 1234,          -- illustrative; matched by ENCOUNTER_END / BOSS_KILL
+    loot = { { id = 273289, filter = "forever" } },
+},
+```
+
+`optional = true` marks a boss a full clear routinely skips -- summoned, sought out,
+or behind an event (Forever's Jarien and Sothos, Isalien, Gahz'rilla). The dungeon
+tracker does not wait for it: a run ends, and re-entry counts as a fresh run, with it
+still standing. Rare spawns (`classification` containing "Rare") are already treated
+that way. A boss that is neither counts, so leave the tag off anything a clear must
+include: on a boss that should hold the run open it ends the clock early.
+
+### `side`, for the two faction-locked instances
+
+An instance may carry `side = "Horde"` or `side = "Alliance"`. Nil means either side,
+which is everything except **Ragefire Chasm** (inside Orgrimmar) and the **Stormwind
+Stockade** (inside Stormwind). `side` is the same tag `QuestService` reads on a quest.
+
+It is read by `SuggestionService` only, and deliberately: the journal still *lists* both,
+as retail's Encounter Journal does, and only what the addon **recommends** is filtered.
+Suggesting a dungeon the character cannot walk into is the same mistake as suggesting one
+they are too low for, which is why it sits beside the `minLevel` check.
+
+Do not tag an instance merely because it is in the other faction's territory —
+Gnomeregan, Deadmines and Shadowfang Keep are all reachable by both, and tagging them
+would hide content players legitimately run.
 
 Dungeons tag the same way. **Era raids do not tag at all**: all eleven in
 `data/Raids/era/` carry a `season` boolean instead and have no instance-level
@@ -410,21 +460,27 @@ it to be read.
 |---|---|
 | `AGC_Probe()` | what the addon thinks it is running on |
 | `AGC_ProbeEvents()` | which events this client refuses to register (`/agcprobeevents`); raises one real error per restricted event |
+| `AGC_Layer()` | which layer/shard the character is on (`/agc layer`), read off a nearby creature's GUID; no client exposes a layer API |
 | `AGC_PreviewQuests("active")` | draw every quest row in that state (`available`, `active`, `completed`; no argument to clear) |
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
 | `AGC_ToggleDebug()` | encounter-detection debug printing |
 | `AGC_MarkDefeated("Deadmines", "Mr. Smite")` | mark one boss beaten without beating it |
+| `AGC_SimulateKill("The Deadmines", "Mr. Smite")` | everything a real kill does: the mark, the split, the journal refresh, then the toast and sound (debounced like a real kill: the same boss again within 5s is recorded but not toasted) |
 | `AGC_MarkInstanceDefeated("Deadmines")` | mark every boss in an instance |
 | `AGC_ResetInstance("Deadmines")` | clear defeated marks for one instance |
 | `AGC_ResetAllEncounters()` | clear them everywhere, raids included |
 | `AGC_ResetAllDungeons()` | clear every dungeon, leaving instances you are saved to alone |
 | `AGC_SetLeftOff("Hillsbrad Foothills", 32, 3)` | fake the levelling reminder: zone, level, and how many days ago |
 | `AGC_ProgressDump()` | every defeat stored for this character, as `Instance\|Boss` |
+| `AGC_PreviewTracker("The Deadmines")` | show the dungeon tracker for that instance outside it; no argument goes back to the real one |
+| `AGC_StartTrackerRun()` | start the tracker's run clock for the current or previewed instance without a pull; `AGC_MarkDefeated` then records split times |
 | `AGC_Wishlist()` | print the wishlist |
 | `AGC_CheckEquipped()` | re-run the equipped-item wishlist sweep |
 | `AGC_ModelDump()` | what the model preset asks for next to what the model reports back |
 | `AGC_ModelPoke()` | drive each model camera control in turn, two seconds apart, to find which one the client honours |
 | `AGC_NpcPreview(id)` | show an NPC model |
+| `AGC_NpcDisplays()` | the display id behind each npc id in the open instance, as `HAND_PICKED` lines; or pass npc ids |
+| `AGC_PortraitShotsClear()` | empty the portrait studio's Shoot all log, `SavedVariables.PortraitShots` |
 | `TestLevelUpToast()`, `TestLevelUpToastAt(level)` | level-up toast |
 | `TestBossDefeatedToast()`, `TestBossDefeatedToastCustom(name)` | defeat toast |
 | `TestWishlistToast()`, `TestWishlistToastCustom(itemID)` | wishlist toast |

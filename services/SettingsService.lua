@@ -23,7 +23,16 @@ local defaults = {
 	-- Learnable-spell row on the level-up toast. Off by default while the data is
 	-- still being validated; opt-in from the settings panel.
 	LevelUpSpells = false,
+	-- The on-screen boss list inside a dungeon or raid. Position is nil until the
+	-- frame is first dragged.
+	DungeonTracker = true,
+	DungeonTrackerPosition = nil,
+	-- The run clock and per-boss split times on the tracker.
+	DungeonTrackerTimer = true,
+	-- How the tracker is drawn: "journal", "quest" or "window".
+	DungeonTrackerStyle = "journal",
 }
+local TRACKER_STYLES = { journal = true, quest = true, window = true }
 local SCALE_MIN = 0.5
 local SCALE_MAX = 1.5
 local TOAST_TYPES = { "LevelUp", "BossDefeated", "WishlistItem" }
@@ -87,6 +96,60 @@ end
 function SettingsService.SetLevelUpSpellsEnabled(enabled)
 	EnsureSettings()
 	SavedVariables.Settings.LevelUpSpells = enabled
+end
+
+function SettingsService.GetDungeonTrackerEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTracker
+	if value == nil then return defaults.DungeonTracker end
+	return value and true or false
+end
+
+function SettingsService.SetDungeonTrackerEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTracker = enabled and true or false
+end
+
+function SettingsService.GetDungeonTrackerTimerEnabled()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTrackerTimer
+	if value == nil then return defaults.DungeonTrackerTimer end
+	return value and true or false
+end
+
+function SettingsService.SetDungeonTrackerTimerEnabled(enabled)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerTimer = enabled and true or false
+end
+
+-- Anything saved that is not a known style, including nil, reads as the default.
+function SettingsService.GetDungeonTrackerStyle()
+	EnsureSettings()
+	local value = SavedVariables.Settings.DungeonTrackerStyle
+	if TRACKER_STYLES[value] then return value end
+	return defaults.DungeonTrackerStyle
+end
+
+function SettingsService.SetDungeonTrackerStyle(style)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerStyle = TRACKER_STYLES[style] and style or nil
+end
+
+--[[
+	The same { anchor, relativeAnchor, x, y } shape the toasts save, copied both ways
+	so the caller can never hand in, or get back, something saved state shares. nil
+	means "not moved yet"; the tracker picks its own default spot.
+]]
+function SettingsService.GetDungeonTrackerPosition()
+	EnsureSettings()
+	local saved = SavedVariables.Settings.DungeonTrackerPosition
+	if type(saved) ~= "table" then return nil end
+	return CopyPosition(saved)
+end
+
+function SettingsService.SetDungeonTrackerPosition(pos)
+	EnsureSettings()
+	SavedVariables.Settings.DungeonTrackerPosition = type(pos) == "table" and CopyPosition(pos) or nil
 end
 
 function SettingsService.IsLevelUpToastEnabled()

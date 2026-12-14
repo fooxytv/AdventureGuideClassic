@@ -131,10 +131,20 @@ local function CreateToastPositionRow(parent, name, label, toastType, rowIndex)
 	return row
 end
 
-local function CreateOptionsCheckbox(parent, name, label, description, rowIndex, getValue, setValue)
+--[[
+	`rowIndex` counts 36px rows from the top of the container, which only places a
+	row correctly where every row above it is also a checkbox. A slider row is
+	56px, so pass `anchorBelow` to sit under one instead of guessing a fractional
+	index.
+]]
+local function CreateOptionsCheckbox(parent, name, label, description, rowIndex, getValue, setValue, anchorBelow)
 	local row = CreateFrame("Frame", "AGCSettings" .. name .. "Row", parent)
 	row:SetSize(SETTINGS_CHECKBOX_WIDTH, SETTINGS_ROW_HEIGHT)
-	row:SetPoint("TOPLEFT", parent, "TOPLEFT", SETTINGS_LEFT_PADDING, -rowIndex * SETTINGS_ROW_HEIGHT)
+	if (anchorBelow) then
+		row:SetPoint("TOPLEFT", anchorBelow, "BOTTOMLEFT", SETTINGS_LEFT_PADDING, 0)
+	else
+		row:SetPoint("TOPLEFT", parent, "TOPLEFT", SETTINGS_LEFT_PADDING, -rowIndex * SETTINGS_ROW_HEIGHT)
+	end
 
 	local labelText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	labelText:SetPoint("LEFT", row, "LEFT", 0, 4)
@@ -180,6 +190,61 @@ local function CreateOptionsCheckbox(parent, name, label, description, rowIndex,
 		if reason then descText:SetText(reason) end
 	end
 
+	return row
+end
+
+local TRACKER_STYLES = {
+	{ value = "journal", label = "Journal" },
+	{ value = "quest", label = "Quest tracker" },
+	{ value = "window", label = "Blizzard window" },
+}
+
+local function TrackerStyleLabel(value)
+	for _, style in ipairs(TRACKER_STYLES) do
+		if style.value == value then return style.label end
+	end
+	return TRACKER_STYLES[1].label
+end
+
+-- A label and a legacy UIDropDownMenu, built the way the loot filters build theirs.
+local function CreateTrackerStyleRow(parent, rowIndex)
+	local row = CreateFrame("Frame", "AGCSettingsTrackerStyleRow", parent)
+	row:SetSize(SETTINGS_CHECKBOX_WIDTH, SETTINGS_ROW_HEIGHT)
+	row:SetPoint("TOPLEFT", parent, "TOPLEFT", SETTINGS_LEFT_PADDING, -rowIndex * SETTINGS_ROW_HEIGHT)
+
+	local labelText = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	labelText:SetPoint("LEFT", row, "LEFT", 0, 4)
+	labelText:SetText("Tracker Style")
+
+	local dropdown = CreateFrame("Frame", "AGCSettingsTrackerStyleDropdown", row, "UIDropDownMenuTemplate")
+	-- The template's ~16px of invisible padding, as in the loot filters.
+	dropdown:SetPoint("LEFT", labelText, "RIGHT", -6, -2)
+	UIDropDownMenu_SetWidth(dropdown, 130)
+
+	local function OnSelected(button)
+		SettingsService.SetDungeonTrackerStyle(button.value)
+		UIDropDownMenu_SetText(dropdown, TrackerStyleLabel(button.value))
+		CloseDropDownMenus()
+		DungeonTrackerService.NotifyChanged()
+	end
+
+	UIDropDownMenu_Initialize(dropdown, function()
+		local current = SettingsService.GetDungeonTrackerStyle()
+		for _, style in ipairs(TRACKER_STYLES) do
+			local info = UIDropDownMenu_CreateInfo()
+			info.text = style.label
+			info.value = style.value
+			info.func = OnSelected
+			info.checked = (current == style.value)
+			UIDropDownMenu_AddButton(info)
+		end
+	end)
+
+	function row.Refresh()
+		UIDropDownMenu_SetText(dropdown, TrackerStyleLabel(SettingsService.GetDungeonTrackerStyle()))
+	end
+	row.Refresh()
+	row.dropdown = dropdown
 	return row
 end
 
@@ -283,8 +348,55 @@ function component.Init(components_)
 		function(val) SettingsService.SetToastEnabled("WishlistItem", val) end
 	)
 
+	local trackerHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+	trackerHeader:SetPoint("TOPLEFT", toastContainer, "BOTTOMLEFT", 0, -8)
+	trackerHeader:SetText("Dungeon Tracker")
+	trackerHeader:SetTextColor(1, 0.82, 0)
+
+	local trackerDesc = content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	trackerDesc:SetPoint("TOPLEFT", trackerHeader, "BOTTOMLEFT", 0, -4)
+	trackerDesc:SetText("The bosses of the dungeon or raid you are in. Drag its header to move it.")
+	trackerDesc:SetTextColor(0.6, 0.6, 0.6)
+
+	local trackerContainer = CreateFrame("Frame", "AGCSettingsDungeonTrackerContainer", content)
+	trackerContainer:SetPoint("TOPLEFT", trackerDesc, "BOTTOMLEFT", 0, -8)
+	-- Two checkbox rows and the style dropdown, with the same tail the single-row
+	-- sections leave under their last row.
+	trackerContainer:SetSize(400, 3 * SETTINGS_ROW_HEIGHT + 16)
+
+	-- Redrawn at once, so ticking the box in a dungeon shows or hides it there and then.
+	settingsPanel.dungeonTrackerRow = CreateOptionsCheckbox(
+		trackerContainer,
+		"DungeonTracker",
+		"Show Dungeon Tracker",
+		"Inside a dungeon or raid, list its bosses and tick off each one you defeat",
+		0,
+		function() return SettingsService.GetDungeonTrackerEnabled() end,
+		function(val)
+			SettingsService.SetDungeonTrackerEnabled(val)
+			DungeonTrackerService.NotifyChanged()
+		end
+	)
+
+	-- Display only: the clock keeps running underneath, so turning it on mid-run
+	-- shows the real time.
+	settingsPanel.dungeonTrackerTimerRow = CreateOptionsCheckbox(
+		trackerContainer,
+		"DungeonTrackerTimer",
+		"Show Timer",
+		"Time the run from the first pull and show when each boss died",
+		1,
+		function() return SettingsService.GetDungeonTrackerTimerEnabled() end,
+		function(val)
+			SettingsService.SetDungeonTrackerTimerEnabled(val)
+			DungeonTrackerService.NotifyChanged()
+		end
+	)
+
+	settingsPanel.dungeonTrackerStyleRow = CreateTrackerStyleRow(trackerContainer, 2)
+
 	local discoveryHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	discoveryHeader:SetPoint("TOPLEFT", toastContainer, "BOTTOMLEFT", 0, -8)
+	discoveryHeader:SetPoint("TOPLEFT", trackerContainer, "BOTTOMLEFT", 0, -8)
 	discoveryHeader:SetText("Discovery")
 	discoveryHeader:SetTextColor(1, 0.82, 0)
 
@@ -319,7 +431,7 @@ function component.Init(components_)
 
 	local appearanceContainer = CreateFrame("Frame", "AGCSettingsAppearanceContainer", content)
 	appearanceContainer:SetPoint("TOPLEFT", appearanceDesc, "BOTTOMLEFT", 0, -8)
-	appearanceContainer:SetSize(400, 80)
+	appearanceContainer:SetSize(400, 116)
 
 	local scaleMin, scaleMax = SettingsService.GetScaleBounds()
 	settingsPanel.scaleRow = CreateOptionsSlider(
@@ -333,6 +445,22 @@ function component.Init(components_)
 		0.05,
 		function() return SettingsService.GetScale() end,
 		function(val) SettingsService.SetScale(val) end
+	)
+
+	--[[
+		`/agc button` already toggled this; it was just undiscoverable. The state
+		lives in LibDBIcon's saved table either way, so the two agree without
+		either of them owning it.
+	]]
+	settingsPanel.minimapButtonRow = CreateOptionsCheckbox(
+		appearanceContainer,
+		"MinimapButton",
+		"Show Minimap Button",
+		"The button on the minimap that opens the journal. Also toggled with /agc button.",
+		nil,
+		function() return MinimapButton.IsShown() end,
+		function(val) MinimapButton.SetShown(val) end,
+		settingsPanel.scaleRow
 	)
 
 	local toastPosHeader = content:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -358,6 +486,12 @@ function component.Init(components_)
 		settingsPanel.levelUpSpellsRow.checkbox:SetChecked(SettingsService.GetLevelUpSpellsEnabled())
 		settingsPanel.bossDefeatedRow.checkbox:SetChecked(SettingsService.GetToastEnabled("BossDefeated"))
 		settingsPanel.wishlistRow.checkbox:SetChecked(SettingsService.GetToastEnabled("WishlistItem"))
+		settingsPanel.dungeonTrackerRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerEnabled())
+		settingsPanel.dungeonTrackerTimerRow.checkbox:SetChecked(SettingsService.GetDungeonTrackerTimerEnabled())
+		settingsPanel.dungeonTrackerStyleRow.Refresh()
+		settingsPanel.minimapButtonRow.checkbox:SetChecked(MinimapButton.IsShown())
+		settingsPanel.minimapButtonRow.SetAvailable(MinimapButton.IsAvailable(),
+			"Unavailable: this copy of the addon shipped without LibDBIcon.")
 		settingsPanel.scaleRow.Refresh()
 		settingsPanel.levelUpPositionRow.Refresh()
 		settingsPanel.bossDefeatedPositionRow.Refresh()
