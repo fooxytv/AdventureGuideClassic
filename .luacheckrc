@@ -88,7 +88,10 @@ globals = {
     "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke", "AGC_PortraitGuide",
-    "PortraitGuides", "PortraitGuideCatalog",
+    "PortraitGuides",
+    -- data/PortraitGuideCatalog.lua: every retail boss portrait, for the studio's
+    -- guide picker. Read guarded from ui/PortraitGuide.lua and ui/PortraitStudio.lua.
+    "PortraitGuideCatalog",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",

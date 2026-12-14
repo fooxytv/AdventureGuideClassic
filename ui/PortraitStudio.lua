@@ -29,10 +29,15 @@ green, every plate logged to SavedVariables.PortraitShots for
 make_bossportrait.py auto to name. Shoot missing does the same for only the
 bosses still on the placeholder. AGC_PortraitShotsClear() empties that log.
 
-Where ui/PortraitGuide.lua has a retail portrait of the same model, it is drawn
-see-through in the guide box to line the shot up against; the Guide checkbox and
-the opacity slider control it, and the retail boss it came from is named under the
-box.
+Every boss gets a see-through guide in the guide box to line the shot up against,
+from ui/PortraitGuide.lua: the retail portrait picked for it, else the generated
+retail match of the same model, else a generic outline that at least shows how big
+a portrait's subject sits. The Guide checkbox and the opacity slider control it,
+and what it is -- retail boss and how close a match, or the generic outline -- is
+named under the box. Pick guide opens a picker down the right with every retail
+boss portrait, searchable by name; clicking one makes it this boss's guide at
+once, saved to SavedVariables.PortraitGuidePicks for the cutter, and Clear pick
+goes back to the generated guide or the outline.
 
 A display id is suggested where the addon knows one and typed in otherwise.
 Forever's creatures are not in the model data shipped here, and on an Era client
@@ -293,6 +298,8 @@ end
 local Frame
 -- Defined with the browser's frames, which pick bosses and so call back up here.
 local DrawBossList, MarkBrowserSelection
+-- Defined with the guide picker's frames; redrawn when the boss changes.
+local DrawPicker
 
 --[[
 	The pose each creature was last photographed in.
@@ -522,16 +529,22 @@ local MATCH_LABELS = {
 	name = "same boss name",
 	race = "same race body - framing only",
 	family = "same creature family - pose guide at best",
+	pick = "picked",
+	generic = "no retail guide - use Pick guide",
 }
 
 -- The label's text, pure so the smoke test can read it. `loaded` is what
--- PortraitGuide.SetEncounter says: false when the client lacks the file, which
--- leaves the box blank, so the label must not claim a guide without saying so.
+-- PortraitGuide.SetEncounter says: false when the client lacks the file, and
+-- then the box shows the generic outline instead, so the label must not claim
+-- the retail guide without saying so.
 local function GuideLabel(entry, loaded, enabled)
 	if not enabled or type(entry) ~= "table" or not entry.boss then return "" end
 	local text = ("guide: %s (%s)"):format(tostring(entry.boss),
 		MATCH_LABELS[entry.match] or tostring(entry.match or "?"))
-	if loaded == false then text = text .. " - not on this client" end
+	if loaded == false then
+		text = text .. " - not on this client"
+		if not entry.generic then text = text .. ", generic outline shown" end
+	end
 	return text
 end
 component.GuideLabel = GuideLabel
@@ -545,16 +558,17 @@ local function UpdateGuide()
 		entry, loaded = PortraitGuide.SetEncounter(boss and boss.encounterID)
 		-- The retail portrait is drawn inside the box, and the box starts hidden:
 		-- left like that, a boss with a guide showed only its bare model. So a
-		-- guide that is on and has something to draw brings the box with it.
-		-- Unticking Guide is how to keep both away.
-		if entry and loaded ~= false and PortraitGuide.IsEnabled()
-			and not guide:IsShown() then
+		-- guide that is on brings the box with it -- every boss has one now, the
+		-- generic outline at worst, and a retail file the client lacks draws that
+		-- outline too. Unticking Guide is how to keep both away.
+		if entry and PortraitGuide.IsEnabled() and not guide:IsShown() then
 			guide:Show()
 			if studio.guideButton then studio.guideButton:SetText("Box on") end
 		end
 	end
 	guide.matchLabel:SetText(GuideLabel(entry, loaded,
 		PortraitGuide ~= nil and PortraitGuide.IsEnabled()))
+	if DrawPicker then DrawPicker() end
 end
 
 --[[
@@ -722,16 +736,20 @@ end
 local function Expose(beforeFire, afterWritten, timeout)
 	-- The browser down the left goes too; the retail guide and its label are
 	-- children of the guide box, so they go with it.
+	-- The guide picker down the right goes too, and comes back only if it was open.
 	local guideWasShown = studio.guide and studio.guide:IsShown()
+	local pickerWasShown = studio.picker and studio.picker:IsShown()
 	studio.controls:Hide()
 	if studio.browser then studio.browser:Hide() end
 	if studio.guide then studio.guide:Hide() end
+	if studio.picker then studio.picker:Hide() end
 
 	local function Restore()
 		if not studio then return end
 		studio.controls:Show()
 		if studio.browser then studio.browser:Show() end
 		if guideWasShown and studio.guide then studio.guide:Show() end
+		if pickerWasShown and studio.picker then studio.picker:Show() end
 	end
 
 	local function Fire()
@@ -1425,7 +1443,8 @@ end
 	The thumbnail is the portrait the journal shows today, file id or one of ours,
 	so a boss marked done can be checked at a glance. "guide" marks the bosses
 	ui/PortraitGuide.lua has a retail portrait to line up against that this
-	client can draw.
+	client can draw, and "picked" the ones whose portrait was chosen in the guide
+	picker. No marker means the generic outline.
 ]]
 DrawBossList = function()
 	local scroll = studio.bossList
@@ -1446,8 +1465,13 @@ DrawBossList = function()
 			row.thumb:SetTexture(boss.portrait or DEFAULT_PORTRAIT)
 			row.name:SetText(boss.name or "?")
 			row.state:SetText(BossState(boss))
-			row.guideMark:SetShown(PortraitGuide ~= nil
-				and PortraitGuide.Available(boss.encounterID))
+			local hasGuide = PortraitGuide ~= nil
+				and PortraitGuide.Available(boss.encounterID)
+			row.guideMark:SetShown(hasGuide)
+			if hasGuide then
+				row.guideMark:SetText(PortraitGuide.GetPick(boss.encounterID)
+					and "|cff66ff66picked|r" or "|cff7fd4ffguide|r")
+			end
 		end
 	end
 	FinishList(scroll, count)
@@ -1528,6 +1552,179 @@ local function CreateBrowser(parent)
 end
 
 --[[
+	The guide picker: every retail boss portrait in PortraitGuideCatalog, to
+	choose the guide for the boss showing when the generated match is poor or
+	there is none.
+
+	Down the right of the screen, the browser's mirror image and built the same
+	way, so the model, the guide box and the controls stay where they were. A
+	click applies at once, so clicking down the list compares each portrait
+	against the model live; Clear pick goes back to the generated guide or the
+	generic outline. Ignored during Shoot all, as every other control is.
+
+	The catalog is a few hundred files, so the list fills only the rows scrolled
+	into view, and asks PortraitGuide.TryFile about each as it does: a file this
+	client lacks is greyed and cannot be picked, and is never asked about again.
+	Nothing is loaded for rows nobody scrolls to.
+]]
+local PICK_ROW_HEIGHT = BOSS_ROW_HEIGHT
+local PICKER_TOP = 100 -- where the list starts, below the search and buttons
+
+local function ApplyPick(file)
+	if studio.run then return end -- see Step
+	local boss = CurrentBoss()
+	if not (boss and boss.encounterID and PortraitGuide and PortraitGuide.SetPick) then
+		return
+	end
+	PortraitGuide.SetPick(boss.encounterID, file)
+	UpdateGuide()
+	if DrawBossList then DrawBossList() end
+end
+
+local function BuildPickRow(row)
+	row.thumb = row:CreateTexture(nil, "ARTWORK")
+	row.thumb:SetSize(THUMB_W, THUMB_H)
+	row.thumb:SetPoint("LEFT", 2, 0)
+	row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.name:SetPoint("TOPLEFT", row.thumb, "TOPRIGHT", 6, -2)
+	row.name:SetPoint("RIGHT", -4, 0)
+	row.name:SetJustifyH("LEFT")
+	row.name:SetWordWrap(false)
+	row.detail = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	row.detail:SetPoint("BOTTOMLEFT", row.thumb, "BOTTOMRIGHT", 6, 2)
+	row.detail:SetPoint("RIGHT", -4, 0)
+	row.detail:SetJustifyH("LEFT")
+	row.detail:SetWordWrap(false)
+	row:SetScript("OnClick", function(self)
+		if self.entry and self.loads then ApplyPick(self.entry.file) end
+	end)
+end
+
+-- Fill the rows in view, and hide the rest. Called on every scroll, so a row
+-- only touches its texture when the entry it shows has changed.
+local function FillPickRows()
+	local scroll = studio and studio.pickList
+	if not (scroll and studio.picker:IsShown()) then return end
+	local matches = studio.pickMatches or { }
+	local height = scroll:GetHeight() or 0
+	if height <= 0 then height = 600 end
+	local first = math.floor((scroll:GetVerticalScroll() or 0) / PICK_ROW_HEIGHT) + 1
+	local last = math.min(#matches, first + math.ceil(height / PICK_ROW_HEIGHT))
+	for i, row in pairs(scroll.rows) do
+		if i < first or i > last then row:Hide() end
+	end
+	local boss = CurrentBoss()
+	local pick = boss and PortraitGuide and PortraitGuide.GetPick(boss.encounterID)
+	for i = first, last do
+		local entry = matches[i]
+		local row = ListRow(scroll, i, BuildPickRow)
+		if row.entry ~= entry then
+			row.entry = entry
+			row.loads = PortraitGuide ~= nil
+				and PortraitGuide.TryFile(row.thumb, entry.file)
+			row.name:SetText(tostring(entry.boss or "?"))
+			if row.loads then
+				row.name:SetTextColor(1, 1, 1)
+				row.detail:SetText((tostring(entry.name or ""):gsub("^UI%-EJ%-BOSS%-", "")))
+			else
+				row.name:SetTextColor(0.5, 0.5, 0.5)
+				row.detail:SetText("not on this client")
+			end
+			row:EnableMouse(row.loads)
+		end
+		row.selected:SetShown(pick ~= nil and entry.file == pick)
+	end
+end
+
+-- Redo the search if it changed, then the header and the rows in view.
+DrawPicker = function()
+	local picker = studio and studio.picker
+	if not (picker and picker:IsShown()) then return end
+	local boss = CurrentBoss()
+	picker.title:SetText(boss and ("Guide for " .. tostring(boss.name or "?"))
+		or "No boss selected")
+	local entry = boss and PortraitGuide and PortraitGuide.Get(boss.encounterID)
+	picker.current:SetText(entry and GuideLabel(entry, nil, true) or "")
+	local query = studio.pickSearch:GetText() or ""
+	if studio.pickMatches == nil or query ~= studio.pickQuery then
+		studio.pickQuery = query
+		studio.pickMatches = PortraitGuide and PortraitGuide.Search
+			and PortraitGuide.Search(query) or { }
+		studio.pickList:SetVerticalScroll(0)
+	end
+	local count = #studio.pickMatches
+	studio.pickList.child:SetHeight(math.max(1, count * PICK_ROW_HEIGHT))
+	picker.count:SetText(type(PortraitGuideCatalog) == "table"
+		and ("%d shown"):format(count) or "|cff808080no catalog|r")
+	FillPickRows()
+end
+
+local function SetPickerShown(shown)
+	studio.picker:SetShown(shown)
+	if shown then DrawPicker() end
+end
+
+local function CreatePicker(parent)
+	local picker = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+	picker:SetWidth(BROWSER_WIDTH)
+	picker:SetPoint("TOPRIGHT", -16, -16)
+	picker:SetPoint("BOTTOMRIGHT", -16, 16)
+	-- Takes the mouse so a click between rows does not fall through to the studio.
+	picker:EnableMouse(true)
+	picker:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 16,
+		insets = { left = 4, right = 4, top = 4, bottom = 4 },
+	})
+	picker:SetBackdropColor(0, 0, 0, 0.92)
+	picker:Hide()
+
+	picker.title = picker:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	picker.title:SetPoint("TOPLEFT", 12, -12)
+	picker.title:SetWidth(LIST_WIDTH + 24)
+	picker.title:SetJustifyH("LEFT")
+	picker.title:SetWordWrap(false)
+
+	-- What the box is showing now, worded as the label under it is.
+	picker.current = picker:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	picker.current:SetPoint("TOPLEFT", 12, -30)
+	picker.current:SetWidth(LIST_WIDTH + 24)
+	picker.current:SetJustifyH("LEFT")
+	picker.current:SetWordWrap(false)
+
+	local searchLabel = picker:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	searchLabel:SetPoint("TOPLEFT", 12, -52)
+	searchLabel:SetText("Search")
+
+	local search = CreateFrame("EditBox", nil, picker, "InputBoxTemplate")
+	search:SetSize(140, 18)
+	search:SetPoint("TOPLEFT", 64, -48)
+	search:SetAutoFocus(false)
+	search:SetScript("OnTextChanged", function() DrawPicker() end)
+	search:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+	search:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	studio.pickSearch = search
+
+	picker.count = picker:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	picker.count:SetPoint("LEFT", search, "RIGHT", 8, 0)
+
+	AddButton(picker, "Clear pick", 90, "TOPLEFT", 12, -72,
+		function() ApplyPick(nil) end)
+	AddButton(picker, "Close", 60, "TOPLEFT", 106, -72,
+		function() SetPickerShown(false) end)
+
+	studio.pickList = CreateList(picker, PICK_ROW_HEIGHT)
+	studio.pickList:SetPoint("TOPLEFT", 10, -PICKER_TOP)
+	studio.pickList:SetPoint("BOTTOMRIGHT", -38, 12)
+	-- Hooked, not set: the template's own handler moves the scroll bar.
+	studio.pickList:HookScript("OnVerticalScroll", FillPickRows)
+	studio.pickList:HookScript("OnSizeChanged", FillPickRows)
+
+	return picker
+end
+
+--[[
 	The retail guide's controls follow what ui/PortraitGuide.lua saved, so they
 	open the way they were left. It has no getters, so its saved table is read
 	directly -- { enabled, alpha }, alpha 0.5 by default -- and both controls are
@@ -1539,9 +1736,11 @@ local function SyncGuideControls()
 		check:SetChecked(false)
 		check:Disable()
 		if slider.Disable then slider:Disable() end
+		studio.pickButton:Disable()
 		studio.guideCheckLabel:SetText("|cff808080Guide (none)|r")
 		return
 	end
+	studio.pickButton:Enable()
 	local saved = SavedVariables and SavedVariables.PortraitGuide
 	local enabled, alpha = true, 0.5
 	if type(saved) == "table" then
@@ -1664,6 +1863,9 @@ local function CreateStudio()
 		whether an instance's models are right means going to that instance.
 	]]
 	studio.browser = CreateBrowser(studio)
+	-- And the guide for that boss from the picker down the right, opened by the
+	-- Pick guide button below.
+	studio.picker = CreatePicker(studio)
 
 	local displayLabel = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 	displayLabel:SetPoint("TOPLEFT", 12, -50)
@@ -1777,6 +1979,11 @@ local function CreateStudio()
 		function() Nudge("height", -1) end)
 	AddButton(controls, "Lift +", 56, "TOPLEFT", 310, -74,
 		function() Nudge("height", 1) end)
+
+	-- Opens and closes the guide picker; on the free end of the pose row, above
+	-- the Guide box and its opacity slider.
+	studio.pickButton = AddButton(controls, "Pick guide", 84, "TOPLEFT", 380, -74,
+		function() SetPickerShown(not studio.picker:IsShown()) end)
 
 	local hint = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	hint:SetPoint("TOPLEFT", 470, -98)

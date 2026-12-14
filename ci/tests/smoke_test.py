@@ -2775,10 +2775,18 @@ PROBE = """
 
         local seed = PortraitGuide.Get(3494)
         out.guideSeed = (seed and seed.file == 607538 and seed.boss == "Ancient Stone Keeper") and 1 or 0
-        out.guideMissingIsNil = (PortraitGuide.Get(-1) == nil) and 1 or 0
+        -- A boss with no retail guide gets the generic outline, never nothing;
+        -- only "no boss at all" has no guide.
+        local generic = PortraitGuide.Get(-1)
+        out.guideMissingIsGeneric = (generic and generic.generic == true
+            and generic.file == I.PortraitGuideAverage
+            and generic.boss == "Generic outline"
+            and PortraitGuide.Get(nil) == nil) and 1 or 0
         -- Nothing may error before Attach, or with no entry.
+        local beforeAttach = PortraitGuide.SetEncounter(-1)
         out.guideSetBeforeAttach = (PortraitGuide.SetEncounter(3494) ~= nil
-            and PortraitGuide.SetEncounter(-1) == nil) and 1 or 0
+            and beforeAttach ~= nil and beforeAttach.generic == true
+            and PortraitGuide.SetEncounter(nil) == nil) and 1 or 0
 
         local savedWas = SavedVariables.PortraitGuide
         SavedVariables.PortraitGuide = nil
@@ -2803,17 +2811,29 @@ PROBE = """
             `readsAs` what GetTextureFileID then says, and a texture without
             that method stands for a client that has neither.
         ]]
+        -- `missing` is one file every texture refuses whatever `took` says, and
+        -- `tex.file` is the last file a texture was given, so the generic
+        -- fallback and the picker's lazy probe can be watched.
         local took, readsAs, reader = true, nil, true
+        local missing
+        local made = { }
+        local setCalls = { }
         local function FakeTexture()
             local tex = { }
             function tex.SetAllPoints() end
             function tex.SetAlpha() end
             function tex.Show() end
             function tex.Hide() end
-            function tex.SetTexture() return took end
+            function tex.SetTexture(self, file)
+                self.file = file
+                if file ~= nil then setCalls[file] = (setCalls[file] or 0) + 1 end
+                if file ~= nil and file == missing then return false end
+                return took
+            end
             if reader then
                 function tex.GetTextureFileID() return readsAs end
             end
+            made[#made + 1] = tex
             return tex
         end
         local box = { CreateTexture = function() return FakeTexture() end }
@@ -2840,12 +2860,117 @@ PROBE = """
         -- lacks gets no marker, one it has does.
         reader, took = true, false
         PortraitGuide.Attach(box)
-        local missing = PortraitGuide.Available(3494)
+        local missingMark = PortraitGuide.Available(3494)
         took = true
         PortraitGuide.Attach(box)
-        out.guideAvailable = tostring(missing) .. "/"
+        out.guideAvailable = tostring(missingMark) .. "/"
             .. tostring(PortraitGuide.Available(3494)) .. "/"
             .. tostring(PortraitGuide.Available(-1))
+
+        --[[
+            Picks: the maintainer's own choice of retail portrait for a boss,
+            from PortraitGuideCatalog. Resolution is pick, then the generated
+            entry, then the generic outline. The catalog is the other half's
+            data, so a made-up one stands in for it here, and the real one (if
+            this build has it) is put back afterwards.
+        ]]
+        local catalogWas = PortraitGuideCatalog
+        local picksWas = SavedVariables.PortraitGuidePicks
+        SavedVariables.PortraitGuidePicks = nil
+        PortraitGuideCatalog = {
+            { file = 111, name = "UI-EJ-BOSS-Hogger", boss = "Hogger the Great" },
+            { file = 222, name = "UI-EJ-BOSS-Onyxia", boss = "Onyxia" },
+            { file = 333, name = "UI-EJ-BOSS-Ragnaros", boss = "Ragnaros" },
+        }
+        local function Source(id)
+            local entry = PortraitGuide.Get(id)
+            if not entry then return "nil" end
+            if entry.generic then return "generic" end
+            return tostring(entry.match) .. ":" .. tostring(entry.file)
+                .. ":" .. tostring(entry.boss)
+        end
+        local order = { Source(3494), Source(-1) }
+        PortraitGuide.SetPick(3494, 222)
+        PortraitGuide.SetPick(-1, 333)
+        order[#order + 1] = Source(3494)
+        order[#order + 1] = Source(-1)
+        local picked = PortraitGuide.Get(3494)
+        out.guidePickEntry = (picked.name == "UI-EJ-BOSS-Onyxia"
+            and PortraitGuide.GetPick(3494) == 222) and 1 or 0
+        out.guidePickPersists = (type(SavedVariables.PortraitGuidePicks) == "table"
+            and SavedVariables.PortraitGuidePicks[3494] == 222
+            and SavedVariables.PortraitGuidePicks[-1] == 333) and 1 or 0
+        -- The browser marks a pick as a real guide; the generic outline is not one.
+        local availablePicked = PortraitGuide.Available(-1)
+        PortraitGuide.SetPick(3494, nil)
+        PortraitGuide.SetPick(-1, false)
+        order[#order + 1] = Source(3494)
+        order[#order + 1] = Source(-1)
+        out.guideResolution = table.concat(order, ",")
+        out.guidePickCleared = (SavedVariables.PortraitGuidePicks[3494] == nil
+            and SavedVariables.PortraitGuidePicks[-1] == nil
+            and PortraitGuide.GetPick(3494) == nil) and 1 or 0
+        out.guidePickAvailable = tostring(availablePicked) .. "/"
+            .. tostring(PortraitGuide.Available(-1))
+
+        -- Chosen before SavedVariables is bound: kept in memory, carried over.
+        local sv = SavedVariables
+        SavedVariables = nil
+        PortraitGuide.SetPick(-2, 111)
+        local early = Source(-2)
+        SavedVariables = sv
+        out.guidePickBeforeBind = early .. "/" .. tostring(PortraitGuide.GetPick(-2))
+            .. "/" .. tostring(SavedVariables.PortraitGuidePicks[-2])
+        PortraitGuide.SetPick(-2, nil)
+
+        -- The picker's search: boss or portrait name, any case, plain text.
+        local function Found(text)
+            local parts = { }
+            for _, entry in ipairs(PortraitGuide.Search(text)) do
+                parts[#parts + 1] = entry.boss
+            end
+            return table.concat(parts, "+")
+        end
+        out.guideSearch = table.concat({ Found(""), Found(nil), Found("ONY"),
+            Found("boss-hog"), Found("  great "), Found("zzz"), Found("(") }, "|")
+
+        -- No catalog on this build: a pick still resolves, search finds nothing.
+        PortraitGuideCatalog = nil
+        local okNoCatalog = pcall(function()
+            PortraitGuide.SetPick(3494, 444)
+        end)
+        local bare = PortraitGuide.Get(3494)
+        out.guideNoCatalog = (okNoCatalog and bare and bare.file == 444
+            and bare.match == "pick" and type(bare.boss) == "string"
+            and #PortraitGuide.Search("ony") == 0) and 1 or 0
+        PortraitGuide.SetPick(3494, nil)
+
+        --[[
+            A file the client lacks falls back to the generic outline in the box,
+            while SetEncounter still says false so the label can say so. The
+            picker's thumbnails probe each file once and never retry a miss.
+        ]]
+        missing, took, readsAs, reader = 607538, true, nil, true
+        made = { }
+        PortraitGuide.Attach(box)
+        local overlay = made[1]
+        local fellBack, fellLoaded = PortraitGuide.SetEncounter(3494)
+        out.guideFallback = tostring(fellBack and fellBack.match) .. "/"
+            .. tostring(fellLoaded) .. "/"
+            .. tostring(overlay and overlay.file == I.PortraitGuideAverage)
+        local thumb = FakeTexture()
+        missing = 999
+        setCalls = { }
+        local first = PortraitGuide.TryFile(thumb, 999)
+        local second = PortraitGuide.TryFile(thumb, 999)
+        local good = PortraitGuide.TryFile(thumb, 222)
+        out.guideTryFile = tostring(first) .. "/" .. tostring(second) .. "/"
+            .. tostring(good) .. "/" .. tostring(setCalls[999] or 0)
+        missing = nil
+        PortraitGuide.SetEncounter(nil)
+
+        PortraitGuideCatalog = catalogWas
+        SavedVariables.PortraitGuidePicks = picksWas
 
         -- A hand entry missing fields must not break the /run helper.
         local printWas = _G.print
@@ -2956,6 +3081,12 @@ PROBE = """
                 label(sneed, true, false),
                 label(nil, nil, true),
                 label({ match = "skin" }, true, true),
+                label({ boss = "Generic outline", generic = true,
+                    match = "generic" }, true, true),
+                label({ boss = "Generic outline", generic = true,
+                    match = "generic" }, false, true),
+                label({ boss = "Onyxia", match = "pick" }, true, true),
+                label({ boss = "Onyxia", match = "pick" }, false, true),
             }, "|")
         else
             out.studioGuideLabels = "no GuideLabel"
@@ -3028,18 +3159,36 @@ GUIDE_EXPECTED = {
     "guideCatalogLoaded": 1,
     "guideCatalogMalformed": 0,
     "guideSeed": 1,
-    "guideMissingIsNil": 1,
+    "guideMissingIsGeneric": 1,
     "guideSetBeforeAttach": 1,
     "guideDefaultAlpha": 0.5,
     "guideDefaultEnabled": 1,
     "guideAlphaClamps": "1,0,0.25",
     "guideEnabledPersists": 1,
     # entry/loaded/IsLoaded: drawn; SetTexture false; no answer and no file id;
-    # no answer but a file id; no entry; a client with neither to ask.
+    # no answer but a file id; no generated entry (the generic outline); a
+    # client with neither to ask.
     "guideLoadVerdicts": "true/true/true,true/false/false,true/false/false,"
-                         "true/true/true,false/nil/false,true/true/true",
+                         "true/true/true,true/true/true,true/true/true",
     "guideAvailable": "false/true/false",
     "guideHelperTolerant": 1,
+    # pick > generated > generic: before, picked, cleared.
+    "guideResolution": "model:607538:Ancient Stone Keeper,generic,"
+                       "pick:222:Onyxia,pick:333:Ragnaros,"
+                       "model:607538:Ancient Stone Keeper,generic",
+    "guidePickEntry": 1,
+    "guidePickPersists": 1,
+    "guidePickCleared": 1,
+    "guidePickAvailable": "true/false",
+    "guidePickBeforeBind": "pick:111:Hogger the Great/111/111",
+    "guideSearch": "Hogger the Great+Onyxia+Ragnaros|Hogger the Great+Onyxia+Ragnaros"
+                   "|Onyxia|Hogger the Great|Hogger the Great||",
+    "guideNoCatalog": 1,
+    # the entry is still the generated one and says it did not load, while the
+    # box draws the generic outline instead of nothing.
+    "guideFallback": "model/false/true",
+    # a miss is probed once, then remembered; a good file still draws.
+    "guideTryFile": "false/false/true/1",
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
@@ -3225,8 +3374,15 @@ STUDIO_EXPECTED = {
     "studioGuideLabels": "guide: A (same display)"
                          "|guide: B (same race body - framing only)"
                          "|guide: C (same creature family - pose guide at best)"
-                         "|guide: Sneed (same boss name) - not on this client"
-                         "|||",
+                         "|guide: Sneed (same boss name) - not on this client,"
+                         " generic outline shown"
+                         "|||"
+                         "|guide: Generic outline (no retail guide - use Pick guide)"
+                         "|guide: Generic outline (no retail guide - use Pick guide)"
+                         " - not on this client"
+                         "|guide: Onyxia (picked)"
+                         "|guide: Onyxia (picked) - not on this client,"
+                         " generic outline shown",
     "studioTabsCoverAll": 1,
     "studioCountsAgree": 1,
     "studioBlackfathom": "Classic/Season of Discovery",
