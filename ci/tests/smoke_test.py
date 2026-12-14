@@ -3780,6 +3780,27 @@ PROBE = """
             and brdEntry.stations[1].profession == "Mining"
             and order() == plainOrder) and 1 or 0) or -1
 
+        -- One GetRanked reads the skill list once, not once per instance: the
+        -- most calls any one skill API gets (whichever this client has).
+        do
+            local calls = {}
+            for _, name in ipairs({ "GetNumSkillLines", "GetProfessions" }) do
+                local fn = _G[name]
+                if fn then
+                    calls[name] = 0
+                    _G[name] = function(...)
+                        calls[name] = calls[name] + 1
+                        return fn(...)
+                    end
+                end
+            end
+            SuggestionService.GetRanked()
+            restoreApi()
+            local most = 0
+            for _, n in pairs(calls) do most = math.max(most, n) end
+            out.professionReadsPerRanking = most
+        end
+
         --[[
             The right-hand card at the cap: the lockout card first, then the station
             card, then the raid as before. Below the cap, none of the new cards.
@@ -4158,6 +4179,7 @@ PROFESSION_EXPECTED = {
     # Alchemy 300 | no professions | no API (and no best station)
     "professionStations": "none,Blacksmithing+Mining,Mining,Alchemy,none,none:nil",
     "professionEntry": 1,
+    "professionReadsPerRanking": 1,
     # at the cap | with a lockout reason too | below the cap | no professions
     "professionCompanion": "station,lockout,levelling,fallback",
 }

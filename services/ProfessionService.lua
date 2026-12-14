@@ -68,11 +68,16 @@ local function Usable(station, ranks)
 	return rank ~= nil and rank >= station.minSkill
 end
 
--- The stations this character can use inside an instance, in the data's order.
-function ProfessionService.StationsFor(instance)
+--[[
+	The stations this character can use inside an instance, in the data's order.
+	`ranks` is a ProfessionService.Get() the caller already holds: the ranking asks
+	about every instance, and reading the whole skill list once per instance is a
+	walk of every skill line thirty times over for one page draw.
+]]
+function ProfessionService.StationsFor(instance, ranks)
 	local found = { }
 	if type(instance) ~= "table" or not instance.name then return found end
-	local ranks = Compat.GetProfessions()
+	ranks = ranks or Compat.GetProfessions()
 	for _, station in ipairs(stations) do
 		if station.instance == instance.name and Usable(station, ranks) then
 			found[#found + 1] = station

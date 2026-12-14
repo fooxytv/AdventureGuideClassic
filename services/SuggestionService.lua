@@ -243,6 +243,8 @@ function SuggestionService.GetRanked()
 	local counts, samples = WantedByInstance()
 	local raids = RaidNames()
 	local ranked = { }
+	-- Read once here rather than once per instance by StationsFor.
+	local ranks = ProfessionService and ProfessionService.Get()
 
 	for _, instance in ipairs(AllInstances()) do
 		local total = #InstanceService.GetEncounters(instance)
@@ -290,7 +292,7 @@ function SuggestionService.GetRanked()
 				bossesLeft = lockout and lockout.bossesLeft,
 				-- Stations the character can use here. A line on the card, not a
 				-- score term: a station is a reason to visit, not to run the place.
-				stations = ProfessionService and ProfessionService.StationsFor(instance) or { },
+				stations = ProfessionService and ProfessionService.StationsFor(instance, ranks) or { },
 				defeated = defeated,
 				total = total,
 				levelRange = instance.levelRange,
