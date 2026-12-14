@@ -51,6 +51,47 @@ function InstanceService.GetAllInstances()
 end
 
 --[[
+	Whether this client has the boss. An encounter may carry a client tag under
+	`filter` or `seasonFilter`, read in the same order as loot: "forever" for a boss only Forever
+	has, "noforever" for one Forever removed or merged. Anything else, untagged
+	included, is on every client that has the instance, which is every encounter
+	written before the tags existed.
+
+	Only those two tags are read. An encounter-level "sod" or "tbc" would mean
+	something different from the instance-level tag of the same name, so it is not
+	invented here; add it when a boss needs it.
+]]
+function InstanceService.IsEncounterIncluded(encounter)
+	if type(encounter) ~= "table" then return false end
+	local filterType = encounter.seasonFilter or encounter.filter
+	if filterType == "forever" then
+		return Compat.isForever
+	elseif filterType == "noforever" then
+		return not Compat.isForever
+	end
+	return true
+end
+
+--[[
+	The instance's bosses this client has, in journal order: what to walk instead
+	of ipairs(instance) wherever a boss is shown, counted or detected. A new list
+	each call, holding the instance's own encounter tables.
+
+	Not used where every boss is wanted on purpose: the portrait studio, and
+	clearing defeats (a reset clears a boss this client cannot see, harmlessly).
+]]
+function InstanceService.GetEncounters(instance)
+	local encounters = { }
+	if type(instance) ~= "table" then return encounters end
+	for _, encounter in ipairs(instance) do
+		if InstanceService.IsEncounterIncluded(encounter) then
+			table.insert(encounters, encounter)
+		end
+	end
+	return encounters
+end
+
+--[[
 	Forever has its own instance list, so the client's journal decides what shows
 	rather than our season tags. The tags still rule out content that cannot be there
 	under any reading -- Season of Discovery instances and TBC instances -- because

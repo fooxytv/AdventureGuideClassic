@@ -28,7 +28,8 @@ InstanceService.AddDungeon({
 		mapPosition = { mapID = "TheDeadmines1", x = 0.30, y = 0.30 },
 		loot = {
 			{ id = 872, filter = "classic" },
-			{ id = 5187, filter = "tbc" }
+			{ id = 5187, filter = "tbc" },
+			{ id = 273289, filter = "forever" }, -- Ogre Loincloth
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -67,7 +68,8 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 5194, seasonFilter = "all" },
 			{ id = 5195, seasonFilter = "all" },
-			{ id = 1937, seasonFilter = "all" }
+			{ id = 1937, seasonFilter = "all" },
+			{ id = 285292, filter = "forever" }, -- Dull Sawblade
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -95,6 +97,43 @@ InstanceService.AddDungeon({
 		}
 	},
 	{
+		name = "Sneed",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 2742,
+		level = 20,
+		creatureType = "Humanoid",
+		classification = "Elite",
+		loot = {
+			{ id = 273293, filter = "forever" }, -- Bandsaw Wristbands
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 643 },
+		overview = {},
+		abilities = {}
+	},
+	{
+		name = "Miner Johnson",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 3676,
+		optional = true,
+		level = 19,
+		creatureType = "Humanoid",
+		classification = "Rare Elite",
+		loot = {},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 3586 },
+		overview = {},
+		abilities = {}
+	},
+	{
 		name = "Gilnid",
 		defeated = 0,
 		encounterID = 1763,
@@ -105,7 +144,8 @@ InstanceService.AddDungeon({
 		mapPosition = { mapID = "TheDeadmines1", x = 0.65, y = 0.55 },
 		loot = {
 			{ id = 5199, seasonFilter = "all" },
-			{ id = 1156, seasonFilter = "all" }
+			{ id = 1156, seasonFilter = "all" },
+			{ id = 273297, filter = "forever" }, -- Goblin Hammer
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -144,7 +184,8 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 7230, seasonFilter = "all" },
 			{ id = 5196, seasonFilter = "all" },
-			{ id = 5192, seasonFilter = "all" }
+			{ id = 5192, seasonFilter = "all" },
+			{ id = 284715, filter = "forever" }, -- First Mate Band
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -261,7 +302,8 @@ InstanceService.AddDungeon({
 		mapPosition = { mapID = "TheDeadmines2", x = 0.55, y = 0.65 },
 		loot = {
 			{ id = 5198, seasonFilter = "all" },
-			{ id = 5197, seasonFilter = "all" }
+			{ id = 5197, seasonFilter = "all" },
+			{ id = 273298, filter = "forever" }, -- Lookie's Spyglass
 		},
 		sharedLoot = {},
 		rareLoot = {},

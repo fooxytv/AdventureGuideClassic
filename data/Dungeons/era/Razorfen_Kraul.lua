@@ -25,7 +25,11 @@ InstanceService.AddDungeon({
 		creatureType = "Humanoid",
 		classification = "Elite",
 		portrait = 607760,
-		loot = {},
+		loot = {
+			{ id = 274149, filter = "forever" }, -- Thornweaver Drape
+			{ id = 274152, filter = "forever" }, -- Roogug's Severed Head
+			{ id = 274155, filter = "forever" }, -- Geomancer Headdress
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -61,6 +65,8 @@ InstanceService.AddDungeon({
 		portrait = 607531,
 		loot = {
 			{ id = 6681, seasonFilter = "all" },
+			{ id = 274158, filter = "forever" }, -- Death Prophet Spine
+			{ id = 274159, filter = "forever" }, -- Thorncursed Grips
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -136,6 +142,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6686, seasonFilter = "all" },
 			{ id = 6687, seasonFilter = "all" },
+			{ id = 274161, filter = "forever" }, -- Quillord Mail Leggings
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -173,6 +180,7 @@ InstanceService.AddDungeon({
 		loot = {
 			{ id = 6690, seasonFilter = "all" },
 			{ id = 6691, seasonFilter = "all" },
+			{ id = 274160, filter = "forever" }, -- Quilrager Throwing Axe
 		},
 		sharedLoot = {},
 		rareLoot = {},

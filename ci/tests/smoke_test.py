@@ -208,6 +208,44 @@ PROBE = """
     out.raids = #InstanceService.GetRaids()
     out.instances = #InstanceService.GetAllInstances()
 
+    --[[
+        Forever's own raids, by name, in each list that matters: the journal's raid
+        list, and the client list that kill detection and the tracker read. Both
+        must name them on Forever and on nothing else -- "forever" is an unknown tag
+        to the Era-side filter, which shows unknown tags, so the order of the checks
+        in ShouldIncludeInstance is all that keeps them off Era, SoD and BCC.
+    ]]
+    local FOREVER_RAIDS = { "Hyjal Summit", "The Barrow Deeps" }
+    local function NamesIn(list)
+        local present, found = { }, { }
+        for _, instance in ipairs(list) do present[instance.name] = true end
+        for _, name in ipairs(FOREVER_RAIDS) do
+            if present[name] then found[#found + 1] = name end
+        end
+        return table.concat(found, ",")
+    end
+    out.foreverRaidsListed = NamesIn(InstanceService.GetRaids())
+    out.foreverRaidsClient = NamesIn(InstanceService.GetClientRaids())
+    local hyjal, hyjalIsRaid = InstanceService.FindClientInstance("Hyjal Summit")
+    out.foreverRaidResolves = (hyjal and hyjalIsRaid) and 1 or 0
+
+    -- A boss tag is read by IsEncounterIncluded, which treats anything it does not
+    -- recognise as "on every client". So a misspelt tag ("foverer") silently shows a
+    -- boss everywhere; name any such encounter here so CI fails on it.
+    local badTags = { }
+    for _, instance in ipairs(InstanceService.GetAllInstances()) do
+        for _, encounter in ipairs(instance) do
+            for _, key in ipairs({ "filter", "seasonFilter" }) do
+                local tag = encounter[key]
+                if tag ~= nil and tag ~= "all" and tag ~= "forever" and tag ~= "noforever" then
+                    badTags[#badTags + 1] = instance.name .. "/" .. tostring(encounter.name)
+                        .. ":" .. tostring(tag)
+                end
+            end
+        end
+    end
+    out.badEncounterTags = table.concat(badTags, ",")
+
     -- Listed dungeons with a quest the stub's Alliance player can take. A quest file
     -- registered under a name no instance carries would not be counted.
     out.questDungeons = 0
@@ -669,6 +707,20 @@ PROBE = """
         one dungeon holding them is filtered out. Demanding both would have left SoD
         with no boss to test rather than a weaker test.
     ]]
+    --[[
+        The bosses this client shows for an instance, in journal order. An instance
+        table also holds bosses tagged for another client (The Deadmines carries
+        Forever's Sneed and Miner Johnson), so indexing or counting the table itself
+        reaches bosses the player never sees. Probes go through this instead.
+    ]]
+    local function Bosses(instance)
+        local list = { }
+        for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
+            if type(encounter) == "table" and encounter.name then list[#list + 1] = encounter end
+        end
+        return list
+    end
+
     local function measure(whichInstance, target)
         AdventureGuideNavigationService.SetInstance(whichInstance)
         AdventureGuideNavigationService.SetEncounter(target)
@@ -687,14 +739,15 @@ PROBE = """
         for _, candidate in ipairs(InstanceService.GetDungeons()) do
             -- Two bosses at least, so "revealing one does not reveal its
             -- neighbour" has a neighbour to check.
-            if #candidate >= 2 then
-                for index, target in ipairs(candidate) do
+            local bosses = Bosses(candidate)
+            if #bosses >= 2 then
+                for index, target in ipairs(bosses) do
                     local loot, abilities = measure(candidate, target)
                     local enough = wantBoth and (loot > 0 and abilities > 0)
                         or (not wantBoth and loot + abilities > 0)
                     if enough then
                         discInstance, discFirst = candidate, target
-                        discSecond = candidate[index == 1 and 2 or 1]
+                        discSecond = bosses[index == 1 and 2 or 1]
                         break
                     end
                 end
@@ -738,7 +791,7 @@ PROBE = """
         -- instance the search landed on happens to have.
         local found, total = DiscoveryService.GetProgress(discInstance)
         out.discoveryProgressCountsOne =
-            (found == 1 and total == #discInstance) and 1 or 0
+            (found == 1 and total == #Bosses(discInstance)) and 1 or 0
 
         --[[
             Resetting the instance makes its bosses alive again; it does not make the
@@ -762,7 +815,10 @@ PROBE = """
         journal order, and the change notification the frame redraws on.
 
         The Deadmines is used on every client: it is tagged "all", so every filtered
-        list carries it, and its seven bosses are the same everywhere. Defeats go
+        list carries it. It shows seven bosses on Era, SoD and BCC and nine on
+        Forever, which adds Sneed and Miner Johnson, so the probes below count
+        Bosses(deadmines) rather than a fixed seven; trackerTotal pins the number
+        per client. Defeats go
         through AGC_MarkDefeated and AGC_ResetInstance, which reach the same
         EncounterObjectives functions a real kill and a real reset do -- those are the
         hook points the notification has to fire from.
@@ -790,9 +846,10 @@ PROBE = """
             local rows, defeatedCount, total = DungeonTrackerService.GetRows(current)
             out.trackerTotal = total
             out.trackerDefeated = defeatedCount
-            local inOrder = #rows == total and total > 0
+            local shown = Bosses(current)
+            local inOrder = #rows == total and total > 0 and total == #shown
             for i, row in ipairs(rows) do
-                if row.encounter ~= current[i] or row.name ~= current[i].name then
+                if row.encounter ~= shown[i] or row.name ~= shown[i].name then
                     inOrder = false
                 end
             end
@@ -1274,11 +1331,13 @@ PROBE = """
         _G.AGC_ResetInstance("The Deadmines")
         _G.AGC_MarkInstanceDefeated("The Deadmines")
         local _, bulkDefeated = DungeonTrackerService.GetRows(deadmines)
-        out.trackerKillSignalNotBulk = (bulkDefeated == 7 and killId() == id0 + 2) and 1 or 0
+        out.trackerKillSignalNotBulk = (bulkDefeated == #Bosses(deadmines)
+            and killId() == id0 + 2) and 1 or 0
         for _, encounter in ipairs(deadmines) do encounter.defeated = 0 end
         ProgressService.Hydrate()
         local _, hydrated = DungeonTrackerService.GetRows(deadmines)
-        out.trackerKillSignalNotHydrate = (hydrated == 7 and killId() == id0 + 2) and 1 or 0
+        out.trackerKillSignalNotHydrate = (hydrated == #Bosses(deadmines)
+            and killId() == id0 + 2) and 1 or 0
         _G.AGC_ResetAllEncounters()
 
         SavedVariables = savedWas
@@ -1300,6 +1359,11 @@ PROBE = """
         local OUTSIDE = { name = "Elwynn Forest", type = "none" }
         local DM = { name = "The Deadmines", type = "party" }
         local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        -- ticks() walks the whole table, so a boss hidden on this client that got
+        -- ticked anyway would make the count overshoot the shown bosses.
+        local shownBosses = Bosses(deadmines)
+        local DM_BOSSES = #shownBosses
+        local lastBoss = shownBosses[DM_BOSSES]
         local function go(where, initialLogin, reloading)
             _G.AGC_TEST_INSTANCE = where
             _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
@@ -1332,7 +1396,7 @@ PROBE = """
         pull(10000)
         clearAll(deadmines, 10100)
         local run = DungeonTrackerService.GetRun(deadmines)
-        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == 7
+        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == DM_BOSSES
         go(OUTSIDE)
         go(DM)
         local kill = DungeonTrackerService.GetLastKill()
@@ -1364,7 +1428,7 @@ PROBE = """
         go(DM, false, true)
         pull(21000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotOnReload = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotOnReload = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 20000 and run.endedAt == 20100) and 1 or 0
 
         -- Logging in inside one is.
@@ -1392,35 +1456,35 @@ PROBE = """
         pull(24000)
         DungeonTrackerService.SetPreviewInstance(nil)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotInPreview = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotInPreview = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
         go(OUTSIDE)
 
         -- An ended run with a boss no longer ticked is not a full clear.
-        deadmines[7].defeated = 0
+        lastBoss.defeated = 0
         go(DM)
         pull(25000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == 6 and run
+        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == DM_BOSSES - 1 and run
             and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
         go(OUTSIDE)
 
         -- Every boss ticked but the run still live, or no run at all: left alone.
-        deadmines[7].defeated = 1
+        lastBoss.defeated = 1
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = 26000
         DungeonTrackerService.StartRun(deadmines)
         go(DM)
         pull(26100)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotForLiveRun = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotForLiveRun = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 26000 and run.endedAt == nil) and 1 or 0
         go(OUTSIDE)
         DungeonTrackerService.ClearRun(nil)
         go(DM)
         pull(27000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotWithoutRun = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotWithoutRun = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 27000) and 1 or 0
         go(OUTSIDE)
 
@@ -1450,7 +1514,7 @@ PROBE = """
                 and run.startedAt == 30000 and run.endedAt == 30100) and 1 or 0
             go(OUTSIDE)
         else
-            -- Forever lists no raids.
+            -- No listed raid has a boss to clear.
             out.trackerFreshNotForRaid = -1
         end
 
@@ -1465,7 +1529,7 @@ PROBE = """
         go(DM_AS_RAID)
         pull(41000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotForRaidType = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotForRaidType = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 40000 and run.endedAt == 40100) and 1 or 0
         go(OUTSIDE)
 
@@ -1517,17 +1581,29 @@ PROBE = """
         ProgressService.ClearAll()
 
         --[[
-            A rare spawn is not required: Cookie made "Rare Elite", the six others
-            down ends the run, and re-entering then counts as a full clear.
+            A rare spawn is not required: Cookie made "Rare Elite", every other boss
+            down ends the run, and re-entering then counts as a full clear. By name,
+            not by index: the table also holds bosses another client shows.
         ]]
-        local cookie = deadmines[7]
+        local cookie
+        local others = { }
+        for _, encounter in ipairs(Bosses(deadmines)) do
+            if encounter.name == "Cookie" then
+                cookie = encounter
+            else
+                others[#others + 1] = encounter.name
+            end
+        end
+        local function downOthers()
+            for _, name in ipairs(others) do _G.AGC_MarkDefeated("The Deadmines", name) end
+        end
         local cookieClass = cookie.classification
         cookie.classification = "Rare Elite"
         fresh()
         go(DM)
         pull(50000)
         _G.AGC_TEST_NOW = 50100
-        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        downOthers()
         local run = DungeonTrackerService.GetRun(deadmines)
         out.trackerRunEndsWithoutRares = (cookie.defeated ~= 1 and run
             and run.endedAt == 50100) and 1 or 0
@@ -1542,7 +1618,7 @@ PROBE = """
         go(DM)
         pull(52000)
         _G.AGC_TEST_NOW = 52100
-        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        downOthers()
         run = DungeonTrackerService.GetRun(deadmines)
         local unclassifiedRequired = run and run.endedAt == nil
         cookie.classification = "rare elite"
@@ -1551,6 +1627,38 @@ PROBE = """
         out.trackerRareMatchRules = (unclassifiedRequired and run
             and run.endedAt == 52100) and 1 or 0
         cookie.classification = cookieClass
+
+        --[[
+            A boss tagged `optional` does not hold a run open either: Forever's
+            summoned Jarien and Sothos left standing while the rest of Stratholme
+            dies still ends the run. trackerOptionalShown says whether this client
+            shows them at all, so the first key is not passing vacuously.
+        ]]
+        do
+            local STRAT = { name = "Stratholme", type = "party" }
+            local strat = InstanceService.FindFilteredInstance("Stratholme")
+            local shown = 0
+            DungeonTrackerService.ClearRun(nil)
+            _G.AGC_ResetInstance("Stratholme")
+            go(OUTSIDE, true)
+            go(STRAT)
+            pull(53000)
+            _G.AGC_TEST_NOW = 53100
+            for _, encounter in ipairs(Bosses(strat)) do
+                if encounter.name == "Jarien and Sothos" then
+                    shown = 1
+                else
+                    _G.AGC_MarkDefeated("Stratholme", encounter.name)
+                end
+            end
+            local stratRun = DungeonTrackerService.GetRun(strat)
+            out.trackerRunEndsWithoutOptional = (stratRun
+                and stratRun.endedAt == 53100) and 1 or 0
+            out.trackerOptionalShown = shown
+            _G.AGC_ResetInstance("Stratholme")
+            DungeonTrackerService.ClearRun(nil)
+            go(OUTSIDE)
+        end
 
         --[[
             A run left live overnight: on the way back in the run goes, the ticks
@@ -1619,7 +1727,7 @@ PROBE = """
         _G.AGC_TEST_DEAD = false
         pull(150000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotOnCorpseRun = (ticks() == 7 and run and run.startedAt == 130000
+        out.trackerFreshNotOnCorpseRun = (ticks() == #Bosses(deadmines) and run and run.startedAt == 130000
             and runAfterGhost and runAfterGhost.startedAt == 130000) and 1 or 0
         go(OUTSIDE)
         -- A long partial run, died, ran back: still the same clock.
@@ -2157,10 +2265,9 @@ PROBE = """
         With nothing left to unlock the character is at the cap, where the raids are
         the content they have not run.
 
-        Forever takes the -1 branch, and should: its two raids are placeholders
-        carrying no encounters, so neither is ever ranked and there is no raid for
-        the pane to fall back to. On that client the companion stays the runner-up,
-        which is the honest answer while the data says nothing.
+        The -1 branch is for a client whose listed raids carry no encounters, so
+        none is ever ranked and there is no raid for the pane to fall back to.
+        Forever took it until its own two raids had bosses; no client takes it now.
     ]]
     alpha.minLevel, beta.minLevel = nil, nil
     local raidNames = {}
@@ -2230,7 +2337,7 @@ PROBE = """
         { "era", 19, 6, "1,2,4,7" },
         { "sod", 18, 10, "1,3,4" },
         { "tbc", 19, 6, "1,5,7" },
-        { "forever", 28, 0, "1,2,4,6,7" },
+        { "forever", 28, 2, "1,2,4,6,7" },
     }
     local LOOT_PROBE = { { id = 1, filter = "all" }, { id = 2, filter = "era" },
         { id = 3, filter = "sod" }, { id = 4, filter = "classic" },
@@ -2386,6 +2493,15 @@ PROBE = """
         local want = LEATRIX_ENTRY[instanceName]
         local status, word = LeatrixMapsService.GetStatus(instanceName)
         local got = word and LeatrixMatch(word)
+        -- An instance Leatrix draws no map for (Forever's raids) is fine to leave
+        -- uncovered; one it does draw must have a word that reaches it.
+        local leatrixHasIt = false
+        for _, listName in ipairs(LEATRIX_LIST) do
+            if listName == instanceName then leatrixHasIt = true end
+        end
+        if not want and not leatrixHasIt and not LeatrixMapsService.Covers(instanceName) then
+            return
+        end
         if not want then
             wordProblems[#wordProblems + 1] = instanceName .. " has no expected entry"
         elseif status ~= "ok" or got ~= want then
@@ -2417,6 +2533,192 @@ PROBE = """
     end
     out.leatrixCovered = covered
     out.leatrixCoversUnknown = LeatrixMapsService.Covers("Scarlet Enclave") and 1 or 0
+
+    --[[
+        Encounter-level client tags. A boss tagged forever exists only on Forever and
+        one tagged noforever everywhere else; an untagged boss is everywhere. One
+        synthetic dungeon carries one of each, so what every consumer sees per
+        client is visible at a glance: the journal's list, the tracker's rows, the
+        discovery total, kill detection by encounter ID (ENCOUNTER_END) and by name
+        (AGC_SimulateKill, AGC_MarkDefeated), the run's end, and the wishlist's
+        boss attribution.
+
+        Registered last, after every count above, so it cannot shift one of them.
+    ]]
+    do
+        local probeHalls = {
+            name = "Probe Halls", seasonFilter = "all",
+            { name = "Untagged", encounterID = 99001,
+                loot = { { id = 99101 } } },
+            { name = "Forever Only", encounterID = 99002, filter = "forever",
+                loot = { { id = 99100 } } },
+            { name = "Not Forever", encounterID = 99003, filter = "noforever",
+                loot = { { id = 99100 } } },
+        }
+        InstanceService.AddDungeon(probeHalls)
+        local function joinNames(list, field)
+            local names = { }
+            for _, entry in ipairs(list) do
+                names[#names + 1] = field and entry[field] or entry.name
+            end
+            return table.concat(names, ",")
+        end
+        local function defeatedNames()
+            local names = { }
+            for _, encounter in ipairs(probeHalls) do
+                if encounter.defeated == 1 then names[#names + 1] = encounter.name end
+            end
+            return table.concat(names, ",")
+        end
+
+        out.encounterTagIncluded = joinNames(InstanceService.GetEncounters(probeHalls))
+        out.encounterTagFound = InstanceService.FindClientInstance("Probe Halls") == probeHalls
+            and 1 or 0
+        local rows, _, total = DungeonTrackerService.GetRows(probeHalls)
+        out.encounterTagTracker = joinNames(rows) .. "/" .. tostring(total)
+        local _, discoveryTotal = DiscoveryService.GetProgress(probeHalls)
+        out.encounterTagDiscoveryTotal = discoveryTotal
+
+        local toasts = { }
+        _G.AdventureGuideClassicEventToastManager = {
+            ShowEncounterDefeatedToast = function(_, name) toasts[#toasts + 1] = name end,
+        }
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        _G.AGC_TEST_INSTANCE = { name = "Probe Halls", type = "party" }
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        -- By encounter ID, as Forever reports a kill: one ENCOUNTER_END per boss.
+        _G.__FireEvent("ENCOUNTER_END", 99001, "Untagged", 1, 5, 1)
+        _G.__FireEvent("ENCOUNTER_END", 99002, "Forever Only", 1, 5, 1)
+        _G.__FireEvent("ENCOUNTER_END", 99003, "Not Forever", 1, 5, 1)
+        out.encounterTagKilledById = defeatedNames()
+        local run = DungeonTrackerService.GetRun("Probe Halls")
+        out.encounterTagRunEnded = (run and run.endedAt) and 1 or 0
+        out.encounterTagProgress = (ProgressService.IsDefeated("Probe Halls", probeHalls[1]) and "U" or "")
+            .. (ProgressService.IsDefeated("Probe Halls", probeHalls[2]) and "F" or "")
+            .. (ProgressService.IsDefeated("Probe Halls", probeHalls[3]) and "N" or "")
+        _G.AGC_ResetInstance("Probe Halls")
+
+        -- By name, through the same lookup and through the bare marking path.
+        for _, name in ipairs({ "Untagged", "Forever Only", "Not Forever" }) do
+            pcall(_G.AGC_SimulateKill, "Probe Halls", name)
+        end
+        out.encounterTagKilledByName = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+        for _, name in ipairs({ "Untagged", "Forever Only", "Not Forever" }) do
+            pcall(_G.AGC_MarkDefeated, "Probe Halls", name)
+        end
+        out.encounterTagMarked = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+        pcall(_G.AGC_MarkInstanceDefeated, "Probe Halls")
+        out.encounterTagMarkedAll = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+
+        -- 99100 drops from both tagged bosses; the one this client has is named.
+        WishlistService.AddItem(99100, "link", "Item", "Unknown", "Probe Halls")
+        WishlistService.RepairSources()
+        local entry = WishlistService.GetWishlist()[99100]
+        out.encounterTagWishlistBoss = entry and entry.sourceBoss or "none"
+        WishlistService.RemoveItem(99100)
+
+        _G.AdventureGuideClassicEventToastManager = nil
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        -- The same two tags on a loot entry.
+        local kept = { }
+        for _, id in ipairs(AdventureGuideNavigationService.GetEncounterLoot({ loot = {
+            { id = 1 }, { id = 2, filter = "forever" }, { id = 3, filter = "noforever" },
+        } }).loot) do
+            kept[#kept + 1] = tostring(id)
+        end
+        out.lootForeverTags = table.concat(kept, ",")
+    end
+
+    --[[
+        Loot search asks the client only for items this client's loot filter keeps:
+        872 (classic) and 5187 (tbc) on Rhahk'Zor, 276434 (forever) on the Black
+        Guard Swordsmith. The stub's item info knows no names, so every kept item is
+        requested. An id the client cannot load reports failure, and it must leave
+        the pending set, or the search waiting on it never re-runs.
+    ]]
+    do
+        local requestWas = C_Item.RequestLoadItemDataByID
+        local requested = { }
+        local requests = { }
+        C_Item.RequestLoadItemDataByID = function(id)
+            requested[id] = true
+            requests[#requests + 1] = id
+        end
+        local reruns = 0
+        SearchService.ClearSearch()
+        SearchService.SearchLoot("zzz", function() reruns = reruns + 1 end)
+        C_Item.RequestLoadItemDataByID = requestWas
+        local asked = { }
+        for _, id in ipairs({ 872, 5187, 276434 }) do
+            asked[#asked + 1] = id .. ":" .. (requested[id] and 1 or 0)
+        end
+        out.searchRequestsFiltered = table.concat(asked, ",")
+        for _, id in ipairs(requests) do
+            _G.__FireEvent("ITEM_DATA_LOAD_RESULT", id, false)
+        end
+        out.searchRerunsAfterFailedLoads = (#requests > 0 and reruns == 1) and 1 or 0
+        SearchService.ClearSearch()
+    end
+
+    --[[
+        The combat log's UNIT_DIED names a creature by NPC ID, which is not an
+        encounter ID. Gahz'rilla's encounter ID is 594 and his NPC 7273: a creature
+        594 dying must not mark him, 7273 must. Noxxion (no `npcs`) and Archmage
+        Arugal (a placeholder `npcs` list shared with other bosses) still match on
+        an encounter ID that is their NPC ID, as Era's data relies on. One of The
+        Seven (9040) dying does not mark the group fight Chest of The Seven. The dying
+        name is deliberately not the boss's, so only the ID can match. The handler
+        is called directly: Forever does not register the combat log at all.
+        "-" is a boss this client does not show.
+    ]]
+    do
+        local frame
+        for _, f in ipairs(_G.__Frames()) do
+            if f:IsEventRegistered("CHAT_MSG_SYSTEM") and f:IsEventRegistered("BOSS_KILL")
+                and f:IsEventRegistered("UPDATE_MOUSEOVER_UNIT") then
+                frame = f
+            end
+        end
+        local infoWas = _G.CombatLogGetCurrentEventInfo
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        _G.AdventureGuideClassicEventToastManager = nil
+        local function verdict(instanceName, bossName, npcId)
+            local inst = InstanceService.FindFilteredInstance(instanceName)
+            local target
+            for _, encounter in ipairs(inst and Bosses(inst) or { }) do
+                if encounter.name == bossName then target = encounter end
+            end
+            if not target then return npcId .. ":-" end
+            _G.AGC_ResetInstance(instanceName)
+            _G.AGC_TEST_INSTANCE = { name = instanceName, type = "party" }
+            _G.CombatLogGetCurrentEventInfo = function()
+                return 0, "UNIT_DIED", false, nil, nil, 0, 0,
+                    "Creature-0-0-0-0-" .. npcId .. "-0000000000", "Somebody Else"
+            end
+            frame.__scripts.OnEvent(frame, "COMBAT_LOG_EVENT_UNFILTERED")
+            local marked = target.defeated == 1
+            _G.AGC_ResetInstance(instanceName)
+            return npcId .. ":" .. (marked and 1 or 0)
+        end
+        out.unitDiedByNpcId = table.concat({
+            verdict("Zul'Farrak", "Gahz'rilla", 594),
+            verdict("Zul'Farrak", "Gahz'rilla", 7273),
+            verdict("Maraudon", "Noxxion", 13282),
+            verdict("Shadowfang Keep", "Archmage Arugal", 4275),
+            verdict("Blackrock Depths", "Chest of The Seven", 9040),
+        }, ",")
+        _G.CombatLogGetCurrentEventInfo = infoWas
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+    end
 
     return out
 
@@ -2501,6 +2803,7 @@ TRACKER_EXPECTED = {
     "trackerRunEndsWithoutRares": 1,
     "trackerFreshWithoutRares": 1,
     "trackerRareMatchRules": 1,
+    "trackerRunEndsWithoutOptional": 1,
     "trackerStaleKeepsRecent": 1,
     "trackerStaleDropsRun": 1,
     "trackerStaleNextPullFresh": 1,
@@ -2535,10 +2838,60 @@ TRACKER_EXPECTED = {
     "trackerKillSignalNotHydrate": 1,
 }
 
+# The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
+# Every consumer sees the untagged boss plus whichever tagged one the client has.
+ENCOUNTER_TAGS_NOT_FOREVER = {
+    "encounterTagIncluded": "Untagged,Not Forever",
+    "encounterTagFound": 1,
+    "encounterTagTracker": "Untagged,Not Forever/2",
+    "encounterTagDiscoveryTotal": 2,
+    "encounterTagKilledById": "Untagged,Not Forever",
+    "encounterTagRunEnded": 1,
+    "encounterTagProgress": "UN",
+    "encounterTagKilledByName": "Untagged,Not Forever",
+    "encounterTagMarked": "Untagged,Not Forever",
+    "encounterTagMarkedAll": "Untagged,Not Forever",
+    "encounterTagWishlistBoss": "Not Forever",
+    "lootForeverTags": "1,3",
+    "trackerOptionalShown": 0,
+}
+ENCOUNTER_TAGS_FOREVER = {
+    "encounterTagIncluded": "Untagged,Forever Only",
+    "encounterTagFound": 1,
+    "encounterTagTracker": "Untagged,Forever Only/2",
+    "encounterTagDiscoveryTotal": 2,
+    "encounterTagKilledById": "Untagged,Forever Only",
+    "encounterTagRunEnded": 1,
+    "encounterTagProgress": "UF",
+    "encounterTagKilledByName": "Untagged,Forever Only",
+    "encounterTagMarked": "Untagged,Forever Only",
+    "encounterTagMarkedAll": "Untagged,Forever Only",
+    "encounterTagWishlistBoss": "Forever Only",
+    "lootForeverTags": "1,2",
+    "trackerOptionalShown": 1,
+}
+
+# Forever's own raids, Hyjal Summit and The Barrow Deeps: listed, and reachable by
+# kill detection, on Forever and nowhere else.
+FOREVER_RAIDS_ABSENT = {
+    "foreverRaidsListed": "",
+    "foreverRaidsClient": "",
+    "foreverRaidResolves": 0,
+    "badEncounterTags": "",
+}
+
+FOREVER_RAIDS_PRESENT = {
+    "foreverRaidsListed": "Hyjal Summit,The Barrow Deeps",
+    "foreverRaidsClient": "Hyjal Summit,The Barrow Deeps",
+    "foreverRaidResolves": 1,
+    "badEncounterTags": "",
+}
+
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
 # and which of the seven tagged items survive the loot filter.
 EXPECTED = {
     "era": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -2668,10 +3021,15 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "sod": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -2801,10 +3159,15 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     "tbc": {
+        **FOREVER_RAIDS_ABSENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
@@ -2934,12 +3297,16 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
         # Inside: the client's difficulty. Previewing: the journal's (normal then).
         "trackerWishlistRealHeroic": "90001",
         "trackerWishlistRealNormal": "90002",
         "trackerWishlistPreviewJournal": "90002",
+        "searchRequestsFiltered": "872:0,5187:1,276434:0",
+        "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:-,7273:-,13282:1,4275:1,9040:0",
     },
     # The build that broke 1.8.0: WOW_PROJECT_ID 18, neither mainline nor classic.
     #
@@ -2954,14 +3321,15 @@ EXPECTED = {
     # wherever it shares an instance -- so loot tagged era or classic belongs on it
     # and only tbc loot does not. The 28 dungeons are Era's 19 plus Forever's 9:
     # with the journal cold, ForeverContentService falls back to ABSENT_ON_FOREVER
-    # and unknown beats hidden. Forever lists no raids because its only two were
-    # names with no data behind them and are unregistered in data/Data.xml.
+    # and unknown beats hidden. The 2 raids are Forever's own, Hyjal Summit and The
+    # Barrow Deeps; Onyxia's Lair, its third, is unregistered in data/Data.xml.
     "forever": {
+        **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
-        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 0, "questDungeons": 26,
+        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3012,7 +3380,7 @@ EXPECTED = {
         "unlockIsAboveThePlayer": 1,
         "unlockIsTheNearestDoor": 1,
         "companionIsTheNextUnlock": 1,
-        "companionFallsBackToARaid": -1,
+        "companionFallsBackToARaid": 1,
         "uiRunsPostInit": 1,
         "uiPostInitWaitsForEveryInit": 1,
         "wishlistGroups": 2,
@@ -3086,18 +3454,24 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
-        # Forever's filtered lists carry no raid to re-enter.
-        "trackerFreshNotForRaid": -1,
+        # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
+        "trackerTotal": 9,
+        "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:1",
+        "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
     "forever_old": {
+        **FOREVER_RAIDS_PRESENT,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
-        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 0, "questDungeons": 26,
+        "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3148,7 +3522,7 @@ EXPECTED = {
         "unlockIsAboveThePlayer": 1,
         "unlockIsTheNearestDoor": 1,
         "companionIsTheNextUnlock": 1,
-        "companionFallsBackToARaid": -1,
+        "companionFallsBackToARaid": 1,
         "uiRunsPostInit": 1,
         "uiPostInitWaitsForEveryInit": 1,
         "wishlistGroups": 2,
@@ -3222,10 +3596,15 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
-        # Forever's filtered lists carry no raid to re-enter.
-        "trackerFreshNotForRaid": -1,
+        # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
+        "trackerTotal": 9,
+        "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
+        "searchRequestsFiltered": "872:1,5187:0,276434:1",
+        "searchRerunsAfterFailedLoads": 1,
+        "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
 }
 

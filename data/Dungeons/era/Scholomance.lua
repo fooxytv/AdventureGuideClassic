@@ -157,6 +157,8 @@ npcs = { 11622 },
 		loot = {
 			{ id = 18692, seasonFilter = "all" },
 			{ id = 14576, seasonFilter = "all" },
+			{ id = 276069, filter = "forever" }, -- Gravetoll Gavel
+			{ id = 276071, filter = "forever" }, -- The Black Helm
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -194,6 +196,8 @@ npcs = { 11622 },
 		loot = {
 			{ id = 18691, seasonFilter = "all" },
 			{ id = 14577, seasonFilter = "all" },
+			{ id = 276072, filter = "forever" }, -- Soulwoven Drape
+			{ id = 276073, filter = "forever" }, -- Band of the Damned
 		},
 		sharedLoot = {},
 		rareLoot = {},

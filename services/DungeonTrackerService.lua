@@ -64,7 +64,7 @@ function DungeonTrackerService.GetRows(instance)
 	local rows = { }
 	local defeatedCount = 0
 	if not instance then return rows, 0, 0 end
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name then
 			local discovered = DiscoveryService.IsDiscovered(instance.name, encounter) and true or false
 			local defeated = encounter.defeated == 1
@@ -288,9 +288,12 @@ end
 --[[
 	A boss a clear has to include. Rare spawns ("Rare Elite": Stratholme's Skul,
 	Hearthsinger Forresten, Timmy the Cruel, Stonespine) are often not up, so they
-	do not hold a run open. Anything else, an unclassified boss included, counts.
+	do not hold a run open. Nor does a boss tagged `optional = true`: one that has
+	to be summoned or sought out (Forever's Jarien and Sothos, Isalien), which a
+	full clear routinely skips. Anything else, an unclassified boss included, counts.
 ]]
 local function IsRequiredBoss(encounter)
+	if encounter.optional == true then return false end
 	local classification = encounter.classification
 	return not (type(classification) == "string" and classification:lower():find("rare", 1, true))
 end
@@ -302,7 +305,7 @@ local function IsInstanceCleared(instanceName)
 	local instance = FindInstanceByName(instanceName)
 	if not instance then return false end
 	local any = false
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name and IsRequiredBoss(encounter) then
 			if encounter.defeated ~= 1 then return false end
 			any = true
@@ -420,7 +423,7 @@ end
 	and keeps its start.
 ]]
 local function AnyBossDefeated(instance)
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name and encounter.defeated == 1 then
 			return true
 		end

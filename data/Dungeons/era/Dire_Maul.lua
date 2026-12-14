@@ -223,6 +223,21 @@ InstanceService.AddDungeon({
 		}
 	},
 	{
+		name = "Isalien",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 3759,
+		optional = true,
+		loot = {},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 16097 },
+		overview = {},
+		abilities = {},
+	},
+	{
 		name = "Guard Mol'dar",
 		defeated = 0,
 		encounterID = 14326,

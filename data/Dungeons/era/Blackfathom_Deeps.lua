@@ -27,7 +27,8 @@ InstanceService.AddDungeon({
 		portrait = 607613,
 		loot = {
 			{ id = 6908, seasonFilter = "all" },
-			{ id = 6907, seasonFilter = "all" }
+			{ id = 6907, seasonFilter = "all" },
+			{ id = 273839, filter = "forever" }, -- Spiked Shell Band
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -188,7 +189,8 @@ InstanceService.AddDungeon({
 		portrait = 607609,
 		loot = {
 			{ id = 6906, seasonFilter = "all" },
-			{ id = 6905, seasonFilter = "all" }
+			{ id = 6905, seasonFilter = "all" },
+			{ id = 273840, filter = "forever" }, -- Cursed Murloc Eye
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -219,7 +221,30 @@ InstanceService.AddDungeon({
 		}
 	},
 	{
+		name = "Lorgus Jett",
+		filter = "forever",
+		defeated = 0,
+		encounterID = 2913,
+		optional = true,
+		level = 26,
+		creatureType = "Humanoid",
+		classification = "Elite",
+		loot = {
+			{ id = 273841, filter = "forever" }, -- Twilight Maul
+			{ id = 273842, filter = "forever" }, -- Treacherous Treads
+			{ id = 273843, filter = "forever" }, -- Fallenroot Longbow
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 12902, 207356, 214525 },
+		overview = {},
+		abilities = {},
+	},
+	{
 		name = "Baron Aquanis",
+		filter = "noforever",
 		defeated = 0,
 		encounterID = 12876,
 		level = 28,
@@ -267,7 +292,8 @@ InstanceService.AddDungeon({
 		portrait = 607800,
 		loot = {
 			{ id = 1155, seasonFilter = "all" },
-			{ id = 6903, seasonFilter = "all" }
+			{ id = 6903, seasonFilter = "all" },
+			{ id = 273846, filter = "forever" }, -- Twilight Lord Girdle
 		},
 		sharedLoot = {},
 		rareLoot = {},
