@@ -11,6 +11,14 @@ local components
 local suggest
 local panes = { }
 local offset = 0
+--[[
+	The right-hand carousel: the reminders last drawn, which one is showing, and that
+	card's key, so a redraw keeps the reader on it (SuggestionService.ReminderPosition).
+	For the session only, like the big pane's offset: a reminder is about now, and
+	opening on yesterday's third card would hide what the first one says today.
+]]
+local reminders = { }
+local reminderPosition, reminderKey = 1, nil
 
 --[[
 	Blizzard's own Adventure Guide furniture, measured off
@@ -554,6 +562,42 @@ local function Step(by)
 	component.Refresh()
 end
 
+-- The spellbook's page arrows, which both carousels use. `which` is "Prev" or "Next".
+local function PageArrow(parent, which, onClick)
+	local arrow = CreateFrame("Button", nil, parent)
+	arrow:SetSize(32, 32)
+	local base = "Interface\\Buttons\\UI-SpellbookIcon-" .. which .. "Page-"
+	arrow:SetNormalTexture(base .. "Up")
+	arrow:SetPushedTexture(base .. "Down")
+	arrow:SetDisabledTexture(base .. "Disabled")
+	arrow:SetScript("OnClick", onClick)
+	return arrow
+end
+
+-- The right-hand card's arrows and wheel: one reminder at a time, stopping at the ends.
+local function StepReminder(by)
+	if #reminders < 2 then return end
+	local wanted = SuggestionService.ReminderPosition(reminders, reminderPosition + by)
+	if wanted == reminderPosition then return end
+	-- No key: an arrow asks for a position, not for the card that was showing.
+	reminderPosition, reminderKey = wanted, nil
+	PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+	component.Refresh()
+end
+
+--[[
+	Shown only when there is somewhere to go: a single reminder is a card, not a
+	carousel, and arrows on it would promise more. Lit like the big pane's otherwise.
+]]
+local function ShowReminderArrows()
+	local pane = panes.secondary
+	local several = #reminders > 1
+	pane.prev:SetShown(several)
+	pane.next:SetShown(several)
+	pane.prev:SetEnabled(reminderPosition > 1)
+	pane.next:SetEnabled(reminderPosition < #reminders)
+end
+
 --[[
 	The three panes, each answering its own question.
 
@@ -574,13 +618,22 @@ function component.Refresh()
 		suggest.empty:Show()
 		suggest.prev:SetEnabled(false)
 		suggest.next:SetEnabled(false)
+		-- The position and key are kept, so the carousel comes back where it was.
+		reminders = { }
+		ShowReminderArrows()
 		return
 	end
 
 	suggest.empty:Hide()
 	if offset > #ranked - 1 then offset = 0 end
 	FillPane(panes.primary, ranked[offset + 1])
-	FillPane(panes.secondary, SuggestionService.GetCompanion(ranked))
+	reminders = SuggestionService.GetReminders(ranked)
+	reminderPosition = SuggestionService.ReminderPosition(reminders, reminderPosition, reminderKey)
+	local reminder = reminders[reminderPosition]
+	-- Kept only when there is a card, so an empty draw does not forget the last one.
+	if reminder then reminderKey = SuggestionService.ReminderKey(reminder) end
+	FillPane(panes.secondary, reminder)
+	ShowReminderArrows()
 	FillPane(panes.tertiary, LeftOffCard() or ranked[3])
 	suggest.prev:SetEnabled(offset > 0)
 	suggest.next:SetEnabled(offset + 1 < #ranked)
@@ -629,24 +682,33 @@ function component.Init(components_)
 		on the page for the same reason: what they page is the thing they are drawn
 		on, and a reader should not have to find that out by pressing one.
 	]]
-	suggest.prev = CreateFrame("Button", nil, panes.primary)
-	suggest.prev:SetSize(32, 32)
+	suggest.prev = PageArrow(panes.primary, "Prev", function() Step(-1) end)
 	suggest.prev:SetPoint("BOTTOMLEFT", 14, 10)
-	suggest.prev:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up")
-	suggest.prev:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down")
-	suggest.prev:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Disabled")
-	suggest.prev:SetScript("OnClick", function() Step(-1) end)
-
-	suggest.next = CreateFrame("Button", nil, panes.primary)
-	suggest.next:SetSize(32, 32)
+	suggest.next = PageArrow(panes.primary, "Next", function() Step(1) end)
 	suggest.next:SetPoint("BOTTOMRIGHT", -14, 10)
-	suggest.next:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
-	suggest.next:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Down")
-	suggest.next:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Disabled")
-	suggest.next:SetScript("OnClick", function() Step(1) end)
 
 	suggest:EnableMouseWheel(true)
 	suggest:SetScript("OnMouseWheel", function(_, delta) Step(delta > 0 and -1 or 1) end)
+
+	--[[
+		The same arrows on the right-hand card, paging its reminders. On the button's
+		row at the right, where nothing else is: the button ends 186 across, the
+		description is 240 wide from 70 and three lines end about 97 down, and these
+		start 262 across and 104 down. The ring and its badge are on the left.
+
+		The wheel too, over this card alone. A frame that takes the wheel keeps it
+		from the page behind, so the big pane does not move as well; the bottom card
+		takes no wheel and still pages the big one, as before.
+	]]
+	local side = panes.secondary
+	side.next = PageArrow(side, "Next", function() StepReminder(1) end)
+	side.next:SetPoint("TOPRIGHT", -16, -104)
+	side.prev = PageArrow(side, "Prev", function() StepReminder(-1) end)
+	side.prev:SetPoint("RIGHT", side.next, "LEFT", -2, 0)
+	side.prev:Hide()
+	side.next:Hide()
+	side:EnableMouseWheel(true)
+	side:SetScript("OnMouseWheel", function(_, delta) StepReminder(delta > 0 and -1 or 1) end)
 
 	--[[
 		Nothing to suggest happens on a client whose whole instance list is behind

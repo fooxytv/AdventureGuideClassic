@@ -577,6 +577,28 @@ function SuggestionService.ReminderKey(entry)
 end
 
 --[[
+	Where the carousel stands in `reminders`, given the position it had and the key of
+	the card it was showing (nil after an arrow, which asks for a position outright).
+
+	A redraw comes often -- the wishlist, gear, lockouts and item data all trigger one
+	-- and must not throw the reader back to the first card. So the card being shown is
+	followed to wherever it now sits; if it has gone, the position is kept, clamped to
+	the list, so a list that shrank under it lands on its last card rather than on
+	nothing. 0 for an empty list. Pure, so it is asserted without frames.
+]]
+function SuggestionService.ReminderPosition(reminders, position, shownKey)
+	local count = #reminders
+	if count == 0 then return 0 end
+	if shownKey then
+		for index, entry in ipairs(reminders) do
+			if SuggestionService.ReminderKey(entry) == shownKey then return index end
+		end
+	end
+	position = math.floor(tonumber(position) or 1)
+	return math.min(math.max(position, 1), count)
+end
+
+--[[
 	Every reminder for the right-hand carousel, best first. The carousel replaced a
 	single card that showed whichever of these won by priority, so nothing is hidden
 	now because something else won the slot -- and the first is exactly what that card

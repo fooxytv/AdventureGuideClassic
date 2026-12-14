@@ -4023,6 +4023,31 @@ PROBE = """
     end
 
     --[[
+        Where the carousel stands after a refresh or an arrow: on the card it was
+        showing if that card is still there, wherever it moved to; otherwise at the
+        same number, clamped to the list. Session-only state lives in ui/Suggest.lua;
+        the decision is here so it can be asserted.
+    ]]
+    do
+        local function card(kind, name) return { kind = kind, name = name } end
+        local a, b, c = card("locked", "A"), card("station", "B"), card("lockout", "C")
+        local key = SuggestionService.ReminderKey
+        local at = SuggestionService.ReminderPosition
+        out.reminderPosition = table.concat({
+            at({ a, b, c }, 2, key(b)),        -- unchanged list: stays
+            at({ c, b, a }, 2, key(a)),        -- reordered: follows its card
+            at({ b, c }, 2, key(b)),           -- shrank ahead of it: follows
+            at({ a, c }, 3, key(card("station", "X"))), -- its card gone: clamped
+            at({ a }, 3, nil),                 -- shrank under it: clamped
+            at({}, 2, key(a)),                 -- nothing left
+            at({ a, b, c }, nil, nil),         -- first draw
+            at({ a, b, c }, 0, nil),           -- stepped before the first
+            at({ a, b, c }, 4, nil),           -- stepped past the last
+            tostring(key(card("enchant", nil))),
+        }, ",")
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -4392,6 +4417,9 @@ PROFESSION_EXPECTED = {
     # a wishlist raid and professions | no saved-instance API | no profession API |
     # saved to the wishlist raid.
     "remindersProblems": "",
+    # stays, follows, follows, clamped, clamped, empty, first, first, last, a card
+    # with no instance keys on its kind alone
+    "reminderPosition": "2,3,1,2,1,0,1,1,3,enchant:",
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
