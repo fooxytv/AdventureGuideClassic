@@ -356,24 +356,12 @@ function SuggestionService.GetNextUnlock()
 end
 
 --[[
-	What the pane beside the big one holds: content the ranking cannot offer.
+	What the pane beside the big one holds: reminders, content the ranking cannot
+	offer. See GetReminders, at the bottom of this file.
 
 	Deliberately not the second-ranked suggestion. That pane is read next to the
 	big one rather than after it, so repeating the same list there wastes the only
-	other place on the page -- and the arrows now move the big pane alone, which
-	left this one showing the runner-up for ever.
-
-	One rule, in this order:
-
-	- Levelling: what is next to unlock.
-	- At the level cap (Compat's, not a number here): the lockout card -- the
-	  best-ranked raid the character is not saved to this week and has a reason to
-	  run -- then the station card.
-	- Then, as before either existed: the unlock if there somehow is one, else the
-	  best-ranked raid, the content a capped character has not run.
-
-	Takes the ranked list rather than asking for it again, because the caller has
-	just built one.
+	other place on the page -- and the big pane's arrows move it alone.
 ]]
 
 -- An entry shown as another kind of card: the same instance and reasons, its own
@@ -402,22 +390,33 @@ local function LockoutCard(ranked, raids)
 end
 
 --[[
-	The station card: ProfessionService's pick, on the ranked entry for its dungeon so
-	the card carries the same reasons as that dungeon's own. Nothing if the dungeon is
-	not in the ranking -- it is then not somewhere this character can walk into.
+	The station cards: one per dungeon with a station this character can use, on the
+	ranked entry for that dungeon so the card carries the same reasons as its own. One
+	per dungeon rather than one per station, because Blackrock Depths has both the
+	Black Anvil and the Black Forge: two cards there would be the same place twice, and
+	the card already names the second station as one of its lines. The first usable
+	station in the data's order leads. A dungeon not in the ranking gets no card -- it
+	is then not somewhere this character can walk into.
 ]]
-local function StationCard(ranked)
-	if not ProfessionService then return nil end
-	local station, instance = ProfessionService.BestStation()
-	if not station then return nil end
-	for _, entry in ipairs(ranked) do
-		if entry.name == instance.name then
-			local card = AsCard(entry, "station")
-			card.station = station
-			return card
+local function StationCards(ranked)
+	local cards = { }
+	if not ProfessionService then return cards end
+	local done = { }
+	for _, usable in ipairs(ProfessionService.UsableStations()) do
+		local name = usable.instance.name
+		if not done[name] then
+			done[name] = true
+			for _, entry in ipairs(ranked) do
+				if entry.name == name then
+					local card = AsCard(entry, "station")
+					card.station = usable.station
+					cards[#cards + 1] = card
+					break
+				end
+			end
 		end
 	end
-	return nil
+	return cards
 end
 
 --[[
@@ -567,26 +566,74 @@ function SuggestionService.Describe(entry, size)
 	return lines, used
 end
 
-function SuggestionService.GetCompanion(ranked)
+--[[
+	Which reminder a card is, for telling two apart: its kind and its instance. The
+	carousel follows the card it is showing by this across a refresh, and GetReminders
+	never holds two with the same one.
+]]
+function SuggestionService.ReminderKey(entry)
+	if not entry then return nil end
+	return tostring(entry.kind) .. ":" .. tostring(entry.name or "")
+end
+
+--[[
+	Every reminder for the right-hand carousel, best first. The carousel replaced a
+	single card that showed whichever of these won by priority, so nothing is hidden
+	now because something else won the slot -- and the first is exactly what that card
+	showed, so the page opens as it did.
+
+	- Levelling: what is next to unlock -- or, past the last door, the best-ranked
+	  raid, else the runner-up -- then a card for each dungeon with a station the
+	  character can use. The lockout card is for the cap only: a levelling character
+	  is not choosing between this week's raids.
+	- At the level cap (Compat's, not a number here): the lockout card -- the
+	  best-ranked raid the character is not saved to this week and has a reason to
+	  run -- then the station cards, the unlock if there somehow is one, and the
+	  best-ranked raid unless the lockout card is already that raid. The runner-up
+	  only when there is nothing else.
+
+	No two share an instance and kind. Takes the ranked list rather than asking for
+	it again, because the caller has just built one.
+]]
+function SuggestionService.GetReminders(ranked)
 	ranked = ranked or SuggestionService.GetRanked()
+
+	local reminders, keys, onCard = { }, { }, { }
+	local function add(card)
+		if not card then return end
+		local key = SuggestionService.ReminderKey(card)
+		if keys[key] then return end
+		keys[key] = true
+		if card.name then onCard[card.name] = true end
+		reminders[#reminders + 1] = card
+	end
 
 	local unlock = SuggestionService.GetNextUnlock()
 	local atCap = PlayerLevel() >= Compat.GetMaxPlayerLevel()
-	if unlock and not atCap then return unlock end
-
 	local raids = RaidNames()
-	if atCap then
-		local lockout = LockoutCard(ranked, raids)
-		if lockout then return lockout end
-		local station = StationCard(ranked)
-		if station then return station end
-	end
-
-	if unlock then return unlock end
-
+	local bestRaid
 	for _, entry in ipairs(ranked) do
-		if raids[entry.name] then return entry end
+		if raids[entry.name] then
+			bestRaid = entry
+			break
+		end
 	end
 
-	return ranked[2]
+	if atCap then
+		add(LockoutCard(ranked, raids))
+		for _, card in ipairs(StationCards(ranked)) do add(card) end
+		add(unlock)
+		if bestRaid and not onCard[bestRaid.name] then add(bestRaid) end
+		if #reminders == 0 then add(ranked[2]) end
+	else
+		add(unlock or bestRaid or ranked[2])
+		for _, card in ipairs(StationCards(ranked)) do add(card) end
+	end
+
+	return reminders
+end
+
+-- The carousel's first card: what the page shows before any arrow is pressed.
+function SuggestionService.GetCompanion(ranked)
+	return SuggestionService.GetReminders(ranked)[1]
 end

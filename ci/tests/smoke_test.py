@@ -3921,6 +3921,108 @@ PROBE = """
     end
 
     --[[
+        The right-hand carousel: every reminder that applies, best first, where the
+        first is what the single card used to show. Written as kinds, with "raid" for
+        an instance card that is a raid and "dungeon" for any other instance card, so
+        the expectation does not name each client's instances. Driven levelling and
+        at the cap, with a wishlist raid and professions, and with each API removed.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local savedWas = _G.AGC_TEST_SAVED
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local cap = Compat.GetMaxPlayerLevel()
+        local raidNames = {}
+        for _, raid in ipairs(InstanceService.GetRaids()) do raidNames[raid.name] = true end
+        local SPECIAL = { locked = true, lockout = true, station = true, enchant = true }
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local problems = {}
+        local function kinds(label)
+            local ranked = SuggestionService.GetRanked()
+            local reminders = SuggestionService.GetReminders(ranked)
+            local companion = SuggestionService.GetCompanion(ranked)
+            local first = reminders[1]
+            if first ~= companion and not (first and companion and first.kind == companion.kind
+                    and first.name == companion.name) then
+                problems[#problems + 1] = label .. ":companion"
+            end
+            local seen, parts = {}, {}
+            for _, entry in ipairs(reminders) do
+                local key = tostring(entry.kind) .. ":" .. tostring(entry.name)
+                if seen[key] then problems[#problems + 1] = label .. ":dup " .. key end
+                seen[key] = true
+                if SPECIAL[entry.kind] then
+                    parts[#parts + 1] = entry.kind
+                else
+                    parts[#parts + 1] = raidNames[entry.name] and "raid" or "dungeon"
+                end
+            end
+            return table.concat(parts, "+"), reminders
+        end
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            if not raid and #InstanceService.GetEncounters(candidate) > 0
+                    and (not candidate.minLevel or candidate.minLevel <= cap)
+                    and not candidate.side then
+                raid = candidate
+            end
+        end
+        local CRAFTER = { { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 275 },
+            { name = "Alchemy", rank = 300 } }
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        _G.AGC_TEST_SAVED = {}
+
+        local results = {}
+        _G.AGC_TEST_LEVEL = cap - 5
+        skills({})
+        results[#results + 1] = kinds("levelling")
+        skills(CRAFTER)
+        results[#results + 1] = kinds("levellingCrafter")
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        results[#results + 1] = kinds("cap")
+        skills(CRAFTER)
+        WishlistService.AddItem(990802, "link", "Item", "Boss", raid.name)
+        local all, list = kinds("capEverything")
+        results[#results + 1] = all
+        -- One card per dungeon with a usable station: Blackrock Depths has two.
+        local stationCards = {}
+        for _, entry in ipairs(list) do
+            if entry.kind == "station" then
+                stationCards[#stationCards + 1] = entry.name .. "=" .. entry.station.profession
+            end
+        end
+        out.remindersStationCards = table.concat(stationCards, ",")
+
+        -- Each API taken away in turn: its card goes, the rest stay.
+        local savedApi = { _G.GetNumSavedInstances, _G.GetSavedInstanceInfo }
+        _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = nil, nil
+        results[#results + 1] = kinds("noLockoutApi")
+        _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = savedApi[1], savedApi[2]
+        local skillApi = { _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions,
+            _G.GetProfessionInfo }
+        _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions, _G.GetProfessionInfo =
+            nil, nil, nil, nil
+        results[#results + 1] = kinds("noProfessionApi")
+        _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions, _G.GetProfessionInfo =
+            skillApi[1], skillApi[2], skillApi[3], skillApi[4]
+        -- Saved to the wishlist raid: no lockout card, and that raid is not offered again.
+        _G.AGC_TEST_SAVED = { { name = raid.name, locked = true, resetsIn = 10, isRaid = true } }
+        results[#results + 1] = kinds("savedRaid")
+        out.reminders = table.concat(results, ",")
+        out.remindersProblems = table.concat(problems, ";")
+
+        WishlistService.ClearAll()
+        skills({})
+        _G.AGC_TEST_SAVED = savedWas
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
         /agcprobe's three unknowns: the saved-instance API, the skill-line API and
         item level. Which of them each client has is exactly what is not known, so
         the probe is run twice per client -- every one of those APIs present, then
@@ -4286,6 +4388,10 @@ PROFESSION_EXPECTED = {
     ),
     # at the cap | with a lockout reason too | below the cap | no professions
     "professionCompanion": "station,lockout,levelling,fallback",
+    # The carousel, per client below: levelling | levelling crafter | cap | cap with
+    # a wishlist raid and professions | no saved-instance API | no profession API |
+    # saved to the wishlist raid.
+    "remindersProblems": "",
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -5077,10 +5183,30 @@ MAX_PLAYER_LEVEL = {
     "forever": "60,60,60,70",
     "forever_old": "60,60,60,70",
 }
+# The reminders carousel, as kinds (see the probe), and the station cards it holds.
+# Levelling leads with the next door; TBC at 65 and Forever (no minLevel anywhere)
+# have none, so the best raid leads, as the single card did. At the cap with a
+# wishlist raid the lockout card is that raid, so the best raid is not repeated --
+# except on SoD, whose best-ranked raid is another one. Scholomance's lab is
+# "classic", so TBC has one station card.
+_ERA_STATIONS = "Blackrock Depths=Blacksmithing,Scholomance=Alchemy"
+REMINDERS = {
+    "era": ("locked,locked+station+station,raid,lockout+station+station,"
+            "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+    "sod": ("locked,locked+station+station,raid,lockout+station+station+raid,"
+            "station+station+raid,lockout+raid,station+station+raid", _ERA_STATIONS),
+    "tbc": ("raid,raid+station,raid,lockout+station,station+raid,lockout,station+raid",
+            "Blackrock Depths=Blacksmithing"),
+    "forever": ("raid,raid+station+station,raid,lockout+station+station,"
+                "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+    "forever_old": ("raid,raid+station+station,raid,lockout+station+station,"
+                    "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+}
 for _client, _expected in EXPECTED.items():
     _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
     _expected.update(LOCKOUT_EXPECTED)
     _expected.update(PROFESSION_EXPECTED)
+    _expected["reminders"], _expected["remindersStationCards"] = REMINDERS[_client]
     if _client == "tbc":
         # The Scholomance lab is tagged "classic", so TBC has no station there.
         _expected["professionStations"] = (

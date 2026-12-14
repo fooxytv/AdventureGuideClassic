@@ -87,17 +87,30 @@ function ProfessionService.StationsFor(instance, ranks)
 end
 
 --[[
-	The station for the right-hand card, and its instance: the first usable one in the
-	data's order whose instance this client shows. The order of the data file is the
-	priority. nil when there is none.
+	Every station this character can use, with its instance, as { { station, instance } },
+	in the data's order -- which is the priority -- and only where this client shows the
+	instance. Empty when there is none.
 ]]
-function ProfessionService.BestStation()
-	local ranks = Compat.GetProfessions()
+function ProfessionService.UsableStations(ranks)
+	ranks = ranks or Compat.GetProfessions()
+	local found = { }
 	for _, station in ipairs(stations) do
 		if Usable(station, ranks) then
 			local instance = InstanceService.FindClientInstance(station.instance)
-			if instance then return station, instance end
+			if instance then
+				found[#found + 1] = { station = station, instance = instance }
+			end
 		end
 	end
-	return nil
+	return found
+end
+
+--[[
+	The station for the right-hand card, and its instance: the first of UsableStations.
+	nil when there is none.
+]]
+function ProfessionService.BestStation()
+	local best = ProfessionService.UsableStations()[1]
+	if not best then return nil end
+	return best.station, best.instance
 end
