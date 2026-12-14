@@ -3943,15 +3943,10 @@ PROBE = """
         local function kinds(label)
             local ranked = SuggestionService.GetRanked()
             local reminders = SuggestionService.GetReminders(ranked)
-            local companion = SuggestionService.GetCompanion(ranked)
-            local first = reminders[1]
-            if first ~= companion and not (first and companion and first.kind == companion.kind
-                    and first.name == companion.name) then
-                problems[#problems + 1] = label .. ":companion"
-            end
+            -- One card per instance, whatever its kind; the enchant card has none.
             local seen, parts = {}, {}
             for _, entry in ipairs(reminders) do
-                local key = tostring(entry.kind) .. ":" .. tostring(entry.name)
+                local key = tostring(entry.name or entry.kind)
                 if seen[key] then problems[#problems + 1] = label .. ":dup " .. key end
                 seen[key] = true
                 if SPECIAL[entry.kind] then
@@ -4016,6 +4011,32 @@ PROBE = """
         out.reminders = table.concat(results, ",")
         out.remindersProblems = table.concat(problems, ";")
 
+        --[[
+            What the carousel opens on, as kind:instance: levelling and at the cap,
+            each with the server's lockout answer and with no saved-instance API. No
+            professions, and the wishlist raid from above still wanted.
+        ]]
+        _G.AGC_TEST_SAVED = {}
+        skills({})
+        local function firstCard()
+            local card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            return card and (tostring(card.kind) .. ":" .. tostring(card.name)) or "none"
+        end
+        local function noLockouts()
+            _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = nil, nil
+            local said = firstCard()
+            _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = savedApi[1], savedApi[2]
+            return said
+        end
+        local firsts = {}
+        _G.AGC_TEST_LEVEL = cap - 5
+        firsts[#firsts + 1] = firstCard()
+        firsts[#firsts + 1] = noLockouts()
+        _G.AGC_TEST_LEVEL = cap
+        firsts[#firsts + 1] = firstCard()
+        firsts[#firsts + 1] = noLockouts()
+        out.remindersFirst = table.concat(firsts, "|")
+
         WishlistService.ClearAll()
         skills({})
         _G.AGC_TEST_SAVED = savedWas
@@ -4023,9 +4044,11 @@ PROBE = """
     end
 
     --[[
-        Where the carousel stands after a refresh or an arrow: on the card it was
-        showing if that card is still there, wherever it moved to; otherwise at the
-        same number, clamped to the list. Session-only state lives in ui/Suggest.lua;
+        Where the carousel stands after a refresh or an arrow. Once the reader has
+        stepped it: on the card it was showing if that card is still there, wherever
+        it moved to; otherwise at the same number, clamped to the list. Before any
+        step: the first card, whatever was showing, so a better reminder arriving
+        later is what the reader sees. Session-only state lives in ui/Suggest.lua;
         the decision is here so it can be asserted.
     ]]
     do
@@ -4034,25 +4057,81 @@ PROBE = """
         local key = SuggestionService.ReminderKey
         local at = SuggestionService.ReminderPosition
         out.reminderPosition = table.concat({
-            at({ a, b, c }, 2, key(b)),        -- unchanged list: stays
-            at({ c, b, a }, 2, key(a)),        -- reordered: follows its card
-            at({ b, c }, 2, key(b)),           -- shrank ahead of it: follows
-            at({ a, c }, 3, key(card("station", "X"))), -- its card gone: clamped
-            at({ a }, 3, nil),                 -- shrank under it: clamped
-            at({}, 2, key(a)),                 -- nothing left
-            at({ a, b, c }, nil, nil),         -- first draw
-            at({ a, b, c }, 0, nil),           -- stepped before the first
-            at({ a, b, c }, 4, nil),           -- stepped past the last
+            at({ a, b, c }, 2, key(b), true),  -- unchanged list: stays
+            at({ c, b, a }, 2, key(a), true),  -- reordered: follows its card
+            at({ b, c }, 2, key(b), true),     -- shrank ahead of it: follows
+            at({ a, c }, 3, key(card("station", "X")), true), -- its card gone: clamped
+            at({ a }, 3, nil, true),           -- shrank under it: clamped
+            at({}, 2, key(a), true),           -- nothing left
+            at({ a, b, c }, nil, nil, true),   -- first draw
+            at({ a, b, c }, 0, nil, true),     -- stepped before the first
+            at({ a, b, c }, 4, nil, true),     -- stepped past the last
             tostring(key(card("enchant", nil))),
+            at({ c, a, b }, 2, key(a), false), -- never stepped: a lockout arrived first
+            at({ a, b, c }, 3, key(c), nil),   -- never stepped: first, not the last shown
+            at({}, 2, key(a), false),          -- never stepped, nothing to show
         }, ",")
+    end
+
+    --[[
+        One card per instance in the carousel: where two kinds name the same place,
+        the more specific stays where it stands -- lockout, then station, then the
+        unlock, then a plain instance card. The enchant card names no instance.
+    ]]
+    do
+        local function card(kind, name) return { kind = kind, name = name } end
+        local function shown(cards)
+            local parts = {}
+            for _, entry in ipairs(SuggestionService.OneCardPerInstance(cards)) do
+                parts[#parts + 1] = entry.kind .. ":" .. tostring(entry.name or "")
+            end
+            return table.concat(parts, "+")
+        end
+        out.remindersOnePerInstance = table.concat({
+            shown({ card("partial", "BRD"), card("station", "BRD"), card("station", "Scholo"),
+                card("enchant", nil) }),
+            shown({ card("lockout", "MC"), card("station", "BRD"), card("locked", "BRD"),
+                card("wishlist", "MC") }),
+            shown({ card("unvisited", "A"), card("locked", "A") }),
+            shown({ card("station", "A"), card("station", "A") }),
+        }, ",")
+    end
+
+    --[[
+        The page's redraw requests: one redraw per burst, after a short wait, and
+        none while the page is not visible -- an equipment-set swap fires once per
+        slot, and two services both hear it. The stub queues timers until run.
+    ]]
+    do
+        for _ = 1, 10 do
+            if _G.__RunTimers() == 0 then break end
+        end
+        local visible, drawn = true, 0
+        local request = SuggestionService.CoalescedRequest(function() return visible end,
+            function() drawn = drawn + 1 end)
+        local parts = {}
+        for _ = 1, 12 do request() end
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = false
+        request()
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = true
+        request()
+        visible = false
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = true
+        request()
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        out.suggestCoalesce = table.concat(parts, ",")
     end
 
     --[[
         Missing enchants. The stub writes the enchant into the equipped item's link
         (AGC_TEST_ENCHANTS), with empty fields on Forever and zeros on the Classic
-        line for a bare item, so each spelling is read on some client. Head, legs,
-        shoulders and rings count on TBC only, rings only with Enchanting 360; the
-        ranged slot never; a held-in-off-hand item never; a two-hander once.
+        line for a bare item, so each spelling is read on some client. Legs and rings
+        count on TBC only, rings only with Enchanting 360; head and shoulders never
+        (reputation enchants on TBC, librams elsewhere); the ranged slot never; a
+        held-in-off-hand item never; a two-hander once.
     ]]
     do
         local levelWas = _G.AGC_TEST_LEVEL
@@ -4097,6 +4176,8 @@ PROBE = """
         wear(1, 990905, { ilvl = 60, equipLoc = "INVTYPE_HEAD", classID = ARMOR, subclassID = 4 })
         wear(18, 990906, { ilvl = 60, equipLoc = "INVTYPE_RANGED", classID = WEAPON, subclassID = 2 })
         wear(11, 990907, { ilvl = 60, equipLoc = "INVTYPE_FINGER", classID = ARMOR, subclassID = 0 })
+        wear(3, 990915, { ilvl = 60, equipLoc = "INVTYPE_SHOULDER", classID = ARMOR, subclassID = 4 })
+        wear(7, 990916, { ilvl = 60, equipLoc = "INVTYPE_LEGS", classID = ARMOR, subclassID = 4 })
         local results = { missing() }
         skills({ { name = "Enchanting", rank = 360 } })
         results[#results + 1] = missing()
@@ -4173,8 +4254,8 @@ PROBE = """
             return { kind = "enchant", title = "Enchants", missing = rows }
         end
         out.enchantLineOne = said(slots("cloak"))
-        out.enchantLineMany = said(slots("head", "shoulders", "cloak", "chest", "bracers",
-            "gloves", "legs", "boots", "main hand", "off hand"))
+        out.enchantLineMany = said(slots("cloak", "chest", "bracers", "gloves", "legs",
+            "boots", "main hand", "off hand", "first ring", "second ring"))
 
         -- Changing gear tells listeners, once per event.
         local told = 0
@@ -4574,9 +4655,18 @@ PROFESSION_EXPECTED = {
     # a wishlist raid and professions | no saved-instance API | no profession API |
     # saved to the wishlist raid.
     "remindersProblems": "",
-    # stays, follows, follows, clamped, clamped, empty, first, first, last, a card
-    # with no instance keys on its kind alone
-    "reminderPosition": "2,3,1,2,1,0,1,1,3,enchant:",
+    # stepped: stays, follows, follows, clamped, clamped, empty, first, first, last;
+    # a card with no instance keys on its kind alone; never stepped: first, first,
+    # empty
+    "reminderPosition": "2,3,1,2,1,0,1,1,3,enchant:,1,1,0",
+    # station beats the plain card | lockout beats the raid, station the unlock |
+    # unlock beats the plain card | a repeat goes
+    "remindersOnePerInstance": (
+        "station:BRD+station:Scholo+enchant:,lockout:MC+station:BRD,locked:A,station:A"
+    ),
+    # twelve requests: one timer, one redraw | hidden: none | hidden before it
+    # fired: no redraw | a later burst: its own redraw
+    "suggestCoalesce": "1:1,0:1,1:1,1:2",
     # Missing enchants, Era-shaped (TBC set below): at the cap | with Enchanting 360
     # | 359 | held item / shield in the off hand | below the cap, where only the
     # nearby rare chest counts and the uncached boots are skipped | no link API
@@ -4588,11 +4678,11 @@ PROFESSION_EXPECTED = {
     "enchantLine": "3 slots are missing an enchant: cloak, bracers, main hand. [3/3]",
     "enchantLineOne": "1 slot is missing an enchant: cloak. [2/3]",
     "enchantLineMany": (
-        "10 slots are missing an enchant: head, shoulders, cloak, chest and 6 more. [3/3]"
+        "10 slots are missing an enchant: cloak, chest, bracers, gloves and 6 more. [3/3]"
     ),
     "enchantEvent": "1:fired",
-    # Twelve slots and the total.
-    "enchantDebug": 13,
+    # Ten slots and the total.
+    "enchantDebug": 11,
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -5403,20 +5493,40 @@ REMINDERS = {
     "forever_old": ("raid,raid+station+station,raid,lockout+station+station,"
                     "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
 }
+# The carousel's first card, kind:instance, with a wishlist item in the probe's raid
+# and no professions: levelling | levelling, no saved-instance API | at the cap |
+# at the cap, no saved-instance API. Levelling never leads with a lockout, so the
+# API makes no difference there. At the cap the lockout card is the wishlist raid,
+# and without lockout data the best raid leads instead -- on SoD a different one,
+# since Blackfathom Deeps is far below the cap.
+_HYJAL_FIRST = ("wishlist:Hyjal Summit|wishlist:Hyjal Summit|lockout:Hyjal Summit|"
+                "wishlist:Hyjal Summit")
+REMINDERS_FIRST = {
+    "era": ("locked:Blackwing Lair|locked:Blackwing Lair|lockout:Blackwing Lair|"
+            "wishlist:Blackwing Lair"),
+    "sod": ("locked:Blackwing Lair|locked:Blackwing Lair|lockout:Blackfathom Deeps|"
+            "unvisited:The Temple of Atal'hakkar"),
+    "tbc": ("wishlist:Blackwing Lair|wishlist:Blackwing Lair|lockout:Blackwing Lair|"
+            "wishlist:Blackwing Lair"),
+    "forever": _HYJAL_FIRST,
+    "forever_old": _HYJAL_FIRST,
+}
 for _client, _expected in EXPECTED.items():
     _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
     _expected.update(LOCKOUT_EXPECTED)
     _expected.update(PROFESSION_EXPECTED)
     _expected["reminders"], _expected["remindersStationCards"] = REMINDERS[_client]
+    _expected["remindersFirst"] = REMINDERS_FIRST[_client]
     if _client == "tbc":
         # The Scholomance lab is tagged "classic", so TBC has no station there.
         _expected["professionStations"] = (
             "none,Blacksmithing+Mining,Mining,none,none,none:nil")
-        # Head counts on TBC, and the ring with Enchanting 360.
+        # Legs count on TBC, and the ring with Enchanting 360; head and shoulders,
+        # whose enchants come from reputation there, do not.
         _expected["enchantMissing"] = (
-            "head+cloak+chest+main hand,head+cloak+chest+main hand+first ring,"
-            "head+cloak+chest+main hand,"
-            "head+cloak+chest+main hand/head+cloak+chest+main hand+off hand,chest,noapi")
+            "cloak+chest+legs+main hand,cloak+chest+legs+main hand+first ring,"
+            "cloak+chest+legs+main hand,"
+            "cloak+chest+legs+main hand/cloak+chest+legs+main hand+off hand,chest,noapi")
 
 
 def main():

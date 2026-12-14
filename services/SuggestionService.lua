@@ -477,7 +477,7 @@ end
 --[[
 	"3 slots are missing an enchant: cloak, bracers, main hand." Worded to fit a small
 	pane on its own, since it is the enchant card's only line: when every slot named
-	would not fit, the tail is counted instead -- "head, shoulders and 6 more."
+	would not fit, the tail is counted instead -- "cloak, chest, bracers, gloves and 6 more."
 ]]
 local function EnchantLine(missing)
 	local names = { }
@@ -614,18 +614,27 @@ function SuggestionService.ReminderKey(entry)
 end
 
 --[[
-	Where the carousel stands in `reminders`, given the position it had and the key of
-	the card it was showing (nil after an arrow, which asks for a position outright).
+	Where the carousel stands in `reminders`, given the position it had, the key of
+	the card it was showing (nil after an arrow, which asks for a position outright),
+	and whether the reader has stepped it since the page was opened.
 
-	A redraw comes often -- the wishlist, gear, lockouts and item data all trigger one
-	-- and must not throw the reader back to the first card. So the card being shown is
-	followed to wherever it now sits; if it has gone, the position is kept, clamped to
-	the list, so a list that shrank under it lands on its last card rather than on
-	nothing. 0 for an empty list. Pure, so it is asserted without frames.
+	Not stepped: the first card, always. The first card is the best reminder, and
+	until the reader has chosen another one a better reminder arriving later -- the
+	server's lockout answer putting a lockout card at the front, say -- is what they
+	should see, not whatever happened to be first a moment ago.
+
+	Stepped: a redraw comes often -- the wishlist, gear, lockouts and item data all
+	trigger one -- and must not throw the reader back to the first card. So the card
+	being shown is followed to wherever it now sits; if it has gone, the position is
+	kept, clamped to the list, so a list that shrank under it lands on its last card
+	rather than on nothing.
+
+	0 for an empty list. Pure, so it is asserted without frames.
 ]]
-function SuggestionService.ReminderPosition(reminders, position, shownKey)
+function SuggestionService.ReminderPosition(reminders, position, shownKey, stepped)
 	local count = #reminders
 	if count == 0 then return 0 end
+	if not stepped then return 1 end
 	if shownKey then
 		for index, entry in ipairs(reminders) do
 			if SuggestionService.ReminderKey(entry) == shownKey then return index end
@@ -633,6 +642,41 @@ function SuggestionService.ReminderPosition(reminders, position, shownKey)
 	end
 	position = math.floor(tonumber(position) or 1)
 	return math.min(math.max(position, 1), count)
+end
+
+--[[
+	How specific each kind of reminder is about its instance, for OneCardPerInstance.
+	A lockout card says the most (go this week, and why), a station card names
+	something to do there, the unlock a door; any other card is the instance's plain
+	ranked entry, a fallback.
+]]
+local SPECIFICITY = { lockout = 4, station = 3, locked = 2 }
+
+--[[
+	`cards` with no instance twice. Where two kinds name the same instance -- the
+	runner-up and a station card both Blackrock Depths -- the more specific one stays
+	where it stands and the other goes; between equals the first stays. A card with
+	no instance, the enchant card, is always kept. Pure, so it is asserted without
+	frames.
+]]
+function SuggestionService.OneCardPerInstance(cards)
+	local best = { }
+	for _, card in ipairs(cards) do
+		local name = card.name
+		if name then
+			local rank = SPECIFICITY[card.kind] or 1
+			if not best[name] or rank > best[name].rank then
+				best[name] = { rank = rank, card = card }
+			end
+		end
+	end
+	local kept = { }
+	for _, card in ipairs(cards) do
+		if not card.name or best[card.name].card == card then
+			kept[#kept + 1] = card
+		end
+	end
+	return kept
 end
 
 --[[
@@ -653,20 +697,16 @@ end
 	- At any level, last: the enchant card, when equipped gear worth enchanting has
 	  none.
 
-	No two share an instance and kind. Takes the ranked list rather than asking for
-	it again, because the caller has just built one.
+	No two share an instance: where two would, the more specific card stays
+	(OneCardPerInstance). Takes the ranked list rather than asking for it again,
+	because the caller has just built one.
 ]]
 function SuggestionService.GetReminders(ranked)
 	ranked = ranked or SuggestionService.GetRanked()
 
-	local reminders, keys, onCard = { }, { }, { }
+	local reminders = { }
 	local function add(card)
-		if not card then return end
-		local key = SuggestionService.ReminderKey(card)
-		if keys[key] then return end
-		keys[key] = true
-		if card.name then onCard[card.name] = true end
-		reminders[#reminders + 1] = card
+		if card then reminders[#reminders + 1] = card end
 	end
 
 	local unlock = SuggestionService.GetNextUnlock()
@@ -684,7 +724,8 @@ function SuggestionService.GetReminders(ranked)
 		add(LockoutCard(ranked, raids))
 		for _, card in ipairs(StationCards(ranked)) do add(card) end
 		add(unlock)
-		if bestRaid and not onCard[bestRaid.name] then add(bestRaid) end
+		-- Dropped below when the lockout card is already this raid.
+		add(bestRaid)
 		if #reminders == 0 then add(ranked[2]) end
 	else
 		add(unlock or bestRaid or ranked[2])
@@ -694,10 +735,38 @@ function SuggestionService.GetReminders(ranked)
 	-- Last at any level: gear, not somewhere to go, so it never leads.
 	add(EnchantCard())
 
-	return reminders
+	return SuggestionService.OneCardPerInstance(reminders)
 end
 
 -- The carousel's first card: what the page shows before any arrow is pressed.
 function SuggestionService.GetCompanion(ranked)
 	return SuggestionService.GetReminders(ranked)[1]
+end
+
+--[[
+	A redraw request for the page that coalesces a burst into one redraw.
+
+	One change reaches the page several ways: gear changing is heard by both
+	UpgradeService and EnchantService, and an equipment-set swap raises
+	PLAYER_EQUIPMENT_CHANGED once per slot, so a single swap asked for a couple of
+	dozen full redraws. Each of those ranks every instance.
+
+	So a request while one is already waiting adds nothing, and the redraw happens
+	once the burst has had REFRESH_DELAY to finish. Nothing is asked for, or drawn,
+	while `isVisible()` says no -- `IsVisible` rather than `IsShown`, because the page
+	stays shown inside a closed journal -- and that loses nothing, because opening the
+	page redraws it. Returns the request function.
+]]
+local REFRESH_DELAY = 0.15
+
+function SuggestionService.CoalescedRequest(isVisible, refresh, delay)
+	local pending = false
+	return function()
+		if pending or not isVisible() then return end
+		pending = true
+		C_Timer.After(delay or REFRESH_DELAY, function()
+			pending = false
+			if isVisible() then refresh() end
+		end)
+	end
 end

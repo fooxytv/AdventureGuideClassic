@@ -12,13 +12,15 @@ local suggest
 local panes = { }
 local offset = 0
 --[[
-	The right-hand carousel: the reminders last drawn, which one is showing, and that
-	card's key, so a redraw keeps the reader on it (SuggestionService.ReminderPosition).
-	For the session only, like the big pane's offset: a reminder is about now, and
-	opening on yesterday's third card would hide what the first one says today.
+	The right-hand carousel: the reminders last drawn, which one is showing, that
+	card's key, and whether the reader has stepped it since the page was opened. Only
+	a stepped carousel follows its card across a redraw; otherwise it shows the first,
+	which is the best (SuggestionService.ReminderPosition). Opening the page or the
+	journal starts again at the first card: a reminder is about now, and opening on
+	the third card from last time would hide what the first one says today.
 ]]
 local reminders = { }
-local reminderPosition, reminderKey = 1, nil
+local reminderPosition, reminderKey, reminderStepped = 1, nil, false
 
 --[[
 	Blizzard's own Adventure Guide furniture, measured off
@@ -639,10 +641,11 @@ end
 -- The right-hand card's arrows and wheel: one reminder at a time, stopping at the ends.
 local function StepReminder(by)
 	if #reminders < 2 then return end
-	local wanted = SuggestionService.ReminderPosition(reminders, reminderPosition + by)
+	local wanted = SuggestionService.ReminderPosition(reminders, reminderPosition + by, nil, true)
 	if wanted == reminderPosition then return end
-	-- No key: an arrow asks for a position, not for the card that was showing.
-	reminderPosition, reminderKey = wanted, nil
+	-- No key: an arrow asks for a position, not for the card that was showing. From
+	-- here on a redraw follows the card the reader chose.
+	reminderPosition, reminderKey, reminderStepped = wanted, nil, true
 	PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
 	component.Refresh()
 end
@@ -691,7 +694,8 @@ function component.Refresh()
 	if offset > #ranked - 1 then offset = 0 end
 	FillPane(panes.primary, ranked[offset + 1])
 	reminders = SuggestionService.GetReminders(ranked)
-	reminderPosition = SuggestionService.ReminderPosition(reminders, reminderPosition, reminderKey)
+	reminderPosition = SuggestionService.ReminderPosition(reminders, reminderPosition, reminderKey,
+		reminderStepped)
 	local reminder = reminders[reminderPosition]
 	-- Kept only when there is a card, so an empty draw does not forget the last one.
 	if reminder then reminderKey = SuggestionService.ReminderKey(reminder) end
@@ -702,12 +706,28 @@ function component.Refresh()
 	suggest.next:SetEnabled(offset + 1 < #ranked)
 end
 
-function component.Show()
-	-- A fresh saved list; its answer redraws through the listener in Init. Asked
-	-- here and not in Refresh, which that answer calls.
+--[[
+	A fresh look at the page: the carousel back on its first card with nothing
+	followed, a fresh saved list, and a redraw. The saved list's answer redraws
+	through the listener in Init; it is asked for here and not in Refresh, which that
+	answer calls.
+
+	Run as the page becomes visible -- the tab clicked, or the journal reopened on
+	this page, which shows the frame again without calling Show -- so a page that was
+	not redrawn while the journal was closed is drawn fresh before it is seen.
+]]
+local function Open()
+	reminderPosition, reminderKey, reminderStepped = 1, nil, false
 	LockoutService.Request()
 	component.Refresh()
+end
+
+function component.Show()
+	-- Already on screen (the tab clicked again) is a fresh look too; otherwise the
+	-- frame's OnShow opens it as it becomes visible.
+	local wasVisible = suggest:IsVisible()
 	components.EncounterJournal.SetCurrentView(suggest)
+	if wasVisible then Open() end
 	components.NavBar.Reset()
 end
 
@@ -759,9 +779,11 @@ function component.Init(components_)
 		description is 240 wide from 70 and three lines end about 97 down, and these
 		start 262 across and 104 down. The ring and its badge are on the left.
 
-		The wheel too, over this card alone. A frame that takes the wheel keeps it
-		from the page behind, so the big pane does not move as well; the bottom card
-		takes no wheel and still pages the big one, as before.
+		The wheel too, over this card alone, while it has more than one reminder. A
+		frame that takes the wheel keeps it from the page behind, so with one card or
+		none -- nothing to page here -- the wheel pages the big pane, as it did before
+		this card had a carousel. The bottom card takes no wheel and always pages the
+		big one.
 	]]
 	local side = panes.secondary
 	side.next = PageArrow(side, "Next", function() StepReminder(1) end)
@@ -771,7 +793,14 @@ function component.Init(components_)
 	side.prev:Hide()
 	side.next:Hide()
 	side:EnableMouseWheel(true)
-	side:SetScript("OnMouseWheel", function(_, delta) StepReminder(delta > 0 and -1 or 1) end)
+	side:SetScript("OnMouseWheel", function(_, delta)
+		local by = delta > 0 and -1 or 1
+		if #reminders < 2 then
+			Step(by)
+		else
+			StepReminder(by)
+		end
+	end)
 
 	--[[
 		Nothing to suggest happens on a client whose whole instance list is behind
@@ -784,30 +813,33 @@ function component.Init(components_)
 	suggest.empty:SetText("Nothing to suggest yet. Come back a few levels from now.")
 	suggest.empty:Hide()
 
+	suggest:SetScript("OnShow", Open)
+
+	--[[
+		Every listener below asks through one coalescing request: gear changing
+		reaches both UpgradeService and EnchantService, and a set swap fires once per
+		slot, so a burst is one redraw. Nothing is drawn while the page is not
+		visible -- a closed journal included -- and Open redraws it when it is seen.
+	]]
+	local RequestRefresh = SuggestionService.CoalescedRequest(
+		function() return suggest:IsVisible() end, component.Refresh)
+
 	--[[
 		The ranking reads the wishlist, so adding or removing an item while this is
 		open should move the panes. ui/Loot.lua owns the single OnWishlistChanged
 		slot, which is why this registers rather than assigns.
 	]]
-	WishlistService.RegisterChangeListener(function()
-		if suggest:IsShown() then component.Refresh() end
-	end)
+	WishlistService.RegisterChangeListener(RequestRefresh)
 
 	-- Upgrades change with what is worn and fill in as item data arrives, so the
 	-- panes follow them for the same reason.
-	UpgradeService.RegisterChangeListener(function()
-		if suggest:IsShown() then component.Refresh() end
-	end)
+	UpgradeService.RegisterChangeListener(RequestRefresh)
 
 	-- And lockouts, when the server's answer to LockoutService.Request arrives.
-	LockoutService.RegisterChangeListener(function()
-		if suggest:IsShown() then component.Refresh() end
-	end)
+	LockoutService.RegisterChangeListener(RequestRefresh)
 
 	-- And the enchant card, when gear or level changes.
-	EnchantService.RegisterChangeListener(function()
-		if suggest:IsShown() then component.Refresh() end
-	end)
+	EnchantService.RegisterChangeListener(RequestRefresh)
 
 	suggest:Hide()
 end

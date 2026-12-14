@@ -22,17 +22,17 @@ EnchantService = { }
 --[[
 	The slots that count, in paper-doll order, tagged per client the way loot is.
 
-	Head, shoulders and legs are TBC only. On Era and Forever the enchants for those
-	are librams and arcanums from reputation and quests, which is not something to nag
-	a player about; on TBC the spec counts them. Rings only on TBC, and only for a
-	character whose Enchanting reaches the first ring enchant (360). The ranged slot
-	never. The off hand only when it holds a weapon or a shield -- a held-in-off-hand
-	item takes no enchant. A two-hander fills the main hand and leaves the off hand
-	empty, so it counts once without anything special here.
+	Head and shoulders never. Their enchants are librams and arcanums on Era and
+	Forever and reputation rewards on TBC: earned rather than bought or crafted, which
+	is not something to nag a player about. Legs on TBC only, where leg armour and
+	spellthread are crafted; on Era and Forever leg enchants are librams too. Rings
+	only on TBC, and only for a character whose Enchanting reaches the first ring
+	enchant (360). The ranged slot never. The off hand only when it holds a weapon or
+	a shield -- a held-in-off-hand item takes no enchant. A two-hander fills the main
+	hand and leaves the off hand empty, so it counts once without anything special
+	here.
 ]]
 local SLOTS = {
-	{ slot = 1, name = "head", filter = "tbc" },
-	{ slot = 3, name = "shoulders", filter = "tbc" },
 	{ slot = 15, name = "cloak" },
 	{ slot = 5, name = "chest" },
 	{ slot = 9, name = "bracers" },
@@ -138,7 +138,7 @@ end
 --[[
 	Every counted slot whose item has no enchant and is worth one, as
 	{ { slot, slotName, itemLink } } in paper-doll order. Empty on a client with no
-	GetInventoryItemLink. Read fresh each time: at most twelve links the client
+	GetInventoryItemLink. Read fresh each time: at most ten links the client
 	already holds, so there is nothing to cache or go stale.
 ]]
 function EnchantService.Missing()
