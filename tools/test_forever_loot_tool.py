@@ -259,6 +259,41 @@ InstanceService.AddDungeon({
         self.assertEqual(e["npcs"], [644])
         self.assertEqual(e["items"], [(872, "classic"), (5187, "tbc"), (1, "all"), (2, "forever")])
 
+    def test_noforever_boss_hides_all_its_loot_on_forever(self):
+        # The boss's own tag, not one inside a loot entry, decides: every item under
+        # a noforever boss is hidden on Forever whatever the item itself says. The
+        # boss after it is untouched.
+        src = '''select(2, ...).SetupGlobalFacade()
+InstanceService.AddDungeon({
+	name = "Blackfathom Deeps",
+	{
+		name = "Baron Aquanis",
+		filter = "noforever",
+		encounterID = 12876,
+		loot = { { id = 16782 }, { id = 3, filter = "forever" } },
+	},
+	{
+		name = "Aku'mai",
+		encounterID = 4829,
+		loot = { { id = 6909, filter = "all" } },
+	},
+})
+'''
+        with tempfile.NamedTemporaryFile("w", suffix=".lua", delete=False, encoding="utf-8") as f:
+            f.write(src)
+        try:
+            inst = flt.parse_instance(f.name)
+        finally:
+            os.unlink(f.name)
+        aquanis, akumai = inst["encounters"]
+        self.assertEqual(aquanis["filter"], "noforever")
+        self.assertEqual(aquanis["items"], [(16782, "noforever"), (3, "noforever")])
+        self.assertEqual(akumai["filter"], "all")
+        self.assertEqual(akumai["items"], [(6909, "all")])
+        self.assertIn("noforever", flt.HIDDEN_ON_FOREVER)
+        model = {"instances": [{"inScope": True, "slots": [{"ours": aquanis}, {"ours": akumai}]}]}
+        self.assertEqual(flt.our_item_ids(model), {6909})
+
 
 class Achievements(unittest.TestCase):
     def test_boss_list_from_criteria(self):

@@ -64,7 +64,7 @@ USER_AGENT = "Mozilla/5.0 (compatible; forever-loot-tool)"
 
 GEAR_CLASSES = {"2", "4"}           # Item.ClassID: 2 = Weapon, 4 = Armor
 MIN_ADD_QUALITY = 2                 # uncommon and up; greys and whites are not boss loot
-HIDDEN_ON_FOREVER = {"tbc", "sod", "exclusive"}   # loot tags Forever does not show
+HIDDEN_ON_FOREVER = {"tbc", "sod", "exclusive", "noforever"}   # loot tags Forever does not show
 # DungeonEncounter difficulties that are the normal dungeon. Blackfathom Deeps,
 # Gnomeregan and Sunken Temple also carry their SoD raid encounters (198, 201, 215).
 NORMAL_DIFFICULTIES = {0, 1}
@@ -216,14 +216,30 @@ def item_filter(entry_text):
     return m.group(1) if m else "all"
 
 
+def encounter_filter(entry):
+    """A boss entry `{ ... }` -> its own tag, read at its top level only, so a tag
+    on a loot entry inside it is not mistaken for the boss's."""
+    depth, top = 0, []
+    for c in entry:
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        elif depth == 1:
+            top.append(c)
+    return item_filter("".join(top))
+
+
 LOOT_CATS = ("loot", "sharedLoot", "rareLoot", "veryRareLoot", "extremelyRareLoot")
 
 
 def parse_instance(path):
-    """A data file -> {name, encounters: [{name, encounterID, npcs, items}]}.
+    """A data file -> {name, encounters: [{name, encounterID, filter, npcs, items}]}.
 
     Encounters are found by atlasloot_tool.parse_user. `items` is [(itemID, tag)]
-    from the five loot categories only, never `abilities`.
+    from the five loot categories only, never `abilities`. Under a boss tagged
+    noforever every item reads as noforever: the addon hides the whole boss on
+    Forever, so none of its loot shows there whatever the item's own tag.
     """
     with open(path, encoding="utf-8") as f:
         text = f.read()
@@ -241,10 +257,14 @@ def parse_instance(path):
             body = entry[cstart + 1:match_brace(entry, cstart) - 1]
             for im in re.finditer(r"\{\s*id\s*=\s*(\d+)([^}]*)\}", body):
                 items.append((int(im.group(1)), item_filter(im.group(2))))
+        boss_filter = encounter_filter(entry)
+        if boss_filter == "noforever":
+            items = [(iid, "noforever") for iid, _ in items]
         npcs = re.search(r"\bnpcs\s*=\s*\{([^}]*)\}", entry)
         encounters.append({
             "name": boss["name"],
             "encounterID": boss["encounterID"],
+            "filter": boss_filter,
             "npcs": [int(x) for x in re.findall(r"\d+", npcs.group(1))] if npcs else [],
             "items": items,
         })
