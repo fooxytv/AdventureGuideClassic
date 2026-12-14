@@ -338,7 +338,7 @@ function component.Refresh()
 		-- Enabled on the instance page too, where it lists every boss's loot at once.
 		local lootInstance = AdventureGuideNavigationService.GetInstance()
 		if (AdventureGuideNavigationService.GetEncounter()
-			or (lootInstance and #lootInstance > 0)) then
+			or (lootInstance and #InstanceService.GetEncounters(lootInstance) > 0)) then
 			unselectTab(lootTab)
 		else
 			disableTab(lootTab)
