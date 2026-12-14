@@ -2779,6 +2779,67 @@ PROBE = """
         PortraitGuide.SetEnabled(false)
         out.guideEnabledPersists = (SavedVariables.PortraitGuide.enabled == false
             and not PortraitGuide.IsEnabled()) and 1 or 0
+        PortraitGuide.SetEnabled(true)
+
+        --[[
+            A guide whose file the client lacks (recent retail ids) draws
+            nothing, so it must say so rather than claim a guide. The textures
+            are hand-made: the stub's widgets answer nil to everything. `took`
+            is what SetTexture returns (nil on a client that reports nothing),
+            `readsAs` what GetTextureFileID then says, and a texture without
+            that method stands for a client that has neither.
+        ]]
+        local took, readsAs, reader = true, nil, true
+        local function FakeTexture()
+            local tex = { }
+            function tex.SetAllPoints() end
+            function tex.SetAlpha() end
+            function tex.Show() end
+            function tex.Hide() end
+            function tex.SetTexture() return took end
+            if reader then
+                function tex.GetTextureFileID() return readsAs end
+            end
+            return tex
+        end
+        local box = { CreateTexture = function() return FakeTexture() end }
+        local function Loaded(id)
+            local entry, loaded = PortraitGuide.SetEncounter(id)
+            return tostring(entry ~= nil) .. "/" .. tostring(loaded)
+                .. "/" .. tostring(PortraitGuide.IsLoaded())
+        end
+        PortraitGuide.Attach(box)
+        local verdicts = { Loaded(3494) }
+        took = false
+        verdicts[#verdicts + 1] = Loaded(3494)
+        took, readsAs = nil, nil
+        verdicts[#verdicts + 1] = Loaded(3494)
+        readsAs = 607538
+        verdicts[#verdicts + 1] = Loaded(3494)
+        verdicts[#verdicts + 1] = Loaded(-1)
+        reader = false
+        PortraitGuide.Attach(box)
+        verdicts[#verdicts + 1] = Loaded(3494)
+        out.guideLoadVerdicts = table.concat(verdicts, ",")
+
+        -- The browser's row marker asks without drawing: a file the client
+        -- lacks gets no marker, one it has does.
+        reader, took = true, false
+        PortraitGuide.Attach(box)
+        local missing = PortraitGuide.Available(3494)
+        took = true
+        PortraitGuide.Attach(box)
+        out.guideAvailable = tostring(missing) .. "/"
+            .. tostring(PortraitGuide.Available(3494)) .. "/"
+            .. tostring(PortraitGuide.Available(-1))
+
+        -- A hand entry missing fields must not break the /run helper.
+        local printWas = _G.print
+        _G.print = function() end
+        PortraitGuides[-5] = { file = 1 }
+        out.guideHelperTolerant = pcall(_G.AGC_PortraitGuide, -5) and 1 or 0
+        PortraitGuides[-5] = nil
+        _G.print = printWas
         SavedVariables.PortraitGuide = savedWas
     end
 
@@ -2867,6 +2928,24 @@ PROBE = """
             end
         end
         out.studioHyjalMissing = hyjal
+
+        -- The label under the guide box: every match kind worded, a file the
+        -- client lacks said so, and nothing at all with the Guide box unticked.
+        local label = studio.GuideLabel
+        if label then
+            local sneed = { boss = "Sneed", match = "name" }
+            out.studioGuideLabels = table.concat({
+                label({ boss = "A", match = "display" }, true, true),
+                label({ boss = "B", match = "race" }, true, true),
+                label({ boss = "C", match = "family" }, nil, true),
+                label(sneed, false, true),
+                label(sneed, true, false),
+                label(nil, nil, true),
+                label({ match = "skin" }, true, true),
+            }, "|")
+        else
+            out.studioGuideLabels = "no GuideLabel"
+        end
     else
         out.studioRowsAll = "no PortraitStudio component"
     end
@@ -2887,6 +2966,12 @@ GUIDE_EXPECTED = {
     "guideDefaultEnabled": 1,
     "guideAlphaClamps": "1,0,0.25",
     "guideEnabledPersists": 1,
+    # entry/loaded/IsLoaded: drawn; SetTexture false; no answer and no file id;
+    # no answer but a file id; no entry; a client with neither to ask.
+    "guideLoadVerdicts": "true/true/true,true/false/false,true/false/false,"
+                         "true/true/true,false/nil/false,true/true/true",
+    "guideAvailable": "false/true/false",
+    "guideHelperTolerant": 1,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
@@ -3062,6 +3147,11 @@ STUDIO_EXPECTED = {
     "studioWorkAll": "B1,G1*,Z1,A1*,A2,A3*",
     "studioWorkMissing": "G1*,A1*,A3*",
     "studioHyjalMissing": "missing",
+    "studioGuideLabels": "guide: A (same display)"
+                         "|guide: B (same race body - framing only)"
+                         "|guide: C (same creature family - pose guide at best)"
+                         "|guide: Sneed (same boss name) - not on this client"
+                         "|||",
     "studioTabsCoverAll": 1,
     "studioCountsAgree": 1,
     "studioBlackfathom": "Classic/Season of Discovery",

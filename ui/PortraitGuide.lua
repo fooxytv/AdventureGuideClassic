@@ -20,7 +20,10 @@ PortraitGuide = { }
 local DEFAULT_ALPHA = 0.5
 
 local texture      -- the overlay, once Attach has run
+local probe        -- a hidden texture for asking whether a file loads
 local currentID    -- last encounter asked for, so a toggle can redraw it
+local loaded       -- true drawn, false the client lacks the file, nil not tried
+local known = { }  -- file -> whether it loaded, so each is probed once
 local memory = { enabled = true, alpha = DEFAULT_ALPHA }
 
 local function Settings()
@@ -54,11 +57,27 @@ function PortraitGuide.GetAlpha()
 	return Clamp(Settings().alpha)
 end
 
+--[[
+	Whether `tex` took `file`. A guide can name a retail file id this client does
+	not have, and then draws nothing. SetTexture says so where the client reports
+	it (true or false); where it returns nothing, the texture is asked what it now
+	holds. A client with neither to ask is given the benefit of the doubt.
+]]
+local function Took(tex, file)
+	local ok = tex:SetTexture(file)
+	if ok ~= nil then return ok and true or false end
+	local read = tex.GetTextureFileID or tex.GetTexture
+	if not read then return true end
+	return read(tex) ~= nil
+end
+
 local function Refresh()
+	loaded = nil
 	if not texture then return end
 	local entry = currentID and PortraitGuide.Get(currentID)
 	if entry and PortraitGuide.IsEnabled() then
-		texture:SetTexture(entry.file)
+		loaded = Took(texture, entry.file)
+		known[entry.file] = loaded
 		texture:SetAlpha(PortraitGuide.GetAlpha())
 		texture:Show()
 	else
@@ -78,13 +97,37 @@ function PortraitGuide.Attach(guideFrame)
 	texture = guideFrame:CreateTexture(nil, "ARTWORK")
 	texture:SetAllPoints(guideFrame)
 	texture:Hide()
+	probe = guideFrame:CreateTexture(nil, "BACKGROUND")
+	probe:Hide()
+	known = { }
 	Refresh()
 end
 
+-- Returns the entry, and whether its file loaded: true drawn, false the client
+-- lacks it, nil not tried (no entry, the guide off, or Attach not yet run).
 function PortraitGuide.SetEncounter(encounterID)
 	currentID = encounterID
 	Refresh()
-	return PortraitGuide.Get(encounterID)
+	return PortraitGuide.Get(encounterID), loaded
+end
+
+-- Whether the guide box is showing a portrait right now.
+function PortraitGuide.IsLoaded()
+	return loaded == true
+end
+
+--[[
+	Whether an encounter has a guide this client can draw, without drawing it:
+	for the browser's row marker. Each file is tried once on the hidden probe.
+	Before Attach there is nothing to try it on, so an entry is taken on trust.
+]]
+function PortraitGuide.Available(encounterID)
+	local entry = PortraitGuide.Get(encounterID)
+	if not entry then return false end
+	if known[entry.file] == nil and probe then
+		known[entry.file] = Took(probe, entry.file)
+	end
+	return known[entry.file] ~= false
 end
 
 function PortraitGuide.SetEnabled(enabled)
@@ -107,5 +150,6 @@ _G.AGC_PortraitGuide = function(encounterID)
 		return
 	end
 	print(("[AGC] guide %s: file %s, retail boss %s (%s), match %s"):format(
-		tostring(encounterID), tostring(entry.file), entry.boss, entry.name, entry.match))
+		tostring(encounterID), tostring(entry.file), tostring(entry.boss),
+		tostring(entry.name), tostring(entry.match)))
 end

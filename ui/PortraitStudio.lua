@@ -510,28 +510,40 @@ end
 	The retail guide for whichever boss is showing, and its name under the box.
 
 	ui/PortraitGuide.lua is optional here: without it, or for a boss it has no
-	guide for, the label is simply empty and nothing else changes.
+	guide for, the label is simply empty and nothing else changes. With the Guide
+	box unticked nothing is drawn, so nothing is labelled either.
 ]]
 local MATCH_LABELS = {
 	display = "same display",
 	skin = "same model and skin",
 	model = "same model",
+	name = "same boss name",
+	race = "same race body - framing only",
+	family = "same creature family - pose guide at best",
 }
+
+-- The label's text, pure so the smoke test can read it. `loaded` is what
+-- PortraitGuide.SetEncounter says: false when the client lacks the file, which
+-- leaves the box blank, so the label must not claim a guide without saying so.
+local function GuideLabel(entry, loaded, enabled)
+	if not enabled or type(entry) ~= "table" or not entry.boss then return "" end
+	local text = ("guide: %s (%s)"):format(tostring(entry.boss),
+		MATCH_LABELS[entry.match] or tostring(entry.match or "?"))
+	if loaded == false then text = text .. " - not on this client" end
+	return text
+end
+component.GuideLabel = GuideLabel
 
 local function UpdateGuide()
 	local guide = studio and studio.guide
 	if not (guide and guide.matchLabel) then return end
 	local boss = CurrentBoss()
-	local entry
+	local entry, loaded
 	if PortraitGuide then
-		entry = PortraitGuide.SetEncounter(boss and boss.encounterID)
+		entry, loaded = PortraitGuide.SetEncounter(boss and boss.encounterID)
 	end
-	if type(entry) == "table" and entry.boss then
-		guide.matchLabel:SetText(("guide: %s (%s)"):format(entry.boss,
-			MATCH_LABELS[entry.match] or tostring(entry.match or "?")))
-	else
-		guide.matchLabel:SetText("")
-	end
+	guide.matchLabel:SetText(GuideLabel(entry, loaded,
+		PortraitGuide ~= nil and PortraitGuide.IsEnabled()))
 end
 
 --[[
@@ -1401,7 +1413,8 @@ end
 
 	The thumbnail is the portrait the journal shows today, file id or one of ours,
 	so a boss marked done can be checked at a glance. "guide" marks the bosses
-	ui/PortraitGuide.lua has a retail portrait to line up against.
+	ui/PortraitGuide.lua has a retail portrait to line up against that this
+	client can draw.
 ]]
 DrawBossList = function()
 	local scroll = studio.bossList
@@ -1423,7 +1436,7 @@ DrawBossList = function()
 			row.name:SetText(boss.name or "?")
 			row.state:SetText(BossState(boss))
 			row.guideMark:SetShown(PortraitGuide ~= nil
-				and PortraitGuide.Get(boss.encounterID) ~= nil)
+				and PortraitGuide.Available(boss.encounterID))
 		end
 	end
 	FinishList(scroll, count)
