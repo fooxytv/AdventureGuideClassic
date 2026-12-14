@@ -19,9 +19,9 @@ never early:
 
 - Smelt Dark Iron needs Mining 230 and the Black Forge. Confident: 230 is also the
   skill Dark Iron ore needs to mine.
-- The Black Anvil's Dark Iron plans start somewhere around Blacksmithing 265-275
-  (the Pulverizer is the lowest, and its exact level is the part not remembered
-  with confidence), so 275.
+- The Black Anvil's lowest Dark Iron plans are the Dark Iron Pulverizer, at
+  Blacksmithing 265 (Dark Iron Mail follows at 270), so 265. Fairly confident, and
+  the reviewer remembered the same number.
 - The vanilla flasks (Titans, Distilled Wisdom, Supreme Power, Chromatic
   Resistance, Petrification) need Alchemy 300 and the Alchemy Lab. Confident.
 
@@ -37,7 +37,7 @@ ProfessionService.Register({
 	{
 		instance = "Blackrock Depths",
 		profession = "Blacksmithing",
-		minSkill = 275,
+		minSkill = 265,
 		text = "The Black Anvil is here, for Dark Iron smithing.",
 		filter = "all",
 	},

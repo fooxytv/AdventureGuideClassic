@@ -3739,9 +3739,9 @@ PROBE = """
             return #names > 0 and table.concat(names, "+") or "none"
         end
         local verdicts = {}
-        skills({ { name = "Mining", rank = 229 }, { name = "Blacksmithing", rank = 274 } })
+        skills({ { name = "Mining", rank = 229 }, { name = "Blacksmithing", rank = 264 } })
         verdicts[#verdicts + 1] = at(brd)
-        skills({ { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 275 } })
+        skills({ { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 265 } })
         verdicts[#verdicts + 1] = at(brd)
         skills({ { name = "mining", rank = 300 } })
         verdicts[#verdicts + 1] = at(brd)
