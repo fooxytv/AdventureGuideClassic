@@ -3454,6 +3454,52 @@ PROBE = """
             .. tostring(withoutApi(Compat.GetSavedInstances))
 
         --[[
+            Before the server has answered a request this session, nothing is
+            known: the API is there and its list is empty or stale, so "not saved"
+            would be a guess. No status, no saved field on the ranking, no lockout
+            card, until UPDATE_INSTANCE_INFO arrives after RequestRaidInfo (sent at
+            PLAYER_ENTERING_WORLD, which an earlier block fired). The answer tells
+            the listeners once.
+        ]]
+        do
+            local cap = Compat.GetMaxPlayerLevel()
+            _G.AGC_TEST_LEVEL = cap
+            WishlistService.ClearAll()
+            local raid
+            for _, candidate in ipairs(InstanceService.GetRaids()) do
+                if not raid and #InstanceService.GetEncounters(candidate) > 0
+                        and (not candidate.minLevel or candidate.minLevel <= cap)
+                        and not candidate.side then
+                    raid = candidate
+                end
+            end
+            WishlistService.AddItem(990702, "link", "Item", "Boss", raid.name)
+            local function raidEntry()
+                for _, entry in ipairs(SuggestionService.GetRanked()) do
+                    if entry.instance == raid then return entry end
+                end
+            end
+            local notified = 0
+            LockoutService.RegisterChangeListener(function() notified = notified + 1 end)
+            save({})
+            local card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            local entry = raidEntry()
+            local before = (LockoutService.Get(raid.name) == nil
+                and LockoutService.IsAvailable() == false
+                and entry and entry.saved == nil
+                and card and card.kind ~= "lockout") and 1 or 0
+            _G.__FireEvent("UPDATE_INSTANCE_INFO")
+            local lockout = LockoutService.Get(raid.name)
+            card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            local after = (lockout and lockout.saved == false
+                and LockoutService.IsAvailable() == true
+                and card and card.kind == "lockout") and 1 or 0
+            out.lockoutUnknownUntilAnswered = before .. "," .. after .. "," .. notified
+            WishlistService.ClearAll()
+            _G.AGC_TEST_LEVEL = levelWas
+        end
+
+        --[[
             The client's names against ours: case-insensitive, plus the aliases where
             they differ. A dungeon lockout (a TBC heroic) and an expired one are not
             a saved raid; a name that matches nothing is simply not saved.
@@ -4066,6 +4112,9 @@ LOCKOUT_EXPECTED = {
     ),
     # AQ40, case, Tempest Keep, Hyjal Summit (alias on TBC), Hyjal Summit (Forever's
     # own), Sunken Temple, expired, a dungeon lockout, not saved
+    # unknown before the answer (no status, no saved field, no card) | known after
+    # | listeners told once
+    "lockoutUnknownUntilAnswered": "1,1,1",
     "lockoutNames": "1,1,1,1,1,1,0,0,0",
     "lockoutResetsIn": 100,
     "lockoutAbsentIsNil": 1,

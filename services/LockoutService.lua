@@ -49,16 +49,26 @@ local function Matches(clientName, ourName)
 	return client == ours or ALIASES[client] == ours
 end
 
+--[[
+	Whether the server has answered this session. The API being there is not enough:
+	until the answer to a RequestRaidInfo arrives, the client's list is empty or left
+	over, and reading it as "not saved" would be a guess. So nothing is known until
+	UPDATE_INSTANCE_INFO has arrived at least once after a request.
+]]
+local requested, answered = false, false
+
 function LockoutService.IsAvailable()
-	return Compat.GetSavedInstances() ~= nil
+	return answered and Compat.GetSavedInstances() ~= nil
 end
 
 --[[
 	{ saved = true, resetsIn = seconds } for a raid this character is saved to,
-	{ saved = false } for one it is not, and nil when the client cannot say.
-	Read fresh each time: the list is a few entries and the client already holds it.
+	{ saved = false } for one it is not, and nil when the client cannot say -- no
+	API, or no answer from the server yet. Read fresh each time: the list is a few
+	entries and the client already holds it.
 ]]
 function LockoutService.Get(instanceName)
+	if not answered then return nil end
 	local saved = Compat.GetSavedInstances()
 	if not saved then return nil end
 	if not instanceName then return { saved = false } end
@@ -76,7 +86,7 @@ end
 	redraws the page, and a redraw that asked again would never stop.
 ]]
 function LockoutService.Request()
-	Compat.RequestSavedInstances()
+	if Compat.RequestSavedInstances() then requested = true end
 end
 
 local listeners = { }
@@ -94,6 +104,9 @@ eventFrame:SetScript("OnEvent", function(_, event)
 		LockoutService.Request()
 		return
 	end
+	-- An update nobody asked for yet says nothing this session can rely on.
+	if not requested then return end
+	answered = true
 	for _, listener in ipairs(listeners) do
 		listener()
 	end
