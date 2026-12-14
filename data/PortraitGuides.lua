@@ -11,8 +11,10 @@ select(2, ...).SetupGlobalFacade()
 	file   the retail portrait's file id
 	boss   the retail boss that shares the model
 	name   that boss's UI-EJ-BOSS-<...> portrait name
-	match  how the model was matched: "display" (same display id), "skin" (same
-	       model and skin) or "model" (same model only, weakest)
+	match  how it was matched, strongest first: "display" (same display id),
+	       "skin" (same model and skin), "model" (same model), "name" (same boss
+	       name), "race" (same humanoid race body: framing only), "family" (same
+	       creature family, a different model: weakest)
 ]]
 PortraitGuides = {
 	[3494] = { file = 607538, boss = "Ancient Stone Keeper", name = "UI-EJ-BOSS-Ancient Stone Keeper", match = "model" }, -- Plunder (The Hall of Thanes)

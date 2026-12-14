@@ -2737,7 +2737,8 @@ PROBE = """
                 if encounter.encounterID then known[encounter.encounterID] = true end
             end
         end
-        local matches = { display = true, skin = true, model = true }
+        local matches = { display = true, skin = true, model = true,
+            name = true, race = true, family = true }
         local entries, malformed, unknown = 0, 0, 0
         for id, entry in pairs(PortraitGuides or {}) do
             entries = entries + 1
