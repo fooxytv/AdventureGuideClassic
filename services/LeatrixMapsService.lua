@@ -24,6 +24,13 @@ local ADDON = "Leatrix_Maps"
 	first name containing the word wins, so a word must not appear in any name
 	before its own ("temple" finds Atal'Hakkar, "ruins" finds Ahn'Qiraj). One word
 	only: it splits the command on spaces. A number is taken as a list index.
+
+	Checked against Leatrix Maps 1.60.39's list. Its Changelog.txt shows dungeon maps
+	arriving whole in 1.60.27 and only Blackmaw Hold added later (1.60.33), so the
+	other entries are taken as present, in this order, from 1.60.27 on (see
+	SINCE_VERSION). The changelog does not record the list order itself, so this is
+	inference, not a diff of old releases. Each new Leatrix release may add or move
+	an entry: update this table and the smoke test's LEATRIX_LIST together.
 ]]
 local SEARCH_WORDS = {
 	["Ragefire Chasm"] = "ragefire",
@@ -51,6 +58,10 @@ local SEARCH_WORDS = {
 	["Onyxia's Lair"] = "onyxia",
 	["Ruins of Ahn'Qiraj"] = "ahn'qiraj",
 	-- No word reaches it: "temple" and "ahn'qiraj" both stop at an earlier entry.
+	-- So it goes by list index, which is the 25th entry of 1.60.39's previewList
+	-- (smoke test LEATRIX_LIST) and is only as stable as that order: it is gated to
+	-- 1.60.27 and later, and there is no upper bound to check, so a Leatrix release
+	-- that inserts a map before it would open the wrong one until this is updated.
 	["Temple of Ahn'Qiraj"] = "25",
 	["Naxxramas"] = "naxxramas",
 	["City of Dalaran"] = "dalaran",
@@ -69,6 +80,8 @@ local MIN_VERSION = { 1, 60, 27 }
 
 -- Maps added after that. Before its version the word matches nothing and Leatrix
 -- falls through to whichever map is next, so it is refused rather than sent.
+-- Everything else is in MIN_VERSION's release: the changelog lists Blackmaw Hold as
+-- the only map added after 1.60.27. The Ahn'Qiraj temple index is covered by MIN_VERSION.
 local SINCE_VERSION = {
 	["Blackmaw Hold"] = { 1, 60, 33 },
 }
@@ -119,6 +132,8 @@ end
 	not: our tiles are Blizzard's world map art, which Forever does not ship, so
 	they would draw blank, and the status message says what to install instead.
 ]]
+-- Looked up by name, and raids are not shown on Forever, so a SoD raid that shares a
+-- name with one of these is never asked about here.
 function LeatrixMapsService.Covers(instanceName)
 	return Compat.isForever and SEARCH_WORDS[instanceName] ~= nil or false
 end

@@ -2317,6 +2317,9 @@ PROBE = """
         the word. So each instance's word is run through that same matcher here and
         must land on the entry named for it, not merely on some entry.
     ]]
+    -- Source: Leatrix_Maps.lua previewList, Leatrix Maps 1.60.39. Update it together
+    -- with SEARCH_WORDS (services/LeatrixMapsService.lua), or when a newer Leatrix
+    -- version is to be supported.
     local LEATRIX_LIST = {
         "Ragefire Chasm", "The Deadmines", "Wailing Caverns", "Shadowfang Keep",
         "The Stockade", "Blackfathom Deeps", "Gnomeregan", "Razorfen Kraul",
