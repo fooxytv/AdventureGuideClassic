@@ -16,14 +16,22 @@ keyed. What comes out needs no retouching, only tools/make_bossportrait.py.
 
 It walks every boss in every instance and names each shot in chat as it takes it,
 so a folder of timestamped screenshots can still be matched back to bosses
-afterwards. The Needs art button narrows that to the encounters still carrying the
-placeholder id, which is the worklist tools/make_bossportrait.py shares; the list
-starts wide because retaking a portrait and looking up what a boss looks like are
-both jobs about bosses that already have one.
+afterwards. The browser on the left lists the instances, Dungeons and Raids,
+grouped by the client they belong to and each with how many of its bosses have
+art; picking one lists its bosses with their current portrait. The Missing only
+box, on by default, narrows all of it to the encounters still carrying the
+placeholder id, which is the worklist tools/make_bossportrait.py shares. Untick it
+to retake a portrait or look up what a boss with art looks like.
 
 Shoot all does a whole instance unattended: each boss wide, on magenta then
 green, every plate logged to SavedVariables.PortraitShots for
-make_bossportrait.py auto to name. AGC_PortraitShotsClear() empties that log.
+make_bossportrait.py auto to name. Shoot missing does the same for only the
+bosses still on the placeholder. AGC_PortraitShotsClear() empties that log.
+
+Where ui/PortraitGuide.lua has a retail portrait of the same model, it is drawn
+see-through in the guide box to line the shot up against; the Guide checkbox and
+the opacity slider control it, and the retail boss it came from is named under the
+box.
 
 A display id is suggested where the addon knows one and typed in otherwise.
 Forever's creatures are not in the model data shipped here, and on an Era client
@@ -148,44 +156,131 @@ local function SuggestedDisplay(boss)
 	return nil
 end
 
---[[
-	Every boss in every instance, in list order.
+-- Still on the placeholder: the one test for "needs art" everywhere in here.
+local function NeedsArt(encounter)
+	return encounter.portrait == PLACEHOLDER_PORTRAIT
+end
 
-	It used to return only the encounters still carrying the placeholder, which is
-	the right worklist for finishing the set but the wrong one for everything else:
-	a portrait that came out badly cannot be retaken, and a model cannot be looked
-	up for a boss that already has art. The placeholder set is still one button
-	away -- see the Needs art toggle -- and `needsArt` marks them in the list.
+--[[
+	Which client an instance belongs to, for the browser's headings.
+
+	Read from the instance's own tag, the same one the journal filters on, rather
+	than from the folder the file sits in, which the instance table does not carry.
+	Season of Discovery gets its own heading: three of its raids share their names
+	with Era dungeons, and under one Classic heading the pair would be told apart
+	only by the tab they are on.
+
+	Every instance is listed on every client, Forever's on an Era client included:
+	shooting a Forever boss on the vanilla model it is built from is half of what
+	the studio is for, so the client filters the journal uses would hide exactly
+	the bosses wanted.
 ]]
-local function AllBosses()
+local GROUP_ORDER = { "Classic", "Season of Discovery", "TBC", "Forever" }
+
+local function ClientGroup(instance)
+	local tag = instance.seasonFilter
+	if tag == "forever" then return "Forever" end
+	if tag == "tbc" then return "TBC" end
+	if tag == "exclusive" or tag == "sod" then return "Season of Discovery" end
+	return "Classic"
+end
+
+-- How many of an instance's bosses have art, out of how many. Every boss counts,
+-- as in the lists: see ClientGroup for why nothing is filtered by client.
+local function Progress(instance)
+	local done, total = 0, 0
+	for _, encounter in ipairs(instance) do
+		total = total + 1
+		if not NeedsArt(encounter) then done = done + 1 end
+	end
+	return done, total
+end
+
+--[[
+	The browser's instance list: a heading row per client, then that client's
+	instances by name, each with its done/total.
+
+	With onlyNeedingArt an instance whose bosses all have art is left out, and a
+	heading with nothing under it goes with it. An instance with no bosses at all
+	has nothing to shoot and is never listed.
+]]
+local function InstanceRows(instances, onlyNeedingArt)
+	local byGroup = { }
+	for _, instance in ipairs(instances or { }) do
+		local done, total = Progress(instance)
+		if total > 0 and not (onlyNeedingArt and done == total) then
+			local group = ClientGroup(instance)
+			byGroup[group] = byGroup[group] or { }
+			table.insert(byGroup[group], { instance = instance, done = done, total = total })
+		end
+	end
+	local rows = { }
+	for _, group in ipairs(GROUP_ORDER) do
+		local list = byGroup[group]
+		if list then
+			table.sort(list, function(a, b)
+				return (a.instance.name or "") < (b.instance.name or "")
+			end)
+			rows[#rows + 1] = { heading = group }
+			for _, row in ipairs(list) do rows[#rows + 1] = row end
+		end
+	end
+	return rows
+end
+
+--[[
+	The bosses of the listed instances, in the order the browser shows them: what
+	Prev and Next walk, and what Shoot all picks an instance's bosses out of.
+
+	It used to be every boss in every instance whatever the scope, which is the
+	right worklist for retakes but the wrong one for finishing the set; the
+	placeholder set is the Missing only box, and `needsArt` marks it either way.
+]]
+local function WorkList(rows, onlyNeedingArt)
 	local found = { }
-	for _, instance in ipairs(InstanceService.GetAllInstances() or { }) do
-		for _, encounter in ipairs(instance) do
+	for _, row in ipairs(rows or { }) do
+		local instance = row.instance
+		for _, encounter in ipairs(instance or { }) do
 			local boss = {
 				instance = instance.name,
+				instanceTable = instance,
 				name = encounter.name,
 				encounterID = encounter.encounterID,
-				needsArt = encounter.portrait == PLACEHOLDER_PORTRAIT,
+				portrait = encounter.portrait,
+				needsArt = NeedsArt(encounter),
 			}
 			-- Whether data/CreatureModels.lua has a display for this encounter.
 			-- Marked in the encounter list, because a boss the addon cannot put a
 			-- model to is a gap in the data rather than a gap in the art.
 			boss.hasModel = SuggestedDisplay(boss) ~= nil
-			found[#found + 1] = boss
+			if boss.needsArt or not onlyNeedingArt then
+				found[#found + 1] = boss
+			end
 		end
 	end
 	return found
 end
 
-local function WorkList(onlyNeedingArt)
-	local all = AllBosses()
-	if not onlyNeedingArt then return all end
+-- Every registered instance on one tab, unfiltered: see ClientGroup.
+local function TabInstances(tab)
+	local wantRaids = tab == "raids"
 	local found = { }
-	for _, boss in ipairs(all) do
-		if boss.needsArt then found[#found + 1] = boss end
+	for _, instance in ipairs(InstanceService.GetAllInstances() or { }) do
+		if InstanceService.IsRaid(instance) == wantRaids then
+			found[#found + 1] = instance
+		end
 	end
 	return found
 end
+
+-- The pure half of the browser, for ci/tests/smoke_test.py; no frame needed.
+component.Browse = {
+	ClientGroup = ClientGroup,
+	Progress = Progress,
+	InstanceRows = InstanceRows,
+	WorkList = WorkList,
+	TabInstances = TabInstances,
+}
 
 local function CurrentBoss()
 	return studio and studio.bosses[studio.index]
@@ -193,6 +288,8 @@ end
 
 -- Defined below, because loading a model and framing one call each other.
 local Frame
+-- Defined with the browser's frames, which pick bosses and so call back up here.
+local DrawBossList, MarkBrowserSelection
 
 --[[
 	The pose each creature was last photographed in.
@@ -214,6 +311,36 @@ local function PoseStore()
 	if not SavedVariables then return nil end
 	SavedVariables.PortraitStudioPoses = SavedVariables.PortraitStudioPoses or { }
 	return SavedVariables.PortraitStudioPoses
+end
+
+--[[
+	The browser's own settings -- the Missing only box and the tab -- kept in
+	SavedVariables.PortraitStudio. The studio's fields are the source of truth;
+	LoadSettings fills them when the studio opens and StoreSettings mirrors them
+	back on every change, read on use like PoseStore.
+
+	Missing only defaults to on: with most of the set done, the bosses still on
+	the placeholder are what the studio is opened for.
+]]
+local function SettingsStore()
+	if not SavedVariables then return nil end
+	SavedVariables.PortraitStudio = SavedVariables.PortraitStudio or { }
+	return SavedVariables.PortraitStudio
+end
+
+-- Nothing bound yet leaves the studio's own fields, and their defaults, alone.
+local function LoadSettings()
+	local store = SettingsStore()
+	if not store then return end
+	studio.onlyNeedingArt = store.missingOnly ~= false
+	studio.tab = store.tab == "raids" and "raids" or "dungeons"
+end
+
+local function StoreSettings()
+	local store = SettingsStore()
+	if not store then return end
+	store.missingOnly = studio.onlyNeedingArt and true or false
+	store.tab = studio.tab
 end
 
 -- Returns whether it stored anything, so the readout can say "saved" only when
@@ -371,12 +498,7 @@ local function Refresh()
 	if not studio then return end
 	UpdateCrown()
 	studio.status:SetText(Status())
-	if studio.instanceDropdown then
-		local boss = CurrentBoss()
-		UIDropDownMenu_SetText(studio.instanceDropdown,
-			boss and boss.instance or "--")
-		UIDropDownMenu_SetText(studio.encounterDropdown, boss and boss.name or "--")
-	end
+	if MarkBrowserSelection then MarkBrowserSelection() end
 	studio.readout:SetText(("pose: zoom %.2f   turn %.2f   lift %.2f   pan %.2f   model height %s%s"):format(
 		studio.zoom, studio.facing, studio.height, -studio.side,
 		studio.modelHeight and ("%.2f"):format(studio.modelHeight) or "unmeasured",
@@ -384,15 +506,46 @@ local function Refresh()
 end
 
 --[[
+	The retail guide for whichever boss is showing, and its name under the box.
+
+	ui/PortraitGuide.lua is optional here: without it, or for a boss it has no
+	guide for, the label is simply empty and nothing else changes.
+]]
+local MATCH_LABELS = {
+	display = "same display",
+	skin = "same model and skin",
+	model = "same model",
+}
+
+local function UpdateGuide()
+	local guide = studio and studio.guide
+	if not (guide and guide.matchLabel) then return end
+	local boss = CurrentBoss()
+	local entry
+	if PortraitGuide then
+		entry = PortraitGuide.SetEncounter(boss and boss.encounterID)
+	end
+	if type(entry) == "table" and entry.boss then
+		guide.matchLabel:SetText(("guide: %s (%s)"):format(entry.boss,
+			MATCH_LABELS[entry.match] or tostring(entry.match or "?")))
+	else
+		guide.matchLabel:SetText("")
+	end
+end
+
+--[[
 	Show whatever studio.index now points at.
 
-	Shared by the arrows and the two dropdowns, so a boss reached either way
-	arrives with its suggested display id already in the box.
+	Shared by the arrows, the browser and Shoot all, so a boss reached any way
+	arrives with its suggested display id already in the box, its retail guide in
+	the guide box and its instance's bosses in the list.
 ]]
 local function SelectCurrent()
 	local boss = CurrentBoss()
 	studio.displayBox:SetText(tostring(SuggestedDisplay(boss) or ""))
 	ApplyModel()
+	UpdateGuide()
+	if DrawBossList then DrawBossList() end
 	Refresh()
 end
 
@@ -409,22 +562,11 @@ local function Step(delta)
 	SelectCurrent()
 end
 
--- The instances represented in the current worklist, in list order.
-local function InstanceNames()
-	local seen, order = { }, { }
-	for _, boss in ipairs(studio.bosses) do
-		if not seen[boss.instance] then
-			seen[boss.instance] = true
-			order[#order + 1] = boss.instance
-		end
-	end
-	return order
-end
-
-local function JumpToInstance(name)
+-- The first boss of that instance in the worklist. See Step for the run check.
+local function JumpToInstance(instance)
 	if studio.run then return end
 	for i, boss in ipairs(studio.bosses) do
-		if boss.instance == name then
+		if boss.instanceTable == instance then
 			studio.index = i
 			SelectCurrent()
 			return
@@ -432,50 +574,10 @@ local function JumpToInstance(name)
 	end
 end
 
-local function InitInstanceDropdown()
-	local current = CurrentBoss()
-	local info = UIDropDownMenu_CreateInfo()
-	for _, name in ipairs(InstanceNames()) do
-		info.text = name
-		info.value = name
-		info.checked = current ~= nil and current.instance == name
-		info.func = function(button)
-			JumpToInstance(button.value)
-			CloseDropDownMenus()
-		end
-		UIDropDownMenu_AddButton(info)
-	end
-end
-
---[[
-	The bosses of whichever instance is selected.
-
-	A boss with no display id in data/CreatureModels.lua is marked rather than
-	hidden: walking an instance and seeing which entries say "no model" is the
-	quickest way to find holes in the data, which is half of what this panel is
-	for now.
-]]
-local function InitEncounterDropdown()
-	local current = CurrentBoss()
-	if not current then return end
-	local info = UIDropDownMenu_CreateInfo()
-	for i, boss in ipairs(studio.bosses) do
-		if boss.instance == current.instance then
-			info.text = boss.name
-				.. (boss.hasModel and "" or "   |cffff7f7fno model|r")
-				.. (boss.needsArt and "   |cffffd100needs art|r" or "")
-			info.value = i
-			info.checked = (i == studio.index)
-			info.func = function(button)
-				if not studio.run then
-					studio.index = button.value
-					SelectCurrent()
-				end
-				CloseDropDownMenus()
-			end
-			UIDropDownMenu_AddButton(info)
-		end
-	end
+local function JumpToBoss(index)
+	if studio.run or not studio.bosses[index] then return end
+	studio.index = index
+	SelectCurrent()
 end
 
 --[[
@@ -594,13 +696,17 @@ end
 	timeout goes to AfterShot.
 ]]
 local function Expose(beforeFire, afterWritten, timeout)
+	-- The browser down the left goes too; the retail guide and its label are
+	-- children of the guide box, so they go with it.
 	local guideWasShown = studio.guide and studio.guide:IsShown()
 	studio.controls:Hide()
+	if studio.browser then studio.browser:Hide() end
 	if studio.guide then studio.guide:Hide() end
 
 	local function Restore()
 		if not studio then return end
 		studio.controls:Show()
+		if studio.browser then studio.browser:Show() end
 		if guideWasShown and studio.guide then studio.guide:Show() end
 	end
 
@@ -824,12 +930,13 @@ local function FinishRun(run)
 	Freeze(false)
 	SetChroma(run.chroma)
 	studio.shootAllButton:SetText("Shoot all")
+	studio.shootMissingButton:SetText("Shoot missing")
 	ApplyModel()
 	Refresh()
 	print(("|cff66ff66[AGC]|r %s: %d plates shot, %d bosses skipped, %d plates "
 		.. "failed -- then /reload and copy Screenshots and SavedVariables to the "
 		.. "NAS."):format(
-		run.cancelled and "Shoot all stopped" or "Shoot all done",
+		(run.label or "Shoot all") .. (run.cancelled and " stopped" or " done"),
 		run.shot, run.skipped, run.failed))
 end
 
@@ -913,6 +1020,9 @@ local function NextBoss(run)
 	studio.index = entry.index
 	studio.displayBox:SetText(tostring(SuggestedDisplay(boss)))
 	ApplyModel()
+	-- The guide box is hidden for each plate, but the browser and the guide
+	-- label follow the run between them, as they would a press of Next.
+	UpdateGuide()
 	Refresh()
 	-- Loaded first, then settled, then frozen: the pause has to catch the
 	-- creature as it is drawn, not the empty frame it is loading into.
@@ -935,14 +1045,20 @@ local function NextBoss(run)
 end
 
 --[[
-	The Shoot all button: start a run, or stop the one going.
+	The Shoot all and Shoot missing buttons: start a run, or stop the one going.
+	Either button stops a run, whichever started it.
+
+	onlyMissing narrows the run to the selected instance's bosses still on the
+	placeholder; everything else about the run is the same machinery. With the
+	Missing only box ticked the two buttons do the same thing, since the list
+	holds nothing else.
 
 	Stopping is never immediate: the run ends at the next point it checks. A shot
 	still inside its shutter delay is called off and not logged; one already fired
 	is waited for and logged -- so the log never holds a plate whose file is
 	missing because the run walked away from it.
 ]]
-local function ShootAll()
+local function ShootAll(onlyMissing)
 	if studio.run then
 		studio.run.cancelled = true
 		print("|cff66ff66[AGC]|r stopping after the current shot.")
@@ -968,12 +1084,16 @@ local function ShootAll()
 		shot = 0,
 		skipped = 0,
 		failed = 0,
+		label = onlyMissing and "Shoot missing" or "Shoot all",
 		-- The second now, so the first plate cannot share one with a shot just taken.
 		lastSecond = date(STAMP_FORMAT),
 	}
 	local skipped = { }
 	for i, boss in ipairs(studio.bosses) do
-		if boss.instance == current.instance then
+		-- By table, not name: Season of Discovery's raids share their names with
+		-- Era dungeons.
+		if boss.instanceTable == current.instanceTable
+			and (boss.needsArt or not onlyMissing) then
 			if SuggestedDisplay(boss) then
 				run.queue[#run.queue + 1] = { index = i, boss = boss }
 			else
@@ -987,13 +1107,15 @@ local function ShootAll()
 			table.concat(skipped, ", ")))
 	end
 	if #run.queue == 0 then
-		print(("|cff66ff66[AGC]|r nothing in %s has a model to shoot."):format(
-			current.instance))
+		print(("|cff66ff66[AGC]|r nothing in %s %s."):format(current.instance,
+			(onlyMissing and #skipped == 0) and "needs art"
+			or "has a model to shoot"))
 		return
 	end
 
 	studio.run = run
-	studio.shootAllButton:SetText("Stop")
+	local button = onlyMissing and studio.shootMissingButton or studio.shootAllButton
+	button:SetText("Stop")
 	print(("|cff66ff66[AGC]|r shooting %d bosses of %s, magenta then green. "
 		.. "Stop or Escape ends it after the current shot."):format(
 		#run.queue, current.instance))
@@ -1101,6 +1223,11 @@ local function CreateGuide(parent)
 	label:SetText("head and ribcage filling the white box -- not the whole model, "
 		.. "and keep the feet and their glow out of shot")
 
+	-- Which retail boss the see-through guide is, and how close a match; set by
+	-- UpdateGuide. A child of the box, so it is hidden with it for the shutter.
+	guide.matchLabel = guide:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+	guide.matchLabel:SetPoint("TOP", guide, "BOTTOM", 0, -6)
+
 	guide:Hide()
 	return guide
 end
@@ -1144,6 +1271,272 @@ local function Nudge(field, delta)
 	Refresh()
 end
 
+--[[
+	The browser: instances above, the selected instance's bosses below, down the
+	left of the screen and clear of the model.
+
+	It replaced two dropdowns, one holding every instance in the game in a single
+	list. Neither said what still needed doing; this says it on every row -- done
+	out of total per instance, and per boss its current portrait and whether it is
+	done, still needs art, or has no model the addon knows of. That last is marked
+	rather than hidden: walking an instance and seeing which entries say "no model"
+	is the quickest way to find holes in the data.
+
+	Plain UIPanelScrollFrameTemplate lists, as ui/ModelTuner.lua uses, with rows
+	made the first time they are needed and reused after. The tabs are plain
+	buttons, the selected one held lit: the journal's tab templates differ between
+	clients in ways ui/EncounterJournalTabs.lua spends a page on, which a developer
+	rig has no need to inherit.
+]]
+local BROWSER_WIDTH = 300
+local LIST_WIDTH = 252
+local INSTANCE_LIST_HEIGHT = 260
+local INSTANCE_ROW_HEIGHT = 18
+local BOSS_ROW_HEIGHT = 34
+-- A boss portrait is 128x64; the thumbnail keeps that shape.
+local THUMB_W, THUMB_H = 56, 28
+-- What the journal draws for a boss with no portrait at all.
+local DEFAULT_PORTRAIT = "Interface/EncounterJournal/UI-EJ-BOSS-Default"
+local ROW_HIGHLIGHT = "Interface\\QuestFrame\\UI-QuestTitleHighlight"
+
+local function CreateList(parent, rowHeight)
+	local scroll = CreateFrame("ScrollFrame", nil, parent, "UIPanelScrollFrameTemplate")
+	local child = CreateFrame("Frame", nil, scroll)
+	child:SetSize(LIST_WIDTH, 1)
+	scroll:SetScrollChild(child)
+	scroll.child = child
+	scroll.rows = { }
+	scroll.rowHeight = rowHeight
+	return scroll
+end
+
+-- Row `index` of a list, built by `build` the first time it is asked for.
+local function ListRow(scroll, index, build)
+	local row = scroll.rows[index]
+	if not row then
+		row = CreateFrame("Button", nil, scroll.child)
+		row:SetSize(LIST_WIDTH, scroll.rowHeight)
+		row:SetPoint("TOPLEFT", 0, -(index - 1) * scroll.rowHeight)
+		row:SetHighlightTexture(ROW_HIGHLIGHT, "ADD")
+		row.selected = row:CreateTexture(nil, "BACKGROUND")
+		row.selected:SetAllPoints()
+		row.selected:SetColorTexture(1, 0.82, 0, 0.2)
+		row.selected:Hide()
+		build(row)
+		scroll.rows[index] = row
+	end
+	row:Show()
+	return row
+end
+
+-- Hide the rows past `count`, and size the scroll child so the bar knows the length.
+local function FinishList(scroll, count)
+	for i = count + 1, #scroll.rows do scroll.rows[i]:Hide() end
+	scroll.child:SetHeight(math.max(1, count * scroll.rowHeight))
+end
+
+local function BuildInstanceRow(row)
+	row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.text:SetPoint("LEFT", 4, 0)
+	row.text:SetPoint("RIGHT", -48, 0)
+	row.text:SetJustifyH("LEFT")
+	row.text:SetWordWrap(false)
+	row.count = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.count:SetPoint("RIGHT", -4, 0)
+	row.count:SetJustifyH("RIGHT")
+	row:SetScript("OnClick", function(self)
+		if self.instance then JumpToInstance(self.instance) end
+	end)
+end
+
+local function DrawInstanceList()
+	local scroll = studio.instanceList
+	for i, data in ipairs(studio.rows) do
+		local row = ListRow(scroll, i, BuildInstanceRow)
+		row.instance = data.instance
+		if data.heading then
+			row.text:SetText(data.heading)
+			row.text:SetTextColor(1, 0.82, 0)
+			row.count:SetText("")
+			row:EnableMouse(false)
+		else
+			row.text:SetText("   " .. (data.instance.name or "?"))
+			row.text:SetTextColor(1, 1, 1)
+			row.count:SetText(("%s%d/%d|r"):format(
+				data.done == data.total and "|cff66ff66" or "|cffffd100",
+				data.done, data.total))
+			row:EnableMouse(true)
+		end
+	end
+	FinishList(scroll, #studio.rows)
+end
+
+local function BossState(boss)
+	local state = boss.needsArt and "|cffffd100needs art|r" or "|cff66ff66done|r"
+	if not boss.hasModel then state = state .. "   |cffff7f7fno model|r" end
+	return state
+end
+
+local function BuildBossRow(row)
+	row.thumb = row:CreateTexture(nil, "ARTWORK")
+	row.thumb:SetSize(THUMB_W, THUMB_H)
+	row.thumb:SetPoint("LEFT", 2, 0)
+	row.guideMark = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+	row.guideMark:SetPoint("RIGHT", -4, 0)
+	row.guideMark:SetText("|cff7fd4ffguide|r")
+	row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.name:SetPoint("TOPLEFT", row.thumb, "TOPRIGHT", 6, -2)
+	row.name:SetPoint("RIGHT", row.guideMark, "LEFT", -4, 0)
+	row.name:SetJustifyH("LEFT")
+	row.name:SetWordWrap(false)
+	row.state = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.state:SetPoint("BOTTOMLEFT", row.thumb, "BOTTOMRIGHT", 6, 2)
+	row.state:SetJustifyH("LEFT")
+	row:SetScript("OnClick", function(self) JumpToBoss(self.index) end)
+end
+
+--[[
+	The current boss's instance, boss by boss.
+
+	The thumbnail is the portrait the journal shows today, file id or one of ours,
+	so a boss marked done can be checked at a glance. "guide" marks the bosses
+	ui/PortraitGuide.lua has a retail portrait to line up against.
+]]
+DrawBossList = function()
+	local scroll = studio.bossList
+	if not scroll then return end
+	local current = CurrentBoss()
+	local instance = current and current.instanceTable
+	if instance ~= studio.listedInstance then
+		studio.listedInstance = instance
+		scroll:SetVerticalScroll(0)
+	end
+	studio.bossHeader:SetText(instance and instance.name or "")
+	local count = 0
+	for i, boss in ipairs(studio.bosses) do
+		if instance and boss.instanceTable == instance then
+			count = count + 1
+			local row = ListRow(scroll, count, BuildBossRow)
+			row.index = i
+			row.thumb:SetTexture(boss.portrait or DEFAULT_PORTRAIT)
+			row.name:SetText(boss.name or "?")
+			row.state:SetText(BossState(boss))
+			row.guideMark:SetShown(PortraitGuide ~= nil
+				and PortraitGuide.Get(boss.encounterID) ~= nil)
+		end
+	end
+	FinishList(scroll, count)
+end
+
+-- Light the selected instance and boss. Cheap, so Refresh can call it freely.
+MarkBrowserSelection = function()
+	if not (studio and studio.instanceList) then return end
+	local current = CurrentBoss()
+	for _, row in ipairs(studio.instanceList.rows) do
+		row.selected:SetShown(current ~= nil and row.instance ~= nil
+			and row.instance == current.instanceTable)
+	end
+	for _, row in ipairs(studio.bossList.rows) do
+		row.selected:SetShown(row.index == studio.index)
+	end
+end
+
+-- Switching tab or scope rebuilds the lists; neither is allowed mid-run (see Step).
+local function SetTab(tab)
+	if studio.run or studio.tab == tab then return end
+	studio.tab = tab
+	StoreSettings()
+	component.Rebuild()
+end
+
+local function CreateBrowser(parent)
+	local browser = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+	browser:SetWidth(BROWSER_WIDTH)
+	browser:SetPoint("TOPLEFT", 16, -16)
+	browser:SetPoint("BOTTOMLEFT", 16, 16)
+	-- Takes the mouse so a click between rows does not fall through to the studio.
+	browser:EnableMouse(true)
+	browser:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 16,
+		insets = { left = 4, right = 4, top = 4, bottom = 4 },
+	})
+	browser:SetBackdropColor(0, 0, 0, 0.92)
+
+	studio.dungeonsTab = AddButton(browser, "Dungeons", 96, "TOPLEFT", 12, -12,
+		function() SetTab("dungeons") end)
+	studio.raidsTab = AddButton(browser, "Raids", 96, "TOPLEFT", 110, -12,
+		function() SetTab("raids") end)
+
+	local missing = CreateFrame("CheckButton", nil, browser, "UICheckButtonTemplate")
+	missing:SetSize(24, 24)
+	missing:SetPoint("TOPLEFT", 10, -36)
+	missing:SetScript("OnClick", function(self)
+		if studio.run then
+			self:SetChecked(studio.onlyNeedingArt)
+			return
+		end
+		studio.onlyNeedingArt = self:GetChecked() and true or false
+		StoreSettings()
+		component.Rebuild()
+	end)
+	local missingLabel = browser:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	missingLabel:SetPoint("LEFT", missing, "RIGHT", 2, 0)
+	missingLabel:SetText("Missing only")
+	studio.missingCheck = missing
+
+	studio.instanceList = CreateList(browser, INSTANCE_ROW_HEIGHT)
+	studio.instanceList:SetSize(LIST_WIDTH, INSTANCE_LIST_HEIGHT)
+	studio.instanceList:SetPoint("TOPLEFT", 10, -64)
+
+	studio.bossHeader = browser:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	studio.bossHeader:SetPoint("TOPLEFT", 12, -72 - INSTANCE_LIST_HEIGHT)
+	studio.bossHeader:SetWidth(LIST_WIDTH)
+	studio.bossHeader:SetJustifyH("LEFT")
+
+	studio.bossList = CreateList(browser, BOSS_ROW_HEIGHT)
+	studio.bossList:SetPoint("TOPLEFT", 10, -92 - INSTANCE_LIST_HEIGHT)
+	studio.bossList:SetPoint("BOTTOMRIGHT", -38, 12)
+
+	return browser
+end
+
+--[[
+	The retail guide's controls follow what ui/PortraitGuide.lua saved, so they
+	open the way they were left. It has no getters, so its saved table is read
+	directly -- { enabled, alpha }, alpha 0.5 by default -- and both controls are
+	greyed out when it is not loaded at all.
+]]
+local function SyncGuideControls()
+	local check, slider = studio.guideCheck, studio.guideAlpha
+	if not PortraitGuide then
+		check:SetChecked(false)
+		check:Disable()
+		if slider.Disable then slider:Disable() end
+		studio.guideCheckLabel:SetText("|cff808080Guide (none)|r")
+		return
+	end
+	local saved = SavedVariables and SavedVariables.PortraitGuide
+	local enabled, alpha = true, 0.5
+	if type(saved) == "table" then
+		if saved.enabled ~= nil then enabled = saved.enabled and true or false end
+		if type(saved.alpha) == "number" then alpha = saved.alpha end
+	end
+	check:Enable()
+	check:SetChecked(enabled)
+	if slider.Enable then slider:Enable() end
+	studio.guideAlphaSyncing = true
+	slider:SetValue(alpha)
+	studio.guideAlphaSyncing = false
+	studio.guideCheckLabel:SetText("Guide")
+end
+
+local function SetBoxShown(shown)
+	studio.guide:SetShown(shown)
+	studio.guideButton:SetText(shown and "Box on" or "Box off")
+end
+
 local function CreateStudio()
 	if studio then return studio end
 	studio = CreateFrame("Frame", "AGCPortraitStudio", UIParent)
@@ -1179,7 +1572,10 @@ local function CreateStudio()
 	studio.fitted = 1
 	studio.chroma = 1
 	studio.bosses = { }
+	studio.rows = { }
 	studio.index = 1
+	studio.onlyNeedingArt = true
+	studio.tab = "dungeons"
 
 	studio.backdrop = studio:CreateTexture(nil, "BACKGROUND")
 	studio.backdrop:SetAllPoints(studio)
@@ -1203,7 +1599,7 @@ local function CreateStudio()
 	end
 
 	local controls = CreateFrame("Frame", nil, studio, "BackdropTemplate")
-	controls:SetSize(580, 172)
+	controls:SetSize(680, 132)
 	controls:SetPoint("BOTTOM", 0, 40)
 	--[[
 		Drag the panel by its background.
@@ -1229,38 +1625,28 @@ local function CreateStudio()
 
 	studio.status = controls:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	studio.status:SetPoint("TOPLEFT", 12, -10)
-	studio.status:SetWidth(556)
+	studio.status:SetWidth(656)
 	studio.status:SetJustifyH("LEFT")
 
 	studio.readout = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	studio.readout:SetPoint("TOPLEFT", 12, -28)
 
 	--[[
-		Pick an instance and a boss directly.
+		Pick an instance and a boss directly, from the browser down the left.
 
 		Prev and Next are still here and still the right tool for sweeping a
 		worklist, but 393 presses is not a way to reach one creature, and checking
 		whether an instance's models are right means going to that instance.
 	]]
-	studio.instanceDropdown = CreateFrame("Frame", "AGCPortraitStudioInstance",
-		controls, "UIDropDownMenuTemplate")
-	studio.instanceDropdown:SetPoint("TOPLEFT", -4, -42)
-	UIDropDownMenu_SetWidth(studio.instanceDropdown, 200)
-	UIDropDownMenu_Initialize(studio.instanceDropdown, InitInstanceDropdown)
-
-	studio.encounterDropdown = CreateFrame("Frame", "AGCPortraitStudioEncounter",
-		controls, "UIDropDownMenuTemplate")
-	studio.encounterDropdown:SetPoint("TOPLEFT", 272, -42)
-	UIDropDownMenu_SetWidth(studio.encounterDropdown, 200)
-	UIDropDownMenu_Initialize(studio.encounterDropdown, InitEncounterDropdown)
+	studio.browser = CreateBrowser(studio)
 
 	local displayLabel = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-	displayLabel:SetPoint("TOPLEFT", 12, -92)
+	displayLabel:SetPoint("TOPLEFT", 12, -50)
 	displayLabel:SetText("Display id")
 
 	local box = CreateFrame("EditBox", nil, controls, "InputBoxTemplate")
 	box:SetSize(80, 18)
-	box:SetPoint("TOPLEFT", 78, -90)
+	box:SetPoint("TOPLEFT", 78, -48)
 	box:SetAutoFocus(false)
 	box:SetNumeric(true)
 	box:SetScript("OnTextChanged", function(_, userInput)
@@ -1273,69 +1659,103 @@ local function CreateStudio()
 	box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 	studio.displayBox = box
 
-	AddButton(controls, "Prev", 48, "TOPLEFT", 172, -90, function() Step(-1) end)
-	AddButton(controls, "Next", 48, "TOPLEFT", 222, -90, function() Step(1) end)
+	AddButton(controls, "Prev", 48, "TOPLEFT", 172, -48, function() Step(-1) end)
+	AddButton(controls, "Next", 48, "TOPLEFT", 222, -48, function() Step(1) end)
 	-- Ignored during Shoot all: the panel is back between its plates, and a hand
 	-- shot then would take over the screenshot events the run is waiting on.
-	AddButton(controls, "Shoot", 70, "TOPLEFT", 276, -90, function()
+	AddButton(controls, "Shoot", 70, "TOPLEFT", 276, -48, function()
 		if not studio.run then Shoot() end
 	end)
-	studio.shootAllButton = AddButton(controls, "Shoot all", 74, "TOPLEFT", 494, -90,
-		ShootAll)
-
-	--[[
-		Which bosses the Prev/Next pair walks. "All" is the default because the
-		common jobs -- retaking a portrait that came out badly, or looking up what
-		a boss actually looks like -- are about bosses that already have art.
-		"Needs art" is the finishing worklist, and the one the tool shares.
-	]]
-	studio.scopeButton = AddButton(controls, "All bosses", 86, "TOPLEFT", 12, -142,
-		function()
-			if studio.run then return end -- see Step
-			studio.onlyNeedingArt = not studio.onlyNeedingArt
-			component.Rebuild()
-		end)
+	studio.shootAllButton = AddButton(controls, "Shoot all", 74, "TOPLEFT", 494, -48,
+		function() ShootAll(false) end)
+	studio.shootMissingButton = AddButton(controls, "Shoot missing", 100, "TOPLEFT",
+		570, -48, function() ShootAll(true) end)
 
 	studio.guide = CreateGuide(studio)
-	AddButton(controls, "Left", 56, "TOPLEFT", 196, -142,
+	-- The see-through retail portrait fills the guide box, so it is shown, hidden
+	-- and shot around exactly as the box is.
+	if PortraitGuide then PortraitGuide.Attach(studio.guide) end
+
+	-- The outline box. Was "Guide on/off" before there was a retail guide to tell
+	-- it apart from.
+	studio.guideButton = AddButton(controls, "Box off", 86, "TOPLEFT", 12, -100,
+		function() SetBoxShown(not studio.guide:IsShown()) end)
+	AddButton(controls, "Left", 56, "TOPLEFT", 104, -100,
 		function() Nudge("side", 1) end)
-	AddButton(controls, "Right", 56, "TOPLEFT", 254, -142,
+	AddButton(controls, "Right", 56, "TOPLEFT", 162, -100,
 		function() Nudge("side", -1) end)
 
-	studio.guideButton = AddButton(controls, "Guide off", 86, "TOPLEFT", 104, -142,
-		function()
-			studio.guide:SetShown(not studio.guide:IsShown())
-			studio.guideButton:SetText(studio.guide:IsShown() and "Guide on"
-				or "Guide off")
-		end)
+	--[[
+		The retail guide: on or off, and how see-through. Turning it on shows the
+		box too, since the guide is drawn inside it and is nothing without it.
+	]]
+	local guideCheck = CreateFrame("CheckButton", nil, controls, "UICheckButtonTemplate")
+	guideCheck:SetSize(24, 24)
+	guideCheck:SetPoint("TOPLEFT", 228, -98)
+	guideCheck:SetScript("OnClick", function(self)
+		if not PortraitGuide then
+			self:SetChecked(false)
+			return
+		end
+		local on = self:GetChecked() and true or false
+		PortraitGuide.SetEnabled(on)
+		if on and not studio.guide:IsShown() then SetBoxShown(true) end
+		UpdateGuide()
+	end)
+	studio.guideCheck = guideCheck
+	studio.guideCheckLabel = controls:CreateFontString(nil, "OVERLAY",
+		"GameFontHighlightSmall")
+	studio.guideCheckLabel:SetPoint("LEFT", guideCheck, "RIGHT", 2, 0)
+	studio.guideCheckLabel:SetText("Guide")
 
-	studio.chromaButton = AddButton(controls, "Magenta", 76, "TOPLEFT", 350, -90,
+	-- Named because OptionsSliderTemplate hangs its labels off the name.
+	local slider = CreateFrame("Slider", "AGCPortraitStudioGuideAlpha", controls,
+		"OptionsSliderTemplate")
+	slider:SetWidth(140)
+	slider:SetPoint("TOPLEFT", 310, -104)
+	slider:SetMinMaxValues(0.05, 1)
+	slider:SetValueStep(0.05)
+	if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
+	-- The ends say what the slider is; a caption above would sit on the Lift row.
+	local ends = { Low = "clear", High = "solid", Text = "" }
+	for suffix, text in pairs(ends) do
+		local label = _G["AGCPortraitStudioGuideAlpha" .. suffix] or slider[suffix]
+		if type(label) == "table" and label.SetText then label:SetText(text) end
+	end
+	slider:SetScript("OnValueChanged", function(_, value)
+		if PortraitGuide and not studio.guideAlphaSyncing then
+			PortraitGuide.SetAlpha(value)
+		end
+	end)
+	studio.guideAlpha = slider
+
+	studio.chromaButton = AddButton(controls, "Magenta", 76, "TOPLEFT", 350, -48,
 		function()
 			-- During Shoot all the run owns the backdrop, and puts this one back.
 			if studio.run then return end
 			SetChroma((studio.chroma % #CHROMA) + 1)
 		end)
 
-	AddButton(controls, "Close", 60, "TOPLEFT", 430, -90, function()
+	AddButton(controls, "Close", 60, "TOPLEFT", 430, -48, function()
 		component.Hide()
 	end)
 
-	AddButton(controls, "Zoom -", 56, "TOPLEFT", 12, -116,
+	AddButton(controls, "Zoom -", 56, "TOPLEFT", 12, -74,
 		function() Nudge("zoom", -1) end)
-	AddButton(controls, "Zoom +", 56, "TOPLEFT", 70, -116,
+	AddButton(controls, "Zoom +", 56, "TOPLEFT", 70, -74,
 		function() Nudge("zoom", 1) end)
-	AddButton(controls, "Turn -", 56, "TOPLEFT", 132, -116,
+	AddButton(controls, "Turn -", 56, "TOPLEFT", 132, -74,
 		function() Nudge("facing", -1) end)
-	AddButton(controls, "Turn +", 56, "TOPLEFT", 190, -116,
+	AddButton(controls, "Turn +", 56, "TOPLEFT", 190, -74,
 		function() Nudge("facing", 1) end)
-	AddButton(controls, "Lift -", 56, "TOPLEFT", 252, -116,
+	AddButton(controls, "Lift -", 56, "TOPLEFT", 252, -74,
 		function() Nudge("height", -1) end)
-	AddButton(controls, "Lift +", 56, "TOPLEFT", 310, -116,
+	AddButton(controls, "Lift +", 56, "TOPLEFT", 310, -74,
 		function() Nudge("height", 1) end)
 
 	local hint = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-	hint:SetPoint("TOPLEFT", 372, -120)
-	hint:SetWidth(176)
+	hint:SetPoint("TOPLEFT", 470, -98)
+	hint:SetWidth(198)
 	hint:SetJustifyH("LEFT")
 	hint:SetText("Wheel zooms, Shift for bigger steps. Shots are lossless "
 		.. "while this is open.")
@@ -1358,38 +1778,51 @@ function component.Toggle()
 		print("|cffff5555[AGC]|r this client cannot show creature models.")
 		return
 	end
+	LoadSettings()
+	SyncGuideControls()
 	component.Rebuild()
 	PushScreenshotFormat()
 	studio:Show()
 end
 
 --[[
-	Rebuild the worklist for the current scope and show its first boss.
+	Rebuild the browser and the worklist for the current tab and scope.
 
-	Keeps the boss being looked at where it can: switching to "Needs art" from a
-	boss that needs art should not throw away the place in the list.
+	Keeps the boss being looked at where it can: switching to Missing only from a
+	boss that needs art should not throw away the place in the list, and from one
+	that has art it stays in the same instance if anything there is left.
 ]]
 function component.Rebuild()
 	if not studio then return end
 	local wanted = CurrentBoss()
-	studio.bosses = WorkList(studio.onlyNeedingArt)
-	studio.scopeButton:SetText(studio.onlyNeedingArt and "Needs art" or "All bosses")
-	studio.index = 1
+	studio.rows = InstanceRows(TabInstances(studio.tab), studio.onlyNeedingArt)
+	studio.bosses = WorkList(studio.rows, studio.onlyNeedingArt)
+	studio.missingCheck:SetChecked(studio.onlyNeedingArt)
+	if studio.tab == "raids" then
+		studio.raidsTab:LockHighlight()
+		studio.dungeonsTab:UnlockHighlight()
+	else
+		studio.dungeonsTab:LockHighlight()
+		studio.raidsTab:UnlockHighlight()
+	end
+	local exact, sameInstance
 	if wanted then
 		for i, boss in ipairs(studio.bosses) do
-			if boss.name == wanted.name and boss.instance == wanted.instance then
-				studio.index = i
-				break
+			if boss.instanceTable == wanted.instanceTable then
+				sameInstance = sameInstance or i
+				if boss.encounterID == wanted.encounterID and boss.name == wanted.name then
+					exact = i
+				end
 			end
 		end
 	end
+	studio.index = exact or sameInstance or 1
 	if #studio.bosses == 0 and studio.onlyNeedingArt then
-		print("|cff66ff66[AGC]|r every boss already has a portrait.")
+		print(("|cff66ff66[AGC]|r every boss in the %s already has a portrait."):format(
+			studio.tab == "raids" and "raids" or "dungeons"))
 	end
-	local boss = CurrentBoss()
-	studio.displayBox:SetText(tostring(SuggestedDisplay(boss) or ""))
-	ApplyModel()
-	Refresh()
+	DrawInstanceList()
+	SelectCurrent()
 end
 
 function component.Init(components_)

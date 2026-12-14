@@ -62,6 +62,10 @@ globals = {
     -- ui/MinimapButton.lua, read from SlashCommands and Settings
     "MinimapButton",
 
+    -- ui/PortraitGuide.lua's retail-guide overlay, read guarded from
+    -- ui/PortraitStudio.lua so the studio works without it
+    "PortraitGuide",
+
     -- The embedded libraries' registry. LibDataBroker and LibDBIcon are reached
     -- through it rather than by name, so it is the only one declared here.
     "LibStub",
