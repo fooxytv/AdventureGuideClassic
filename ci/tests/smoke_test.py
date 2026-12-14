@@ -2996,6 +2996,40 @@ PROBE = """
                 .. "|" .. table.concat(v3, ",")
         end
 
+        --[[
+            A held-in-off-hand item is for casters and healers only, so it never
+            fills a Warrior's empty off hand. The ranged slot compares like with
+            like: a thrown weapon does not beat a Hunter's bow, a gun does; an empty
+            slot takes only what the class uses as its ranged weapon -- a Hunter's
+            is a bow, gun or crossbow, never a thrown weapon.
+        ]]
+        do
+            local BOW, GUN, THROWN, CROSSBOW = 2, 3, 16, 18
+            reset()
+            local holdable = armour(990320, "INVTYPE_HOLDABLE", 0, 40)
+            local thrown = weapon(990321, "INVTYPE_THROWN", THROWN, 60)
+            local gun = weapon(990322, "INVTYPE_RANGEDRIGHT", GUN, 55)
+            local crossbow = weapon(990323, "INVTYPE_RANGEDRIGHT", CROSSBOW, 55)
+            local bowUp = weapon(990324, "INVTYPE_RANGED", BOW, 60)
+            local wandUp = weapon(990325, "INVTYPE_RANGEDRIGHT", WAND, 60)
+            local rows = {}
+            as("WARRIOR", 60)
+            rows[#rows + 1] = "W:holdable=" .. verdict(holdable) .. ",thrown=" .. verdict(thrown)
+            EQUIPPED[18] = weapon(990326, "INVTYPE_THROWN", THROWN, 50)
+            rows[#rows + 1] = "Wt:bow=" .. verdict(bowUp) .. ",thrown=" .. verdict(990321)
+            EQUIPPED[18] = nil
+            as("MAGE", 60)
+            rows[#rows + 1] = "M:holdable=" .. verdict(holdable)
+            EQUIPPED[18] = weapon(990327, "INVTYPE_RANGEDRIGHT", WAND, 50)
+            rows[#rows + 1] = "Mw:wand=" .. verdict(wandUp)
+            EQUIPPED[18] = nil
+            as("HUNTER", 60)
+            rows[#rows + 1] = "H:thrown=" .. verdict(thrown) .. ",xbow=" .. verdict(crossbow)
+            EQUIPPED[18] = weapon(990328, "INVTYPE_RANGED", BOW, 50)
+            rows[#rows + 1] = "Hb:thrown=" .. verdict(thrown) .. ",gun=" .. verdict(gun)
+            out.upgradeOffHandAndRanged = table.concat(rows, " ")
+        end
+
         -- Uncached is skipped, not guessed -- the candidate or what is worn -- and
         -- counts once the data arrives, without anything else having to happen.
         do
@@ -3959,6 +3993,12 @@ UPGRADE_EXPECTED = {
     # vs a worn 2H: 1H, better 2H, shield | vs 1H + shield: 2H between, 2H above both
     # | dual wielder's 1H vs weaker hand, caster's 1H vs main hand
     "upgradeWeapons": "0,1,0|0,1|1,0",
+    # holdables for casters only; the ranged slot compares within a family (bow,
+    # gun, crossbow | thrown | wand), and an empty one takes only the class's own
+    "upgradeOffHandAndRanged": (
+        "W:holdable=0,thrown=1 Wt:bow=0,thrown=1 M:holdable=1 Mw:wand=1"
+        " H:thrown=0,xbow=1 Hb:thrown=0,gun=1"
+    ),
     "upgradeUncached": "0,0|1,1|1",
     "upgradeCount": "2:990502",
     "upgradeHonoursFilter": 0,

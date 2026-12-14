@@ -39,7 +39,10 @@ UpgradeService = { }
 	- A one-hander is held against the main hand, or for a class that dual wields and
 	  has a weapon in the off hand, against the weaker of the two.
 	- An off-hand item only counts against the same kind of off hand (a shield against
-	  a shield) or an empty one. Off-hand weapons need Dual Wield.
+	  a shield) or an empty one. Off-hand weapons need Dual Wield, and held items
+	  (orbs, tomes) are for casters and healers only.
+	- The ranged slot compares within a family -- bow, gun and crossbow; thrown;
+	  wand; relic -- and an empty one takes only the family the class uses there.
 ]]
 
 local ITEM_CLASS_ARMOR = 4
@@ -82,6 +85,48 @@ local OFF_HAND_KIND = {
 	the addon cannot see, so they are left out rather than guessed at.
 ]]
 local DUAL_WIELD_LEVEL = { ROGUE = 10, WARRIOR = 20, HUNTER = 20 }
+
+--[[
+	Who an off-hand "held" item (INVTYPE_HOLDABLE: orbs, tomes) is for. The loot
+	filter lets every class see one, which is right for browsing, but as an upgrade
+	it is a caster's or healer's piece: a Warrior's empty off hand is not improved by
+	an orb. LootFilterService has no caster table to reuse, so the classes are named
+	here -- every class with a healing or caster role on these clients.
+]]
+local HOLDABLE_CLASSES = {
+	PRIEST = true, MAGE = true, WARLOCK = true, DRUID = true, SHAMAN = true, PALADIN = true,
+}
+
+--[[
+	The ranged slot holds several kinds of thing, and item level only compares within
+	a kind: a thrown weapon is not an upgrade over a Hunter's bow, whatever its level.
+	So a candidate counts against a worn item of the same family, or against an empty
+	slot when the family is the one the class uses there -- a Hunter's ranged weapon
+	is a bow, gun or crossbow, never a thrown one, while a Warrior or Rogue pulls with
+	either. An unknown class has no family, so nothing counts in the slot for it.
+]]
+local RANGED_SLOT = 18
+local ITEM_CLASS_WEAPON = 2
+local BOW, GUN, CROSSBOW, WAND = 2, 3, 18, 19
+local LAUNCHERS = { [BOW] = true, [GUN] = true, [CROSSBOW] = true }
+
+local RANGED_FAMILIES = {
+	HUNTER = { launcher = true },
+	WARRIOR = { launcher = true, thrown = true },
+	ROGUE = { launcher = true, thrown = true },
+	PRIEST = { wand = true }, MAGE = { wand = true }, WARLOCK = { wand = true },
+	PALADIN = { relic = true }, DRUID = { relic = true }, SHAMAN = { relic = true },
+}
+
+local function RangedFamily(equipLoc, classID, subclassID)
+	if equipLoc == "INVTYPE_RELIC" then return "relic" end
+	if equipLoc == "INVTYPE_THROWN" then return "thrown" end
+	if classID == ITEM_CLASS_WEAPON then
+		if subclassID == WAND then return "wand" end
+		if LAUNCHERS[subclassID] then return "launcher" end
+	end
+	return nil
+end
 
 local LOOT_KEYS = { "loot", "sharedLoot", "rareLoot", "veryRareLoot", "extremelyRareLoot" }
 
@@ -237,14 +282,15 @@ end
 
 --[[
 	The item level of what is worn in a slot: 0 for an empty slot, nil when the worn
-	item is not cached yet (and it is then waited for), plus the worn item's equipLoc.
+	item is not cached yet (and it is then waited for), plus the worn item's equipLoc,
+	classID and subclassID.
 ]]
 local function Worn(slot)
 	local itemID = GetInventoryItemID("player", slot)
 	if not itemID then return 0, nil end
 	local level = ReadItem(itemID, true)
 	if not level then return nil, nil end
-	return level, (Compat.GetEquipLoc(itemID))
+	return level, Compat.GetEquipLoc(itemID)
 end
 
 --[[
@@ -272,8 +318,25 @@ end
 	The item level a candidate has to beat, or nil and why not. See the header for
 	the rules about hands.
 ]]
-local function Baseline(equipLoc, class, level)
+local function Baseline(item, class, level)
+	local equipLoc = item.equipLoc
 	local slots = SLOTS[equipLoc]
+	if slots and slots[1] == RANGED_SLOT then
+		local family = RangedFamily(equipLoc, item.classID, item.subclassID)
+		local worn, wornLoc, wornClass, wornSubclass = Worn(RANGED_SLOT)
+		if not worn then return nil, "the worn item is not cached yet" end
+		if not wornLoc then
+			local families = RANGED_FAMILIES[class]
+			if not (family and families and families[family]) then
+				return nil, "not this class's kind of ranged item"
+			end
+			return 0
+		end
+		if family == nil or family ~= RangedFamily(wornLoc, wornClass, wornSubclass) then
+			return nil, "a different kind of ranged item is worn"
+		end
+		return worn
+	end
 	if slots then
 		local lowest
 		for _, slot in ipairs(slots) do
@@ -316,6 +379,9 @@ local function CanUse(item, class, level)
 	if item.equipLoc == "INVTYPE_WEAPONOFFHAND" and not CanDualWield(class, level) then
 		return false
 	end
+	if item.equipLoc == "INVTYPE_HOLDABLE" and not HOLDABLE_CLASSES[class] then
+		return false
+	end
 	local isBodyArmour = item.classID == ITEM_CLASS_ARMOR
 		and item.subclassID and item.subclassID >= ARMOR_CLOTH and item.subclassID <= ARMOR_PLATE
 		and item.equipLoc ~= "INVTYPE_CLOAK"
@@ -348,7 +414,7 @@ local function Judge(itemID)
 	if not itemLevel or not required then return false, "not cached yet" end
 	if required > level then return false, ("needs level %d"):format(required) end
 
-	local baseline, why = Baseline(equipLoc, class, level)
+	local baseline, why = Baseline(item, class, level)
 	if not baseline then return false, why end
 	if itemLevel <= baseline then
 		return false, ("item level %d, not above %d"):format(itemLevel, baseline)
