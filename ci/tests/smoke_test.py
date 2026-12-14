@@ -2309,6 +2309,109 @@ PROBE = """
     SlashCmdList["Leatrix_Maps"], _G.WorldMapFrame = nil, nil
     out.leatrix = table.concat(leatrix, ", ")
 
+    --[[
+        Encounter-level client tags. A boss tagged forever exists only on Forever and
+        one tagged noforever everywhere else; an untagged boss is everywhere. One
+        synthetic dungeon carries one of each, so what every consumer sees per
+        client is visible at a glance: the journal's list, the tracker's rows, the
+        discovery total, kill detection by encounter ID (ENCOUNTER_END) and by name
+        (AGC_SimulateKill, AGC_MarkDefeated), the run's end, and the wishlist's
+        boss attribution.
+
+        Registered last, after every count above, so it cannot shift one of them.
+    ]]
+    do
+        local probeHalls = {
+            name = "Probe Halls", seasonFilter = "all",
+            { name = "Untagged", encounterID = 99001,
+                loot = { { id = 99101 } } },
+            { name = "Forever Only", encounterID = 99002, filter = "forever",
+                loot = { { id = 99100 } } },
+            { name = "Not Forever", encounterID = 99003, filter = "noforever",
+                loot = { { id = 99100 } } },
+        }
+        InstanceService.AddDungeon(probeHalls)
+        local function joinNames(list, field)
+            local names = { }
+            for _, entry in ipairs(list) do
+                names[#names + 1] = field and entry[field] or entry.name
+            end
+            return table.concat(names, ",")
+        end
+        local function defeatedNames()
+            local names = { }
+            for _, encounter in ipairs(probeHalls) do
+                if encounter.defeated == 1 then names[#names + 1] = encounter.name end
+            end
+            return table.concat(names, ",")
+        end
+
+        out.encounterTagIncluded = joinNames(InstanceService.GetEncounters(probeHalls))
+        out.encounterTagFound = InstanceService.FindClientInstance("Probe Halls") == probeHalls
+            and 1 or 0
+        local rows, _, total = DungeonTrackerService.GetRows(probeHalls)
+        out.encounterTagTracker = joinNames(rows) .. "/" .. tostring(total)
+        local _, discoveryTotal = DiscoveryService.GetProgress(probeHalls)
+        out.encounterTagDiscoveryTotal = discoveryTotal
+
+        local toasts = { }
+        _G.AdventureGuideClassicEventToastManager = {
+            ShowEncounterDefeatedToast = function(_, name) toasts[#toasts + 1] = name end,
+        }
+        local instanceWas = _G.AGC_TEST_INSTANCE
+        _G.AGC_TEST_INSTANCE = { name = "Probe Halls", type = "party" }
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        -- By encounter ID, as Forever reports a kill: one ENCOUNTER_END per boss.
+        _G.__FireEvent("ENCOUNTER_END", 99001, "Untagged", 1, 5, 1)
+        _G.__FireEvent("ENCOUNTER_END", 99002, "Forever Only", 1, 5, 1)
+        _G.__FireEvent("ENCOUNTER_END", 99003, "Not Forever", 1, 5, 1)
+        out.encounterTagKilledById = defeatedNames()
+        local run = DungeonTrackerService.GetRun("Probe Halls")
+        out.encounterTagRunEnded = (run and run.endedAt) and 1 or 0
+        out.encounterTagProgress = (ProgressService.IsDefeated("Probe Halls", probeHalls[1]) and "U" or "")
+            .. (ProgressService.IsDefeated("Probe Halls", probeHalls[2]) and "F" or "")
+            .. (ProgressService.IsDefeated("Probe Halls", probeHalls[3]) and "N" or "")
+        _G.AGC_ResetInstance("Probe Halls")
+
+        -- By name, through the same lookup and through the bare marking path.
+        for _, name in ipairs({ "Untagged", "Forever Only", "Not Forever" }) do
+            pcall(_G.AGC_SimulateKill, "Probe Halls", name)
+        end
+        out.encounterTagKilledByName = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+        for _, name in ipairs({ "Untagged", "Forever Only", "Not Forever" }) do
+            pcall(_G.AGC_MarkDefeated, "Probe Halls", name)
+        end
+        out.encounterTagMarked = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+        pcall(_G.AGC_MarkInstanceDefeated, "Probe Halls")
+        out.encounterTagMarkedAll = defeatedNames()
+        _G.AGC_ResetInstance("Probe Halls")
+
+        -- 99100 drops from both tagged bosses; the one this client has is named.
+        WishlistService.AddItem(99100, "link", "Item", "Unknown", "Probe Halls")
+        WishlistService.RepairSources()
+        local entry = WishlistService.GetWishlist()[99100]
+        out.encounterTagWishlistBoss = entry and entry.sourceBoss or "none"
+        WishlistService.RemoveItem(99100)
+
+        _G.AdventureGuideClassicEventToastManager = nil
+        _G.AGC_TEST_INSTANCE = instanceWas
+        ProgressService.ClearAll()
+        DungeonTrackerService.ClearRun(nil)
+
+        -- The same two tags on a loot entry.
+        local kept = { }
+        for _, id in ipairs(AdventureGuideNavigationService.GetEncounterLoot({ loot = {
+            { id = 1 }, { id = 2, filter = "forever" }, { id = 3, filter = "noforever" },
+        } }).loot) do
+            kept[#kept + 1] = tostring(id)
+        end
+        out.lootForeverTags = table.concat(kept, ",")
+    end
+
     return out
 
 """
@@ -2424,6 +2527,37 @@ TRACKER_EXPECTED = {
     "trackerKillSignalSingleMark": 1,
     "trackerKillSignalNotBulk": 1,
     "trackerKillSignalNotHydrate": 1,
+}
+
+# The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
+# Every consumer sees the untagged boss plus whichever tagged one the client has.
+ENCOUNTER_TAGS_NOT_FOREVER = {
+    "encounterTagIncluded": "Untagged,Not Forever",
+    "encounterTagFound": 1,
+    "encounterTagTracker": "Untagged,Not Forever/2",
+    "encounterTagDiscoveryTotal": 2,
+    "encounterTagKilledById": "Untagged,Not Forever",
+    "encounterTagRunEnded": 1,
+    "encounterTagProgress": "UN",
+    "encounterTagKilledByName": "Untagged,Not Forever",
+    "encounterTagMarked": "Untagged,Not Forever",
+    "encounterTagMarkedAll": "Untagged,Not Forever",
+    "encounterTagWishlistBoss": "Not Forever",
+    "lootForeverTags": "1,3",
+}
+ENCOUNTER_TAGS_FOREVER = {
+    "encounterTagIncluded": "Untagged,Forever Only",
+    "encounterTagFound": 1,
+    "encounterTagTracker": "Untagged,Forever Only/2",
+    "encounterTagDiscoveryTotal": 2,
+    "encounterTagKilledById": "Untagged,Forever Only",
+    "encounterTagRunEnded": 1,
+    "encounterTagProgress": "UF",
+    "encounterTagKilledByName": "Untagged,Forever Only",
+    "encounterTagMarked": "Untagged,Forever Only",
+    "encounterTagMarkedAll": "Untagged,Forever Only",
+    "encounterTagWishlistBoss": "Forever Only",
+    "lootForeverTags": "1,2",
 }
 
 # flavor, isForever, isClassicLine, isEraClient, isVanillaLoot, isSoD, combat log,
@@ -2556,6 +2690,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
     },
@@ -2686,6 +2821,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
     },
@@ -2816,6 +2952,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
         # Inside: the client's difficulty. Previewing: the journal's (normal then).
@@ -2965,6 +3102,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # Forever's filtered lists carry no raid to re-enter.
         "trackerFreshNotForRaid": -1,
@@ -3098,6 +3236,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # Forever's filtered lists carry no raid to re-enter.
         "trackerFreshNotForRaid": -1,

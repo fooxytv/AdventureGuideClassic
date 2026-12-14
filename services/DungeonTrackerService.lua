@@ -64,7 +64,7 @@ function DungeonTrackerService.GetRows(instance)
 	local rows = { }
 	local defeatedCount = 0
 	if not instance then return rows, 0, 0 end
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name then
 			local discovered = DiscoveryService.IsDiscovered(instance.name, encounter) and true or false
 			local defeated = encounter.defeated == 1
@@ -302,7 +302,7 @@ local function IsInstanceCleared(instanceName)
 	local instance = FindInstanceByName(instanceName)
 	if not instance then return false end
 	local any = false
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name and IsRequiredBoss(encounter) then
 			if encounter.defeated ~= 1 then return false end
 			any = true
@@ -420,7 +420,7 @@ end
 	and keeps its start.
 ]]
 local function AnyBossDefeated(instance)
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
 		if type(encounter) == "table" and encounter.name and encounter.defeated == 1 then
 			return true
 		end

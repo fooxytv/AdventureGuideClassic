@@ -109,7 +109,8 @@ claimant is `Spell` or `Ability` — claimed by *something* was not a strong eno
 
 - **An instance table *is* its array of encounters**, and also carries `name`. So
   `for _, encounter in ipairs(instance)` walks the bosses. There is no
-  `instance.encounters`.
+  `instance.encounters`. To walk only the bosses this client has, use
+  `InstanceService.GetEncounters(instance)` (see *Encounter tags*).
 - Loot categories on an encounter: `loot`, `sharedLoot`, `rareLoot`, `veryRareLoot`,
   `extremelyRareLoot`.
 - `AdventureGuideNavigationService.GetEncounterLoot([encounter])` returns **item IDs**
@@ -381,6 +382,7 @@ the same thing:
 | `classic` | Era and SoD, not TBC |
 | `tbc` | TBC only |
 | `forever` | Forever (1.60.x) only |
+| `noforever` | everywhere *except* Forever |
 | `exclusive` | legacy spelling of `sod` |
 | `restricted` | legacy: everywhere *except* SoD |
 
@@ -393,6 +395,29 @@ loot = {
     { id = 872, filter = "classic" },                      -- Era and SoD
     { id = 27448, filter = "tbc", difficulty = "heroic" },  -- TBC heroic only
 }
+```
+
+### Encounter tags
+
+A boss (an entry in an instance's array) may carry `filter` too, but **only `forever`
+and `noforever` are read** there: a boss only Forever has, and one Forever removed or
+merged. Any other value, or none, means the boss is on every client that shows the
+instance. Tag rather than delete: Era still needs the boss Forever dropped.
+
+`InstanceService.IsEncounterIncluded(encounter)` is the one decision, and
+`InstanceService.GetEncounters(instance)` is the filtered list. **Walk that, not
+`ipairs(instance)`**, anywhere a boss is shown, counted or detected: the journal list,
+loot, discovery, the tracker, kill detection, map markers, search, suggestions and the
+wishlist all do. The deliberate exceptions are the portrait studio, which needs every
+boss, and resets, where clearing a boss the client cannot see is harmless.
+
+```lua
+{
+    name = "Miner Johnson",
+    filter = "forever",          -- Forever only
+    encounterID = 1234,          -- illustrative; matched by ENCOUNTER_END / BOSS_KILL
+    loot = { { id = 273289, filter = "forever" } },
+},
 ```
 
 ### `side`, for the two faction-locked instances

@@ -82,10 +82,11 @@ end
 ]]
 function DiscoveryService.GetProgress(instance)
 	if not instance then return 0, 0 end
-	local total = #instance
+	local encounters = InstanceService.GetEncounters(instance)
+	local total = #encounters
 	if not DiscoveryService.IsEnabled() then return total, total end
 	local found = 0
-	for _, encounter in ipairs(instance) do
+	for _, encounter in ipairs(encounters) do
 		if ProgressService.HasSeen(instance.name, encounter) then
 			found = found + 1
 		end

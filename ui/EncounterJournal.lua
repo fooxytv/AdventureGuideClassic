@@ -154,7 +154,7 @@ function UI.ToggleEncounterJournal()
 end
 
 local function FindEncounter(instance, bossName)
-    for _, encounter in ipairs(instance) do
+    for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
         if encounter.name == bossName then return encounter end
     end
     return nil

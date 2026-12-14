@@ -84,7 +84,7 @@ function SearchService.SearchLoot(searchText, callback)
 
 	local function SearchInstanceLoot(instanceList, isRaid)
 		for _, inst in ipairs(instanceList) do
-			for i, encounter in ipairs(inst) do
+			for i, encounter in ipairs(InstanceService.GetEncounters(inst)) do
 				if type(encounter) == "table" and encounter.name then
 					local lootTables = {
 						encounter.loot,

@@ -310,7 +310,7 @@ function component.ShowSelectedView()
 		component.SelectOverview()
 	end
 
-	if selectedTab == lootTab and (encounter or (instance and #instance > 0)) then
+	if selectedTab == lootTab and (encounter or #InstanceService.GetEncounters(instance) > 0) then
 		components.Loot.Show()
 	elseif selectedTab == questTab and not encounter
 			and instance and QuestService.HasQuests(instance.name) then

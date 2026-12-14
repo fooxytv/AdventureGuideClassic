@@ -158,6 +158,13 @@ function AdventureGuideNavigationService.GetEncounterLoot(forEncounter, forInsta
 				end
 				return false
 			end
+		elseif filterType == "noforever" then
+			if isForever then
+				if AdventureGuideClassic_DebugEvents then
+					print("  -> FILTERED: not-on-Forever item on Forever")
+				end
+				return false
+			end
 		end
 		if isTBC and filterType == "tbc" then
 			if itemDifficulty == "both" then
