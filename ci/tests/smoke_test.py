@@ -690,6 +690,20 @@ PROBE = """
         one dungeon holding them is filtered out. Demanding both would have left SoD
         with no boss to test rather than a weaker test.
     ]]
+    --[[
+        The bosses this client shows for an instance, in journal order. An instance
+        table also holds bosses tagged for another client (The Deadmines carries
+        Forever's Sneed and Miner Johnson), so indexing or counting the table itself
+        reaches bosses the player never sees. Probes go through this instead.
+    ]]
+    local function Bosses(instance)
+        local list = { }
+        for _, encounter in ipairs(InstanceService.GetEncounters(instance)) do
+            if type(encounter) == "table" and encounter.name then list[#list + 1] = encounter end
+        end
+        return list
+    end
+
     local function measure(whichInstance, target)
         AdventureGuideNavigationService.SetInstance(whichInstance)
         AdventureGuideNavigationService.SetEncounter(target)
@@ -708,14 +722,15 @@ PROBE = """
         for _, candidate in ipairs(InstanceService.GetDungeons()) do
             -- Two bosses at least, so "revealing one does not reveal its
             -- neighbour" has a neighbour to check.
-            if #candidate >= 2 then
-                for index, target in ipairs(candidate) do
+            local bosses = Bosses(candidate)
+            if #bosses >= 2 then
+                for index, target in ipairs(bosses) do
                     local loot, abilities = measure(candidate, target)
                     local enough = wantBoth and (loot > 0 and abilities > 0)
                         or (not wantBoth and loot + abilities > 0)
                     if enough then
                         discInstance, discFirst = candidate, target
-                        discSecond = candidate[index == 1 and 2 or 1]
+                        discSecond = bosses[index == 1 and 2 or 1]
                         break
                     end
                 end
@@ -759,7 +774,7 @@ PROBE = """
         -- instance the search landed on happens to have.
         local found, total = DiscoveryService.GetProgress(discInstance)
         out.discoveryProgressCountsOne =
-            (found == 1 and total == #discInstance) and 1 or 0
+            (found == 1 and total == #Bosses(discInstance)) and 1 or 0
 
         --[[
             Resetting the instance makes its bosses alive again; it does not make the
@@ -783,7 +798,10 @@ PROBE = """
         journal order, and the change notification the frame redraws on.
 
         The Deadmines is used on every client: it is tagged "all", so every filtered
-        list carries it, and its seven bosses are the same everywhere. Defeats go
+        list carries it. It shows seven bosses on Era, SoD and BCC and nine on
+        Forever, which adds Sneed and Miner Johnson, so the probes below count
+        Bosses(deadmines) rather than a fixed seven; trackerTotal pins the number
+        per client. Defeats go
         through AGC_MarkDefeated and AGC_ResetInstance, which reach the same
         EncounterObjectives functions a real kill and a real reset do -- those are the
         hook points the notification has to fire from.
@@ -811,9 +829,10 @@ PROBE = """
             local rows, defeatedCount, total = DungeonTrackerService.GetRows(current)
             out.trackerTotal = total
             out.trackerDefeated = defeatedCount
-            local inOrder = #rows == total and total > 0
+            local shown = Bosses(current)
+            local inOrder = #rows == total and total > 0 and total == #shown
             for i, row in ipairs(rows) do
-                if row.encounter ~= current[i] or row.name ~= current[i].name then
+                if row.encounter ~= shown[i] or row.name ~= shown[i].name then
                     inOrder = false
                 end
             end
@@ -1295,11 +1314,13 @@ PROBE = """
         _G.AGC_ResetInstance("The Deadmines")
         _G.AGC_MarkInstanceDefeated("The Deadmines")
         local _, bulkDefeated = DungeonTrackerService.GetRows(deadmines)
-        out.trackerKillSignalNotBulk = (bulkDefeated == 7 and killId() == id0 + 2) and 1 or 0
+        out.trackerKillSignalNotBulk = (bulkDefeated == #Bosses(deadmines)
+            and killId() == id0 + 2) and 1 or 0
         for _, encounter in ipairs(deadmines) do encounter.defeated = 0 end
         ProgressService.Hydrate()
         local _, hydrated = DungeonTrackerService.GetRows(deadmines)
-        out.trackerKillSignalNotHydrate = (hydrated == 7 and killId() == id0 + 2) and 1 or 0
+        out.trackerKillSignalNotHydrate = (hydrated == #Bosses(deadmines)
+            and killId() == id0 + 2) and 1 or 0
         _G.AGC_ResetAllEncounters()
 
         SavedVariables = savedWas
@@ -1321,6 +1342,11 @@ PROBE = """
         local OUTSIDE = { name = "Elwynn Forest", type = "none" }
         local DM = { name = "The Deadmines", type = "party" }
         local deadmines = InstanceService.FindFilteredInstance("The Deadmines")
+        -- ticks() walks the whole table, so a boss hidden on this client that got
+        -- ticked anyway would make the count overshoot the shown bosses.
+        local shownBosses = Bosses(deadmines)
+        local DM_BOSSES = #shownBosses
+        local lastBoss = shownBosses[DM_BOSSES]
         local function go(where, initialLogin, reloading)
             _G.AGC_TEST_INSTANCE = where
             _G.__FireEvent("PLAYER_ENTERING_WORLD", initialLogin or false, reloading or false)
@@ -1353,7 +1379,7 @@ PROBE = """
         pull(10000)
         clearAll(deadmines, 10100)
         local run = DungeonTrackerService.GetRun(deadmines)
-        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == 7
+        local setUp = run and run.endedAt == 10100 and ticks(deadmines) == DM_BOSSES
         go(OUTSIDE)
         go(DM)
         local kill = DungeonTrackerService.GetLastKill()
@@ -1385,7 +1411,7 @@ PROBE = """
         go(DM, false, true)
         pull(21000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotOnReload = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotOnReload = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 20000 and run.endedAt == 20100) and 1 or 0
 
         -- Logging in inside one is.
@@ -1413,35 +1439,35 @@ PROBE = """
         pull(24000)
         DungeonTrackerService.SetPreviewInstance(nil)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotInPreview = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotInPreview = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
         go(OUTSIDE)
 
         -- An ended run with a boss no longer ticked is not a full clear.
-        deadmines[7].defeated = 0
+        lastBoss.defeated = 0
         go(DM)
         pull(25000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == 6 and run
+        out.trackerFreshNeedsEveryTick = (ticks(deadmines) == DM_BOSSES - 1 and run
             and run.startedAt == 22000 and run.endedAt == 23100) and 1 or 0
         go(OUTSIDE)
 
         -- Every boss ticked but the run still live, or no run at all: left alone.
-        deadmines[7].defeated = 1
+        lastBoss.defeated = 1
         DungeonTrackerService.ClearRun(nil)
         _G.AGC_TEST_NOW = 26000
         DungeonTrackerService.StartRun(deadmines)
         go(DM)
         pull(26100)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotForLiveRun = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotForLiveRun = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 26000 and run.endedAt == nil) and 1 or 0
         go(OUTSIDE)
         DungeonTrackerService.ClearRun(nil)
         go(DM)
         pull(27000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotWithoutRun = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotWithoutRun = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 27000) and 1 or 0
         go(OUTSIDE)
 
@@ -1486,7 +1512,7 @@ PROBE = """
         go(DM_AS_RAID)
         pull(41000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotForRaidType = (ticks(deadmines) == 7 and run
+        out.trackerFreshNotForRaidType = (ticks(deadmines) == DM_BOSSES and run
             and run.startedAt == 40000 and run.endedAt == 40100) and 1 or 0
         go(OUTSIDE)
 
@@ -1538,17 +1564,29 @@ PROBE = """
         ProgressService.ClearAll()
 
         --[[
-            A rare spawn is not required: Cookie made "Rare Elite", the six others
-            down ends the run, and re-entering then counts as a full clear.
+            A rare spawn is not required: Cookie made "Rare Elite", every other boss
+            down ends the run, and re-entering then counts as a full clear. By name,
+            not by index: the table also holds bosses another client shows.
         ]]
-        local cookie = deadmines[7]
+        local cookie
+        local others = { }
+        for _, encounter in ipairs(Bosses(deadmines)) do
+            if encounter.name == "Cookie" then
+                cookie = encounter
+            else
+                others[#others + 1] = encounter.name
+            end
+        end
+        local function downOthers()
+            for _, name in ipairs(others) do _G.AGC_MarkDefeated("The Deadmines", name) end
+        end
         local cookieClass = cookie.classification
         cookie.classification = "Rare Elite"
         fresh()
         go(DM)
         pull(50000)
         _G.AGC_TEST_NOW = 50100
-        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        downOthers()
         local run = DungeonTrackerService.GetRun(deadmines)
         out.trackerRunEndsWithoutRares = (cookie.defeated ~= 1 and run
             and run.endedAt == 50100) and 1 or 0
@@ -1563,7 +1601,7 @@ PROBE = """
         go(DM)
         pull(52000)
         _G.AGC_TEST_NOW = 52100
-        for i = 1, 6 do _G.AGC_MarkDefeated("The Deadmines", deadmines[i].name) end
+        downOthers()
         run = DungeonTrackerService.GetRun(deadmines)
         local unclassifiedRequired = run and run.endedAt == nil
         cookie.classification = "rare elite"
@@ -1640,7 +1678,7 @@ PROBE = """
         _G.AGC_TEST_DEAD = false
         pull(150000)
         run = DungeonTrackerService.GetRun(deadmines)
-        out.trackerFreshNotOnCorpseRun = (ticks() == 7 and run and run.startedAt == 130000
+        out.trackerFreshNotOnCorpseRun = (ticks() == #Bosses(deadmines) and run and run.startedAt == 130000
             and runAfterGhost and runAfterGhost.startedAt == 130000) and 1 or 0
         go(OUTSIDE)
         -- A long partial run, died, ran back: still the same clock.
@@ -3142,6 +3180,9 @@ EXPECTED = {
         **TRACKER_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
+        # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
+        "trackerTotal": 9,
+        "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
     },
     # Older Forever, reporting WOW_PROJECT_MAINLINE. A fix must satisfy both.
@@ -3275,6 +3316,9 @@ EXPECTED = {
         **TRACKER_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
+        # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
+        "trackerTotal": 9,
+        "trackerRunSplitCount": 9,
         "trackerWishlistFiltered": "872",
     },
 }
