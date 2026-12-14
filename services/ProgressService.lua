@@ -180,6 +180,7 @@ function ProgressService.Hydrate()
 	if not Load() then return false end
 	local count = 0
 	for _, instance in ipairs(InstanceService.GetAllInstances()) do
+		-- Unfiltered on purpose: stored defeats apply to every boss; a hidden one is never shown or counted.
 		for _, encounter in ipairs(instance) do
 			if ProgressService.IsDefeated(instance.name, encounter) then
 				encounter.defeated = 1

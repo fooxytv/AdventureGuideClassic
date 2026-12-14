@@ -52,7 +52,7 @@ end
 
 --[[
 	Whether this client has the boss. An encounter may carry a client tag under
-	`filter` (or `seasonFilter`, as loot does): "forever" for a boss only Forever
+	`filter` or `seasonFilter`, read in the same order as loot: "forever" for a boss only Forever
 	has, "noforever" for one Forever removed or merged. Anything else, untagged
 	included, is on every client that has the instance, which is every encounter
 	written before the tags existed.
@@ -63,7 +63,7 @@ end
 ]]
 function InstanceService.IsEncounterIncluded(encounter)
 	if type(encounter) ~= "table" then return false end
-	local filterType = encounter.filter or encounter.seasonFilter
+	local filterType = encounter.seasonFilter or encounter.filter
 	if filterType == "forever" then
 		return Compat.isForever
 	elseif filterType == "noforever" then
