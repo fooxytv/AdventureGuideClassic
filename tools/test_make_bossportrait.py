@@ -1053,8 +1053,9 @@ class PlaceholderBossesTest(unittest.TestCase):
         self.assertEqual(found, ["Tidemistress Ca'zass", "Bare Boss"])
 
 
-def saved_variables(bosses):
-    """A SavedVariables file logging a magenta and a green shot per (id, boss)."""
+def saved_variables(bosses, guide_picks=None):
+    """A SavedVariables file logging a magenta and a green shot per (id, boss),
+    and the in-game guide picks {encounterID: fileID}, if any."""
     rows, seq = [], 0
     for encounter_id, boss in bosses:
         for backdrop in ("magenta", "green"):
@@ -1064,8 +1065,10 @@ def saved_variables(bosses):
                         '\t\t\t["instance"] = "Maw of Souls",\n\t\t\t["display"] = 1,\n'
                         '\t\t\t["backdrop"] = "%s",\n\t\t\t["ok"] = true,\n\t\t},\n'
                         % (seq, seq, encounter_id, boss, backdrop))
-    return ('AdventureGuideClassic_Account = {\n\t["PortraitShots"] = {\n%s\t},\n}\n'
-            % "".join(rows))
+    picks = "".join('\t\t[%d] = %d,\n' % item for item in (guide_picks or {}).items())
+    picks = '\t["PortraitGuidePicks"] = {\n%s\t},\n' % picks if guide_picks is not None else ""
+    return ('AdventureGuideClassic_Account = {\n\t["PortraitShots"] = {\n%s\t},\n%s}\n'
+            % ("".join(rows), picks))
 
 
 class AutoTest(unittest.TestCase):
@@ -1086,10 +1089,10 @@ class AutoTest(unittest.TestCase):
         with open(self.data_file, "w", newline="", encoding="utf-8") as fh:
             fh.write(DATA)
 
-    def shoot(self, bosses, creature=True, image=None):
+    def shoot(self, bosses, creature=True, image=None, guide_picks=None):
         """Write the log and a magenta and a green screenshot for each boss."""
         with open(self.sv, "w", encoding="utf-8") as fh:
-            fh.write(saved_variables(bosses))
+            fh.write(saved_variables(bosses, guide_picks))
         shot = image if image is not None else figure()
         seq = 0
         for _ in bosses:
@@ -1102,12 +1105,15 @@ class AutoTest(unittest.TestCase):
                                            "WoWScrnShot_120626_2130%02d.tga" % seq))
 
     def auto(self, bosses=((3410, "Tidemistress Ca'zass"),), picks=None, creature=True,
-             image=None, guides=None):
-        """`guides` is (guides_dir, guides_path) to pass run_auto, or None."""
-        self.shoot(bosses, creature, image)
+             image=None, guides=None, guide_picks=None):
+        """`guides` is (guides_dir, guides_path[, catalog_path]) to pass run_auto,
+        or None; `guide_picks` the in-game picks the SavedVariables file holds."""
+        self.shoot(bosses, creature, image, guide_picks)
         extra = {}
         if guides:
             extra = {"guides_dir": guides[0], "guides_path": guides[1]}
+            if len(guides) > 2:
+                extra["catalog_path"] = guides[2]
         sheet = mb.run_auto(self.shots, self.sv, picks or {}, self.work, **extra)
         with open(os.path.join(self.work, "manifest.json"), encoding="utf-8") as fh:
             return sheet, json.load(fh)
@@ -1474,7 +1480,7 @@ class AutoTest(unittest.TestCase):
         self.assertEqual(mb.choose(results, None, like_first=False), "medium")
         only_like = {mb.LIKE: [], "medium": ["top"], "tight": ["top"], "loose": ["top"]}
         self.assertEqual(mb.choose(only_like, None, like_first=False), mb.LIKE)
-        for match in ("display", "skin", "model", "name"):
+        for match in ("display", "skin", "model", "name", "pick"):
             self.assertTrue(mb.like_trusted({"match": match}), match)
         for match in ("race", "family", None):
             self.assertFalse(mb.like_trusted({"match": match}), match)
@@ -1530,6 +1536,77 @@ class AutoTest(unittest.TestCase):
                                        "(like)"])
         self.assertEqual(self.read_picks()[0]["variant"], mb.LIKE)
 
+    # In-game picks: SavedVariables.PortraitGuidePicks = { [encounterID] = fileID },
+    # a catalog file id each; the catalog says which portrait that is.
+
+    def picked(self, picks, generated=None, catalog=None, image=True, **kwargs):
+        folder, path = self.guides(generated)
+        cat = os.path.join(os.path.dirname(path), "PortraitGuideCatalog.lua")
+        with open(cat, "w", newline="", encoding="utf-8") as fh:
+            fh.write(CATALOG_LUA if catalog is None else catalog)
+        if image:
+            guide_from(figure(), figure_crop(500)).save(
+                os.path.join(folder, "UI-EJ-BOSS-Rotgrip.png"))
+        return self.auto(guides=(folder, path, cat), guide_picks=picks, **kwargs)
+
+    def test_a_pick_overrides_the_generated_guide_and_is_trusted(self):
+        # the generated guide is a family match, framing at best; the pick wins
+        # and, being the maintainer's, is picked first
+        text = GUIDES_LUA.replace('match = "model"', 'match = "family"')
+        _, manifest = self.picked({3410: 607761}, generated=text)
+        entry = manifest["bosses"][0]
+        self.assertEqual(entry["guide"]["boss"], "Rotgrip")
+        self.assertEqual(entry["guide"]["match"], "pick")
+        self.assertEqual(entry["guide"]["image"], "UI-EJ-BOSS-Rotgrip.png")
+        self.assertEqual(entry["pick"], mb.LIKE)
+
+    def test_a_pick_works_for_a_boss_with_no_generated_guide(self):
+        none = GUIDES_LUA.replace("[3410]", "[9999]")
+        _, manifest = self.picked({3410: 607761}, generated=none)
+        entry = manifest["bosses"][0]
+        self.assertEqual(entry["guide"]["file"], 607761)
+        self.assertIn(mb.LIKE, entry["candidates"])
+
+    def test_a_pick_for_another_boss_changes_nothing(self):
+        _, manifest = self.picked({9999: 607761})
+        self.assertEqual(manifest["bosses"][0]["guide"]["boss"], "Ancient Stone Keeper")
+
+    def test_a_pick_whose_portrait_is_missing_is_reported_not_fatal(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.picked({3410: 607761}, image=False)
+        entry = manifest["bosses"][0]
+        self.assertIsNone(entry["guide"]["image"])
+        self.assertEqual(sorted(entry["candidates"]), sorted(mb.VARIANTS))
+        self.assertIn("UI-EJ-BOSS-Rotgrip not in", drawn[0][0])
+
+    def test_a_pick_not_in_the_catalog_is_reported_and_the_generated_guide_stands(self):
+        drawn = []
+        with mock.patch.object(mb, "draw_sheet", lambda rows, path: drawn.extend(rows)):
+            _, manifest = self.picked({3410: 12345})
+        self.assertEqual(manifest["bosses"][0]["guide"]["boss"], "Ancient Stone Keeper")
+        self.assertIn("pick 12345 not in the catalog", drawn[0][0])
+
+    def test_picks_are_read_from_the_saved_variables(self):
+        self.shoot(((3410, "A"),), guide_picks={3410: 607761, 3412: 5})
+        self.assertEqual(mb.read_portrait_guide_picks(self.sv), {3410: 607761, 3412: 5})
+        self.shoot(((3410, "A"),))
+        self.assertEqual(mb.read_portrait_guide_picks(self.sv), {})
+        self.shoot(((3410, "A"),), guide_picks={})
+        self.assertEqual(mb.read_portrait_guide_picks(self.sv), {})
+
+    def test_the_catalog_is_read_by_file_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "PortraitGuideCatalog.lua")
+            with open(path, "w", newline="", encoding="utf-8") as fh:
+                fh.write(CATALOG_LUA)
+            self.assertEqual(mb.read_portrait_catalog(path),
+                             {607761: {"file": 607761, "name": "UI-EJ-BOSS-Rotgrip",
+                                       "boss": "Rotgrip"},
+                              607805: {"file": 607805, "name": "UI-EJ-BOSS-Verdan the Everliving",
+                                       "boss": "Verdan the Everliving"}})
+        self.assertEqual(mb.read_portrait_catalog("/nonexistent/x.lua"), {})
+
     def test_picking_like_without_a_guide_refuses(self):
         with self.assertRaises(SystemExit) as caught:
             self.auto(picks={"Tidemistress Ca'zass": mb.LIKE})
@@ -1551,6 +1628,16 @@ GUIDES_LUA = (
     '-- Tidemistress Ca\'zass (Maw of Souls)\n'
     '\t[3412] = { file = 1, boss = "Skycap\'n \\"Kragg\\"", name = "UI-EJ-BOSS-Skycapn Kragg", '
     'match = "skin" }, -- Bjork (Scarlet Monastery)\n'
+    '}\n').replace("\n", "\r\n")
+
+
+CATALOG_LUA = (
+    'select(2, ...).SetupGlobalFacade()\n'
+    '\n'
+    'PortraitGuideCatalog = {\n'
+    '\t{ file = 607761, name = "UI-EJ-BOSS-Rotgrip", boss = "Rotgrip" },\n'
+    '\t{ file = 607805, name = "UI-EJ-BOSS-Verdan the Everliving", '
+    'boss = "Verdan the Everliving" },\n'
     '}\n').replace("\n", "\r\n")
 
 
