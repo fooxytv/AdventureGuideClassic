@@ -53,7 +53,6 @@ SKIP = (
     "SlashCommands.lua",
     "Bindings.lua",
     "Main.lua",
-    "Probe.lua",
 )
 
 failures = []
@@ -3262,6 +3261,1653 @@ PROBE = """
         CreateFrame = createFrameWas
     end
 
+    --[[
+        The level cap, which "at the cap" means everywhere on the Suggested Content
+        page. The client's answer on the Classic line, the flavour's on Forever (whose
+        mainline-derived answer is unverified) and when pretending; the flavour's too
+        when the client has no API.
+    ]]
+    do
+        local apiWas = _G.GetMaxPlayerLevel
+        local parts = { tostring(Compat.GetMaxPlayerLevel()) }
+        _G.GetMaxPlayerLevel = function() return 62 end
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        _G.GetMaxPlayerLevel = nil
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        _G.GetMaxPlayerLevel = apiWas
+        Compat.SetPretend("tbc")
+        parts[#parts + 1] = tostring(Compat.GetMaxPlayerLevel())
+        Compat.ClearPretend()
+        out.maxPlayerLevel = table.concat(parts, ",")
+    end
+
+    --[[
+        Upgrades for you. The stub's item table is filled for this block and
+        emptied after it, so every assertion before it ran against a client that
+        knows no items -- which is also the page as it was before upgrades existed.
+    ]]
+    do
+        local ITEMS, EQUIPPED = _G.AGC_TEST_ITEMS, _G.AGC_TEST_EQUIPPED
+        local classWas, levelWas = _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL
+        local CLOTH, LEATHER, MAIL, PLATE, SHIELD = 1, 2, 3, 4, 6
+        local LIBRAM, TOTEM = 7, 9
+        local AXE2H, MACE1H, SWORD1H, SWORD2H, STAFF, DAGGER, WAND = 1, 4, 7, 8, 10, 15, 19
+        local function reset()
+            for key in pairs(ITEMS) do ITEMS[key] = nil end
+            for key in pairs(EQUIPPED) do EQUIPPED[key] = nil end
+            UpgradeService.Invalidate()
+        end
+        local function armour(id, equipLoc, subclass, ilvl, extra)
+            ITEMS[id] = { equipLoc = equipLoc, classID = 4, subclassID = subclass,
+                ilvl = ilvl or 30, minLevel = 1 }
+            for key, value in pairs(extra or {}) do ITEMS[id][key] = value end
+            return id
+        end
+        local function weapon(id, equipLoc, subclass, ilvl)
+            ITEMS[id] = { equipLoc = equipLoc, classID = 2, subclassID = subclass,
+                ilvl = ilvl or 30, minLevel = 1 }
+            return id
+        end
+        local function verdict(id)
+            UpgradeService.Invalidate()
+            return UpgradeService.IsUpgrade(id) and 1 or 0
+        end
+        local function as(class, level)
+            _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL = class, level
+            UpgradeService.Invalidate()
+        end
+
+        -- Compat.GetItemLevel and Compat.GetEquipLoc through each path in turn,
+        -- then none: nil, never an error.
+        do
+            reset()
+            armour(990001, "INVTYPE_CHEST", PLATE, 44)
+            local problems = {}
+            local function levelIs(label, want)
+                local got = Compat.GetItemLevel(990001)
+                if got ~= want then
+                    problems[#problems + 1] = label .. "=" .. tostring(got) .. " want " .. tostring(want)
+                end
+            end
+            local function locIs(label, want)
+                local got = Compat.GetEquipLoc(990001)
+                if got ~= want then
+                    problems[#problems + 1] = label .. "=" .. tostring(got) .. " want " .. tostring(want)
+                end
+            end
+            levelIs("native", 44)
+            locIs("native", "INVTYPE_CHEST")
+            local _, nativeClass, nativeSub = Compat.GetEquipLoc(990001)
+            if nativeClass ~= 4 or nativeSub ~= PLATE then problems[#problems + 1] = "nativeClass" end
+            if Compat.GetItemLevel(nil) ~= nil then problems[#problems + 1] = "nilId" end
+            if Compat.GetItemLevel(424242) ~= nil then problems[#problems + 1] = "unknownId" end
+            ITEMS[990001].uncached = true
+            levelIs("uncached", nil)
+            locIs("uncachedStatic", "INVTYPE_CHEST")
+            ITEMS[990001].uncached = nil
+
+            local saved = { C_Item = _G.C_Item, GetItemInfo = _G.GetItemInfo,
+                GetItemInfoInstant = _G.GetItemInfoInstant,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo }
+            local function only(fields, globals)
+                _G.C_Item = fields
+                _G.GetItemInfo = globals.GetItemInfo
+                _G.GetItemInfoInstant = globals.GetItemInfoInstant
+                _G.GetDetailedItemLevelInfo = globals.GetDetailedItemLevelInfo
+            end
+            local function ret(n) return function() return n, false, n end end
+            local function info(n) return function() return "x", "l", 1, n end end
+            only({ GetDetailedItemLevelInfo = ret(71) }, {})
+            levelIs("C_Item.GetDetailedItemLevelInfo", 71)
+            only({}, { GetDetailedItemLevelInfo = ret(72) })
+            levelIs("GetDetailedItemLevelInfo", 72)
+            only({ GetItemInfo = info(73) }, {})
+            levelIs("C_Item.GetItemInfo", 73)
+            only({}, { GetItemInfo = info(74) })
+            levelIs("GetItemInfo", 74)
+            only({}, {})
+            levelIs("none", nil)
+            local function instant() return 990001, "A", "B", "INVTYPE_HEAD", 1, 4, 1 end
+            only({ GetItemInfoInstant = instant }, {})
+            locIs("C_Item.GetItemInfoInstant", "INVTYPE_HEAD")
+            only({}, { GetItemInfoInstant = instant })
+            locIs("GetItemInfoInstant", "INVTYPE_HEAD")
+            only({}, {})
+            locIs("none", nil)
+            only(saved.C_Item, saved)
+            out.upgradeCompatProblems = table.concat(problems, "; ")
+        end
+
+        -- What each class can take, nothing equipped, so only the equip rule speaks.
+        do
+            reset()
+            local plateChest = armour(990101, "INVTYPE_CHEST", PLATE)
+            local mailChest = armour(990102, "INVTYPE_CHEST", MAIL)
+            local clothChest = armour(990103, "INVTYPE_CHEST", CLOTH)
+            local leatherChest = armour(990104, "INVTYPE_CHEST", LEATHER)
+            local clothCloak = armour(990105, "INVTYPE_CLOAK", CLOTH)
+            local shield = armour(990106, "INVTYPE_SHIELD", SHIELD)
+            local libram = armour(990107, "INVTYPE_RELIC", LIBRAM)
+            local totem = armour(990108, "INVTYPE_RELIC", TOTEM)
+            local sword2h = weapon(990109, "INVTYPE_2HWEAPON", SWORD2H)
+            local wand = weapon(990110, "INVTYPE_RANGEDRIGHT", WAND)
+            local staff = weapon(990111, "INVTYPE_2HWEAPON", STAFF)
+            local mace1h = weapon(990112, "INVTYPE_WEAPON", MACE1H)
+            local offDagger = weapon(990113, "INVTYPE_WEAPONOFFHAND", DAGGER)
+            local axe2h = weapon(990114, "INVTYPE_2HWEAPON", AXE2H)
+            local shirt = armour(990115, "INVTYPE_BODY", 0)
+            local function row(label, ids)
+                local parts = {}
+                for _, pair in ipairs(ids) do
+                    parts[#parts + 1] = pair[1] .. "=" .. verdict(pair[2])
+                end
+                return label .. ":" .. table.concat(parts, ",")
+            end
+            local rows = {}
+            as("WARRIOR", 60)
+            rows[#rows + 1] = row("W60", { { "plate", plateChest }, { "mail", mailChest },
+                { "cloth", clothChest }, { "cloak", clothCloak }, { "shield", shield },
+                { "2h", sword2h }, { "wand", wand }, { "shirt", shirt } })
+            as("WARRIOR", 30)
+            rows[#rows + 1] = row("W30", { { "plate", plateChest }, { "mail", mailChest } })
+            as("MAGE", 60)
+            rows[#rows + 1] = row("M60", { { "cloth", clothChest }, { "leather", leatherChest },
+                { "staff", staff }, { "mace", mace1h }, { "shield", shield }, { "wand", wand } })
+            as("PALADIN", 60)
+            rows[#rows + 1] = row("P60", { { "libram", libram }, { "totem", totem },
+                { "staff", staff } })
+            as("ROGUE", 60)
+            rows[#rows + 1] = row("R60", { { "leather", leatherChest }, { "offhand", offDagger },
+                { "axe2h", axe2h } })
+            as("PRIEST", 60)
+            rows[#rows + 1] = row("Pr60", { { "offhand", offDagger } })
+            out.upgradeEquipRules = table.concat(rows, " ")
+        end
+
+        --[[
+            Druids gained polearms in Wrath (3.0). Every client this stub plays is
+            before that, so a polearm is neither usable by a Druid, nor shown by the
+            Druid class filter, nor an upgrade; staves and maces still are all three.
+            A Wrath-or-later flavour keeps polearms, through Compat.
+        ]]
+        do
+            reset()
+            local POLEARM, MACE2H = 6, 5
+            local polearm = weapon(990120, "INVTYPE_2HWEAPON", POLEARM, 50)
+            local staffD = weapon(990121, "INVTYPE_2HWEAPON", STAFF, 50)
+            local maceD = weapon(990122, "INVTYPE_2HWEAPON", MACE2H, 50)
+            as("DRUID", 60)
+            local function row(id, subclass)
+                local item = { itemId = id, classID = 2, subclassID = subclass,
+                    equipLoc = "INVTYPE_2HWEAPON" }
+                local usable = LootFilterService.IsUsableByPlayer(item, "DRUID", 60) and 1 or 0
+                LootFilterService.SetClassFilter("DRUID")
+                local shown = LootFilterService.PassesFilter(item) and 1 or 0
+                LootFilterService.ClearFilters()
+                return usable .. shown .. verdict(id)
+            end
+            local flavorWas = Compat.flavor
+            local parts = { row(polearm, POLEARM), row(staffD, STAFF), row(maceD, MACE2H) }
+            Compat.flavor = "wrath"
+            parts[#parts + 1] = "wrath:" .. (Compat.DruidsUsePolearms() and 1 or 0)
+            Compat.flavor = flavorWas
+            out.druidPolearms = table.concat(parts, ",")
+        end
+
+        -- Item level against what is worn: higher counts, equal does not; rings and
+        -- trinkets against the lower of the pair; an empty slot is beaten by anything.
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[5] = armour(990201, "INVTYPE_CHEST", PLATE, 50)
+            local same = armour(990202, "INVTYPE_CHEST", PLATE, 50)
+            local better = armour(990203, "INVTYPE_CHEST", PLATE, 51)
+            EQUIPPED[11] = armour(990204, "INVTYPE_FINGER", 0, 60)
+            EQUIPPED[12] = armour(990205, "INVTYPE_FINGER", 0, 40)
+            local midRing = armour(990206, "INVTYPE_FINGER", 0, 50)
+            local lowRing = armour(990207, "INVTYPE_FINGER", 0, 39)
+            EQUIPPED[13] = armour(990208, "INVTYPE_TRINKET", 0, 60)
+            local trinket = armour(990209, "INVTYPE_TRINKET", 0, 10)
+            local tooHigh = armour(990210, "INVTYPE_HEAD", PLATE, 70, { minLevel = 61 })
+            out.upgradeItemLevel = table.concat({
+                verdict(same), verdict(better), verdict(midRing), verdict(lowRing),
+                verdict(trinket), verdict(tooHigh),
+            }, ",")
+        end
+
+        --[[
+            Something already worn is never its own upgrade. Hand of Justice at 58
+            in one trinket slot and a 40 in the other: the lower of the pair is 40,
+            so without the rule Hand of Justice beats it. Likewise a worn ring, a
+            worn chest piece, and a wishlist item already marked obtained. A second
+            copy-level trinket that is not worn still counts, so the rule is about
+            the item, not the level.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            as("WARRIOR", 60)
+            EQUIPPED[13] = armour(990220, "INVTYPE_TRINKET", 0, 58)
+            EQUIPPED[14] = armour(990221, "INVTYPE_TRINKET", 0, 40)
+            EQUIPPED[11] = armour(990222, "INVTYPE_FINGER", 0, 55)
+            EQUIPPED[5] = armour(990223, "INVTYPE_CHEST", PLATE, 50)
+            local otherTrinket = armour(990224, "INVTYPE_TRINKET", 0, 58)
+            local obtained = armour(990225, "INVTYPE_NECK", 0, 50)
+            WishlistService.AddItem(obtained, "link", "Item", "Boss", "Somewhere")
+            WishlistService.IsOnWishlist(obtained).obtainedDate = 1
+            out.upgradeSkipsWorn = table.concat({
+                verdict(990220), verdict(990222), verdict(990223), verdict(obtained),
+                verdict(otherTrinket),
+            }, ",")
+            WishlistService.ClearAll()
+        end
+
+        -- Weapons: a two-hander must beat both hands it replaces, a one-hander does
+        -- not count against a worn two-hander, a dual wielder's one-hander is held
+        -- against the weaker hand, and a caster's against the main hand alone.
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[16] = weapon(990301, "INVTYPE_2HWEAPON", SWORD2H, 50)
+            local oneHand = weapon(990302, "INVTYPE_WEAPON", SWORD1H, 60)
+            local twoHand = weapon(990303, "INVTYPE_2HWEAPON", AXE2H, 55)
+            local shieldUp = armour(990304, "INVTYPE_SHIELD", SHIELD, 70)
+            local v1 = { verdict(oneHand), verdict(twoHand), verdict(shieldUp) }
+            EQUIPPED[16] = weapon(990305, "INVTYPE_WEAPON", SWORD1H, 50)
+            EQUIPPED[17] = armour(990306, "INVTYPE_SHIELD", SHIELD, 55)
+            weapon(990307, "INVTYPE_2HWEAPON", AXE2H, 54)
+            weapon(990308, "INVTYPE_2HWEAPON", AXE2H, 56)
+            local v2 = { verdict(990307), verdict(990308) }
+            EQUIPPED[17] = weapon(990309, "INVTYPE_WEAPON", SWORD1H, 40)
+            weapon(990310, "INVTYPE_WEAPON", SWORD1H, 45)
+            local v3 = { verdict(990310) }
+            as("MAGE", 60)
+            EQUIPPED[16] = weapon(990311, "INVTYPE_WEAPON", DAGGER, 50)
+            EQUIPPED[17] = armour(990312, "INVTYPE_HOLDABLE", 0, 40)
+            weapon(990313, "INVTYPE_WEAPON", DAGGER, 45)
+            v3[#v3 + 1] = verdict(990313)
+            out.upgradeWeapons = table.concat(v1, ",") .. "|" .. table.concat(v2, ",")
+                .. "|" .. table.concat(v3, ",")
+        end
+
+        --[[
+            A held-in-off-hand item is for casters and healers only, so it never
+            fills a Warrior's empty off hand. The ranged slot compares like with
+            like: a thrown weapon does not beat a Hunter's bow, a gun does; an empty
+            slot takes only what the class uses as its ranged weapon -- a Hunter's
+            is a bow, gun or crossbow, never a thrown weapon.
+        ]]
+        do
+            local BOW, GUN, THROWN, CROSSBOW = 2, 3, 16, 18
+            reset()
+            local holdable = armour(990320, "INVTYPE_HOLDABLE", 0, 40)
+            local thrown = weapon(990321, "INVTYPE_THROWN", THROWN, 60)
+            local gun = weapon(990322, "INVTYPE_RANGEDRIGHT", GUN, 55)
+            local crossbow = weapon(990323, "INVTYPE_RANGEDRIGHT", CROSSBOW, 55)
+            local bowUp = weapon(990324, "INVTYPE_RANGED", BOW, 60)
+            local wandUp = weapon(990325, "INVTYPE_RANGEDRIGHT", WAND, 60)
+            local rows = {}
+            as("WARRIOR", 60)
+            rows[#rows + 1] = "W:holdable=" .. verdict(holdable) .. ",thrown=" .. verdict(thrown)
+            EQUIPPED[18] = weapon(990326, "INVTYPE_THROWN", THROWN, 50)
+            rows[#rows + 1] = "Wt:bow=" .. verdict(bowUp) .. ",thrown=" .. verdict(990321)
+            EQUIPPED[18] = nil
+            as("MAGE", 60)
+            rows[#rows + 1] = "M:holdable=" .. verdict(holdable)
+            EQUIPPED[18] = weapon(990327, "INVTYPE_RANGEDRIGHT", WAND, 50)
+            rows[#rows + 1] = "Mw:wand=" .. verdict(wandUp)
+            EQUIPPED[18] = nil
+            as("HUNTER", 60)
+            rows[#rows + 1] = "H:thrown=" .. verdict(thrown) .. ",xbow=" .. verdict(crossbow)
+            EQUIPPED[18] = weapon(990328, "INVTYPE_RANGED", BOW, 50)
+            rows[#rows + 1] = "Hb:thrown=" .. verdict(thrown) .. ",gun=" .. verdict(gun)
+            out.upgradeOffHandAndRanged = table.concat(rows, " ")
+        end
+
+        -- Uncached is skipped, not guessed -- the candidate or what is worn -- and
+        -- counts once the data arrives, without anything else having to happen.
+        do
+            reset()
+            as("WARRIOR", 60)
+            local notified = 0
+            UpgradeService.RegisterChangeListener(function() notified = notified + 1 end)
+            local cold = armour(990401, "INVTYPE_HEAD", PLATE, 40, { uncached = true })
+            EQUIPPED[3] = armour(990402, "INVTYPE_SHOULDER", PLATE, 20, { uncached = true })
+            local shoulders = armour(990403, "INVTYPE_SHOULDER", PLATE, 40)
+            local before = { UpgradeService.IsUpgrade(cold) and 1 or 0,
+                UpgradeService.IsUpgrade(shoulders) and 1 or 0 }
+            ITEMS[990401].uncached = nil
+            ITEMS[990402].uncached = nil
+            _G.__FireEvent("GET_ITEM_INFO_RECEIVED", 990401, true)
+            _G.__FireEvent("ITEM_DATA_LOAD_RESULT", 990402, true)
+            _G.__RunTimers()
+            local after = { UpgradeService.IsUpgrade(cold) and 1 or 0,
+                UpgradeService.IsUpgrade(shoulders) and 1 or 0 }
+            out.upgradeUncached = table.concat(before, ",") .. "|" .. table.concat(after, ",")
+                .. "|" .. (notified > 0 and 1 or 0)
+        end
+
+        --[[
+            An answer for one item re-judges that item and keeps every settled
+            verdict: the warm item is not looked at again after the cold one's data
+            arrives. Changing equipment does re-judge everything. Looks are counted
+            at Compat.GetEquipLoc, the first thing a verdict reads.
+        ]]
+        do
+            reset()
+            as("WARRIOR", 60)
+            local warm = armour(990410, "INVTYPE_HEAD", PLATE, 40)
+            local cold = armour(990411, "INVTYPE_LEGS", PLATE, 40, { uncached = true })
+            UpgradeService.IsUpgrade(warm)
+            UpgradeService.IsUpgrade(cold)
+            ITEMS[cold].uncached = nil
+            _G.__FireEvent("GET_ITEM_INFO_RECEIVED", cold, true)
+            _G.__RunTimers()
+            local looks = {}
+            local getWas = Compat.GetEquipLoc
+            Compat.GetEquipLoc = function(id, ...)
+                looks[id] = (looks[id] or 0) + 1
+                return getWas(id, ...)
+            end
+            local w = UpgradeService.IsUpgrade(warm) and 1 or 0
+            local c = UpgradeService.IsUpgrade(cold) and 1 or 0
+            local afterAnswer = { looks[warm] or 0, (looks[cold] or 0) > 0 and 1 or 0 }
+            looks = {}
+            _G.__FireEvent("PLAYER_EQUIPMENT_CHANGED", 1, true)
+            _G.__RunTimers()
+            UpgradeService.IsUpgrade(warm)
+            Compat.GetEquipLoc = getWas
+            out.upgradeKeepsSettledVerdicts = ("%d,%d|%d,%d|%d"):format(w, c,
+                afterAnswer[1], afterAnswer[2], (looks[warm] or 0) > 0 and 1 or 0)
+        end
+
+        -- An instance's count and its best upgrade, and the loot filter's say.
+        local probeInstance = {
+            name = "Upgrade Halls",
+            { name = "First Boss", loot = { { id = 990501 }, { id = 990502 } } },
+            { name = "Second Boss", loot = { { id = 990503 }, { id = 990501 } } },
+        }
+        do
+            reset()
+            as("WARRIOR", 60)
+            EQUIPPED[1] = armour(990500, "INVTYPE_HEAD", PLATE, 40)
+            armour(990501, "INVTYPE_HEAD", PLATE, 45)
+            armour(990502, "INVTYPE_HEAD", PLATE, 52)
+            armour(990503, "INVTYPE_HEAD", CLOTH, 60)
+            local count, sample = UpgradeService.CountForInstance(probeInstance)
+            out.upgradeCount = tostring(count) .. ":" .. tostring(sample)
+            LootFilterService.SetClassFilter("MAGE")
+            UpgradeService.Invalidate()
+            out.upgradeHonoursFilter = UpgradeService.CountForInstance(probeInstance)
+            LootFilterService.ClearFilters()
+            UpgradeService.Invalidate()
+
+            -- /run AGC_DebugUpgrades(): one line per item with its reason, then the total.
+            local printWas, printed = _G.print, {}
+            _G.print = function(...)
+                local parts = {}
+                for index = 1, select("#", ...) do parts[#parts + 1] = tostring((select(index, ...))) end
+                printed[#printed + 1] = table.concat(parts, " ")
+            end
+            local instanceWas = AdventureGuideNavigationService.GetInstance()
+            AdventureGuideNavigationService.SetInstance(probeInstance)
+            local debugOk = pcall(_G.AGC_DebugUpgrades)
+            AdventureGuideNavigationService.SetInstance(instanceWas)
+            _G.print = printWas
+            local joined = table.concat(printed, "\\n")
+            out.upgradeDebugHelper = (debugOk and #printed == 4
+                and joined:find("item level 52 over 40", 1, true)
+                and joined:find("not for this class or level", 1, true)
+                and joined:find("2 upgrade", 1, true)) and 1 or 0
+
+            -- No item level anywhere: nothing counts, rather than everything.
+            local saved = { C_Item = _G.C_Item, GetItemInfo = _G.GetItemInfo,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo }
+            _G.C_Item = { GetItemInfoInstant = saved.C_Item.GetItemInfoInstant }
+            _G.GetItemInfo, _G.GetDetailedItemLevelInfo = nil, nil
+            UpgradeService.Invalidate()
+            out.upgradeNoneWithoutApi = UpgradeService.CountForInstance(probeInstance)
+            _G.C_Item, _G.GetItemInfo = saved.C_Item, saved.GetItemInfo
+            _G.GetDetailedItemLevelInfo = saved.GetDetailedItemLevelInfo
+            UpgradeService.Invalidate()
+        end
+
+        --[[
+            The score. Two in-band dungeons, unvisited, quests handed in, so only
+            the new term can separate them; then a wishlist item against an upgrade;
+            then a raid far out of band with as many upgrades as count.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            ProgressService.ClearAll()
+            as("WARRIOR", 30)
+            local first, second, raid
+            for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+                if #InstanceService.GetEncounters(dungeon) > 0 then
+                    if not first then first = dungeon elseif not second then second = dungeon end
+                end
+            end
+            for _, candidate in ipairs(InstanceService.GetRaids()) do
+                if not raid and #InstanceService.GetEncounters(candidate) > 0 then raid = candidate end
+            end
+            local was = {}
+            for _, inst in ipairs({ first, second, raid }) do
+                was[inst] = { inst.minLevel, inst.levelRange, inst.side }
+                for _, quest in ipairs(QuestService.GetQuests(inst.name)) do
+                    _G.AGC_TEST_COMPLETED_QUESTS[quest.id] = true
+                end
+            end
+            first.minLevel, first.levelRange, first.side = 1, { 28, 32 }, nil
+            second.minLevel, second.levelRange, second.side = 1, { 28, 32 }, nil
+            raid.minLevel, raid.levelRange, raid.side = 1, { 55, 60 }, nil
+            -- Every item an instance drops, so a test can make some of them upgrades.
+            local function lootOf(inst)
+                local ids, seen = {}, {}
+                for _, encounter in ipairs(InstanceService.GetEncounters(inst)) do
+                    local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, inst.name)
+                    for _, key in ipairs({ "loot", "sharedLoot", "rareLoot", "veryRareLoot",
+                            "extremelyRareLoot" }) do
+                        for _, id in ipairs(loot[key] or {}) do
+                            if not seen[id] then seen[id] = true ids[#ids + 1] = id end
+                        end
+                    end
+                end
+                return ids
+            end
+            local function makeUpgrades(inst, n)
+                local made = 0
+                for _, id in ipairs(lootOf(inst)) do
+                    if made >= n then break end
+                    armour(id, "INVTYPE_NECK", 0, 30)
+                    made = made + 1
+                end
+                UpgradeService.Invalidate()
+                return made
+            end
+            local function entryFor(inst)
+                for index, entry in ipairs(SuggestionService.GetRanked()) do
+                    if entry.instance == inst then return entry, index end
+                end
+                return nil, math.huge
+            end
+
+            local firstEntry = entryFor(first)
+            out.upgradeNoneByDefault = (firstEntry and firstEntry.upgrades == 0
+                and firstEntry.upgradeItem == nil) and 1 or 0
+            local made = makeUpgrades(second, 1)
+            local secondEntry, secondRank = entryFor(second)
+            local _, firstRank = entryFor(first)
+            out.upgradeLiftsInBand = (made == 1 and secondRank < firstRank) and 1 or 0
+            out.upgradeEntryFields = (secondEntry and secondEntry.upgrades == 1
+                and secondEntry.upgradeItem == lootOf(second)[1]
+                and secondEntry.kind == "unvisited") and 1 or 0
+
+            -- A level out of band as well, so a tie cannot fall to the name: one
+            -- wishlist item must beat one upgrade plus a level of fit.
+            first.levelRange = { 31, 36 }
+            WishlistService.AddItem(990601, "link", "Item", "Boss", first.name)
+            _, firstRank = entryFor(first)
+            _, secondRank = entryFor(second)
+            out.upgradeWishlistOutweighs = (firstRank < secondRank) and 1 or 0
+            WishlistService.ClearAll()
+            first.levelRange = { 28, 32 }
+
+            -- A raid far out of band is not even counted -- counting would ask the
+            -- server about every item it drops -- so it cannot climb on upgrades.
+            reset()
+            local raidMade = makeUpgrades(raid, 50)
+            local raidEntry, raidRank = entryFor(raid)
+            _, firstRank = entryFor(first)
+            out.upgradeRaidStaysOutOfBand = (raidMade > 0 and raidEntry
+                and raidEntry.upgrades == 0 and firstRank < raidRank) and 1 or 0
+
+            -- Three levels outside the band still counts; four does not.
+            reset()
+            makeUpgrades(second, 1)
+            second.levelRange = { 33, 36 }
+            local nearEntry = entryFor(second)
+            second.levelRange = { 34, 36 }
+            UpgradeService.Invalidate()
+            local farEntry = entryFor(second)
+            out.upgradeNearBandOnly = tostring(nearEntry and nearEntry.upgrades) .. ","
+                .. tostring(farEntry and farEntry.upgrades)
+
+            -- No range at all (Forever's own instances): counted only at the cap.
+            second.levelRange = nil
+            UpgradeService.Invalidate()
+            local unknownLow = entryFor(second)
+            as("WARRIOR", Compat.GetMaxPlayerLevel())
+            local unknownCap = entryFor(second)
+            out.upgradeUnknownRangeAtCapOnly = tostring(unknownLow and unknownLow.upgrades) .. ","
+                .. tostring(unknownCap and unknownCap.upgrades)
+            as("WARRIOR", 30)
+            second.levelRange = { 28, 32 }
+
+            for _, inst in ipairs({ first, second, raid }) do
+                inst.minLevel, inst.levelRange, inst.side = was[inst][1], was[inst][2], was[inst][3]
+            end
+            _G.AGC_TEST_COMPLETED_QUESTS = {}
+        end
+
+        --[[
+            How many items a first open of the page asks the server about.
+
+            The worst first open there is: every item every instance drops is gear
+            anyone can wear (a neck) and none of it is cached, so each item-level
+            read is a request. Counted as distinct ids reaching GetItemInfo or the
+            item-level calls. The ceiling is UpgradeService's in-flight budget, 20:
+            a first GetRanked may ask about at most that many, and only for
+            instances in or near the band -- never one far outside it.
+
+            Then the refresh: the server answers each request, but with nothing
+            usable (the item stays uncached), which is the case that would redraw
+            for ever if an answer could re-trigger the same request. Each round
+            answers what was asked and runs the timers as the page would. It must
+            settle -- a round with no redraw and nothing new asked -- within one
+            round per budget's worth of items, plus two. Then the same with a
+            server that never answers at all, where time passing must free the
+            budget instead.
+        ]]
+        do
+            reset()
+            WishlistService.ClearAll()
+            ProgressService.ClearAll()
+            local BUDGET = 20
+            local looked = {}
+            local function counting(fn)
+                if not fn then return nil end
+                return function(id, ...)
+                    if id then looked[tonumber(id) or id] = true end
+                    return fn(id, ...)
+                end
+            end
+            local saved = { GetItemInfo = _G.GetItemInfo,
+                GetDetailedItemLevelInfo = _G.GetDetailedItemLevelInfo,
+                cGetItemInfo = C_Item.GetItemInfo,
+                cDetailed = C_Item.GetDetailedItemLevelInfo, GetTime = _G.GetTime }
+            _G.GetItemInfo = counting(saved.GetItemInfo)
+            _G.GetDetailedItemLevelInfo = counting(saved.GetDetailedItemLevelInfo)
+            C_Item.GetItemInfo = counting(saved.cGetItemInfo)
+            C_Item.GetDetailedItemLevelInfo = counting(saved.cDetailed)
+            setmetatable(ITEMS, { __index = function(_, id)
+                if type(id) ~= "number" then return nil end
+                return { equipLoc = "INVTYPE_NECK", classID = 4, subclassID = 0,
+                    ilvl = 30, minLevel = 1, uncached = true }
+            end })
+
+            local function lootIds(inst)
+                local ids = {}
+                for _, encounter in ipairs(InstanceService.GetEncounters(inst)) do
+                    local loot = AdventureGuideNavigationService.GetEncounterLoot(encounter, inst.name)
+                    for _, key in ipairs({ "loot", "sharedLoot", "rareLoot", "veryRareLoot",
+                            "extremelyRareLoot" }) do
+                        for _, id in ipairs(loot[key] or {}) do ids[id] = true end
+                    end
+                end
+                return ids
+            end
+            -- The instances the rule allows, worked out here rather than asked of the
+            -- service: in or within three levels of the band, or no band at the cap.
+            local function allowed(level)
+                local ids, total = {}, 0
+                for _, entry in ipairs(SuggestionService.GetRanked()) do
+                    local range, near = entry.instance.levelRange, false
+                    if range then
+                        near = level >= range[1] - 3 and level <= range[2] + 3
+                    else
+                        near = level >= Compat.GetMaxPlayerLevel()
+                    end
+                    if near then
+                        for id in pairs(lootIds(entry.instance)) do
+                            if not ids[id] then ids[id] = true total = total + 1 end
+                        end
+                    end
+                end
+                return ids, total
+            end
+            local function count(set)
+                local n = 0
+                for _ in pairs(set) do n = n + 1 end
+                return n
+            end
+            local function firstOpen(class, level)
+                as(class, level)
+                local allowedIds, candidates = allowed(level)
+                -- allowed() ran GetRanked too: forget it and start cold.
+                UpgradeService.ResetRequests()
+                UpgradeService.Invalidate()
+                looked = {}
+                SuggestionService.GetRanked()
+                local strays = 0
+                for id in pairs(looked) do
+                    if not allowedIds[id] then strays = strays + 1 end
+                end
+                return count(looked), strays, candidates
+            end
+
+            local lowN, lowStrays, lowCandidates = firstOpen("MAGE", 20)
+            local capN, capStrays, capCandidates = firstOpen("WARRIOR", Compat.GetMaxPlayerLevel())
+            out.upgradeLookupsLow = (lowN > 0 and lowN <= BUDGET) and 1 or 0
+            out.upgradeLookupsCap = (capN > 0 and capN <= BUDGET) and 1 or 0
+            out.upgradeLookupsStayInBand = lowStrays + capStrays
+            out.upgradeLookupNumbers = ("low %d of %d, cap %d of %d"):format(
+                lowN, lowCandidates, capN, capCandidates)
+
+            -- Answers that leave the item unknown: settles, one wave per budget.
+            local active, redraws = true, 0
+            UpgradeService.RegisterChangeListener(function()
+                if active then
+                    redraws = redraws + 1
+                    SuggestionService.GetRanked()
+                end
+            end)
+            local answered = {}
+            local function settle(answer, maxRounds)
+                for round = 1, maxRounds do
+                    local before, fresh = redraws, 0
+                    for id in pairs(looked) do
+                        if not answered[id] then
+                            answered[id] = true
+                            fresh = fresh + 1
+                            if answer then
+                                _G.__FireEvent("GET_ITEM_INFO_RECEIVED", id, true)
+                            end
+                        end
+                    end
+                    if not answer then
+                        local now = _G.GetTime() + 60
+                        _G.GetTime = function() return now end
+                    end
+                    _G.__RunTimers()
+                    if fresh == 0 and redraws == before then return round end
+                end
+                return -1
+            end
+            local maxRounds = math.ceil(capCandidates / BUDGET) + 2
+            local rounds = settle(true, maxRounds)
+            out.upgradeRefreshSettles = (rounds > 0 and count(looked) == capCandidates) and 1 or 0
+
+            UpgradeService.ResetRequests()
+            UpgradeService.Invalidate()
+            looked, answered = {}, {}
+            SuggestionService.GetRanked()
+            rounds = settle(false, maxRounds)
+            out.upgradeSilentServerSettles = (rounds > 0 and count(looked) == capCandidates) and 1 or 0
+            active = false
+
+            setmetatable(ITEMS, nil)
+            _G.GetItemInfo = saved.GetItemInfo
+            _G.GetDetailedItemLevelInfo = saved.GetDetailedItemLevelInfo
+            C_Item.GetItemInfo = saved.cGetItemInfo
+            C_Item.GetDetailedItemLevelInfo = saved.cDetailed
+            _G.GetTime = saved.GetTime
+            UpgradeService.ResetRequests()
+        end
+
+        reset()
+        _G.AGC_TEST_CLASS, _G.AGC_TEST_LEVEL = classWas, levelWas
+        UpgradeService.Invalidate()
+    end
+
+    --[[
+        Raid lockouts. The stub's saved list is filled for this block and emptied
+        after it. Whether a client has the saved-instance API at all is not known
+        for Forever, so every assertion that matters is also run with the three
+        functions removed, which must leave the page exactly as it was.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SAVED = _G.AGC_TEST_SAVED
+        local API = { "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo" }
+        local apiWas = {}
+        for _, name in ipairs(API) do apiWas[name] = _G[name] end
+        local function withoutApi(fn)
+            for _, name in ipairs(API) do _G[name] = nil end
+            local ok, a, b = pcall(fn)
+            for _, name in ipairs(API) do _G[name] = apiWas[name] end
+            if not ok then return "error: " .. tostring(a) end
+            return a, b
+        end
+        local function save(list)
+            for key in pairs(SAVED) do SAVED[key] = nil end
+            for index, entry in ipairs(list or {}) do SAVED[index] = entry end
+        end
+
+        -- Compat: the list as the client gives it, extended counting as saved; nil
+        -- without the API.
+        save({ { name = "Molten Core", locked = true, resetsIn = 3600, isRaid = true },
+            { name = "Zul'Gurub", extended = true, resetsIn = 60, isRaid = true },
+            { name = "Shadow Labyrinth", locked = true, resetsIn = 5, isRaid = false } })
+        local parts = {}
+        for _, entry in ipairs(Compat.GetSavedInstances() or {}) do
+            parts[#parts + 1] = ("%s:%s:%d:%s"):format(entry.name, tostring(entry.locked),
+                entry.resetsIn, tostring(entry.isRaid))
+        end
+        out.lockoutCompat = table.concat(parts, ",") .. "|"
+            .. tostring(withoutApi(Compat.GetSavedInstances))
+
+        --[[
+            Before the server has answered a request this session, nothing is
+            known: the API is there and its list is empty or stale, so "not saved"
+            would be a guess. No status, no saved field on the ranking, no lockout
+            card, until UPDATE_INSTANCE_INFO arrives after RequestRaidInfo (sent at
+            PLAYER_ENTERING_WORLD, which an earlier block fired). The answer tells
+            the listeners once.
+        ]]
+        do
+            local cap = Compat.GetMaxPlayerLevel()
+            _G.AGC_TEST_LEVEL = cap
+            WishlistService.ClearAll()
+            local raid
+            for _, candidate in ipairs(InstanceService.GetRaids()) do
+                if not raid and #InstanceService.GetEncounters(candidate) > 0
+                        and (not candidate.minLevel or candidate.minLevel <= cap)
+                        and not candidate.side then
+                    raid = candidate
+                end
+            end
+            WishlistService.AddItem(990702, "link", "Item", "Boss", raid.name)
+            local function raidEntry()
+                for _, entry in ipairs(SuggestionService.GetRanked()) do
+                    if entry.instance == raid then return entry end
+                end
+            end
+            local notified = 0
+            LockoutService.RegisterChangeListener(function() notified = notified + 1 end)
+            save({})
+            local card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            local entry = raidEntry()
+            local before = (LockoutService.Get(raid.name) == nil
+                and LockoutService.IsAvailable() == false
+                and entry and entry.saved == nil
+                and card and card.kind ~= "lockout") and 1 or 0
+            _G.__FireEvent("UPDATE_INSTANCE_INFO")
+            local lockout = LockoutService.Get(raid.name)
+            card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            local after = (lockout and lockout.saved == false
+                and LockoutService.IsAvailable() == true
+                and card and card.kind == "lockout") and 1 or 0
+            out.lockoutUnknownUntilAnswered = before .. "," .. after .. "," .. notified
+            WishlistService.ClearAll()
+            _G.AGC_TEST_LEVEL = levelWas
+        end
+
+        --[[
+            The client's names against ours: case-insensitive, plus the aliases where
+            they differ. A dungeon lockout (a TBC heroic) and an expired one are not
+            a saved raid; a name that matches nothing is simply not saved.
+        ]]
+        save({ { name = "Ahn'Qiraj Temple", locked = true, resetsIn = 100, isRaid = true },
+            { name = "MOLTEN CORE", locked = true, resetsIn = 200, isRaid = true },
+            { name = "Tempest Keep", locked = true, isRaid = true },
+            { name = "Hyjal Summit", locked = true, isRaid = true },
+            { name = "Sunken Temple", locked = true, isRaid = true },
+            { name = "Naxxramas", locked = false, isRaid = true },
+            { name = "Zul'Gurub", locked = true, isRaid = false },
+            { name = "Nowhere Keep", locked = true, isRaid = true } })
+        parts = {}
+        for _, name in ipairs({ "Temple of Ahn'Qiraj", "Molten Core", "The Eye",
+                "The Battle for Mount Hyjal", "Hyjal Summit", "The Temple of Atal'hakkar",
+                "Naxxramas", "Zul'Gurub", "Blackwing Lair" }) do
+            local lockout = LockoutService.Get(name)
+            parts[#parts + 1] = lockout and (lockout.saved and "1" or "0") or "nil"
+        end
+        out.lockoutNames = table.concat(parts, ",")
+        local aq = LockoutService.Get("Temple of Ahn'Qiraj")
+        out.lockoutResetsIn = aq and aq.resetsIn
+        out.lockoutAbsentIsNil = withoutApi(function()
+            return (LockoutService.Get("Molten Core") == nil
+                and LockoutService.IsAvailable() == false) and 1 or 0
+        end)
+
+        -- Two raids that fit equally at the cap, so only a lockout can part them.
+        local cap = Compat.GetMaxPlayerLevel()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        UpgradeService.Invalidate()
+        local a, b
+        for _, raid in ipairs(InstanceService.GetRaids()) do
+            if #InstanceService.GetEncounters(raid) > 0 then
+                if not a then a = raid elseif not b then b = raid end
+            end
+        end
+        local was = {}
+        for _, inst in ipairs({ a, b }) do
+            was[inst] = { inst.minLevel, inst.levelRange, inst.side }
+            inst.minLevel, inst.levelRange, inst.side = 1, { cap, cap }, nil
+            for _, quest in ipairs(QuestService.GetQuests(inst.name)) do
+                _G.AGC_TEST_COMPLETED_QUESTS[quest.id] = true
+            end
+        end
+        local function entryFor(inst)
+            for index, entry in ipairs(SuggestionService.GetRanked()) do
+                if entry.instance == inst then return entry, index end
+            end
+            return nil, math.huge
+        end
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                names[#names + 1] = entry.name
+            end
+            return table.concat(names, "|")
+        end
+        local function companion()
+            return SuggestionService.GetCompanion(SuggestionService.GetRanked())
+        end
+
+        -- Saved to nothing ranks as before lockouts existed; so does no API, whose
+        -- entries carry no saved field at all.
+        save({})
+        local emptyOrder = order()
+        local entryA = entryFor(a)
+        local absentOrder, absentSaved = withoutApi(function()
+            local entry = entryFor(a)
+            return order(), entry and entry.saved
+        end)
+        out.lockoutAbsentLeavesRanking = (entryA and entryA.saved == false
+            and absentOrder == emptyOrder and absentSaved == nil) and 1 or 0
+
+        -- Saved: flagged, carries its reset, and drops below the raid it tied with.
+        local _, rankA = entryFor(a)
+        local _, rankB = entryFor(b)
+        local first, second = a, b
+        if rankB < rankA then first, second = b, a end
+        save({ { name = first.name, locked = true, resetsIn = 2 * 86400 + 5, isRaid = true } })
+        local savedEntry, savedRank = entryFor(first)
+        local _, otherRank = entryFor(second)
+        out.lockoutSavedPenalty = (savedEntry and savedEntry.saved == true
+            and savedEntry.resetsIn == 2 * 86400 + 5 and savedRank > otherRank) and 1 or 0
+
+        --[[
+            Saved with bosses still up this lockout: there is something to go back
+            for, so no penalty, and the entry says how many are left. Cleared, or
+            a client that does not report progress, keeps the penalty. Progress is
+            GetSavedInstanceInfo's 11th and 12th returns.
+        ]]
+        local function bossesLeft(numEncounters, progress)
+            save({ { name = first.name, locked = true, resetsIn = 100, isRaid = true,
+                numEncounters = numEncounters, progress = progress } })
+            local lockout = LockoutService.Get(first.name)
+            local entry, rank = entryFor(first)
+            local _, other = entryFor(second)
+            return tostring(lockout and lockout.bossesLeft) .. ":"
+                .. tostring(entry and entry.bossesLeft) .. ":"
+                .. (rank > other and "sunk" or "kept")
+        end
+        out.lockoutBossesLeft = table.concat({ bossesLeft(10, 4), bossesLeft(10, 10),
+            bossesLeft(nil, nil) }, ",")
+
+        --[[
+            The right-hand card at the cap: the best raid not saved that has a reason
+            to go. Saved to it, no reason, no API, or below the cap: no lockout card,
+            and the page falls back to what it showed before.
+        ]]
+        save({})
+        WishlistService.AddItem(990701, "link", "Item", "Boss", second.name)
+        local card = companion()
+        parts = { (card and card.kind == "lockout" and card.instance == second
+            and card.wanted == 1 and card.saved == false) and "lockout"
+            or ("got " .. tostring(card and card.kind)) }
+        save({ { name = second.name, locked = true, resetsIn = 10, isRaid = true } })
+        card = companion()
+        parts[2] = (card and card.kind ~= "lockout") and "fallback" or "lockout"
+        save({})
+        WishlistService.ClearAll()
+        card = companion()
+        parts[3] = (card and card.kind ~= "lockout") and "fallback" or "lockout"
+        WishlistService.AddItem(990701, "link", "Item", "Boss", second.name)
+        card = withoutApi(companion)
+        parts[4] = (type(card) == "table" and card.kind ~= "lockout") and "fallback" or "lockout"
+        _G.AGC_TEST_LEVEL = cap - 5
+        card = companion()
+        parts[5] = (card and card.kind ~= "lockout") and "levelling" or "lockout"
+        out.lockoutCompanion = table.concat(parts, ",")
+        _G.AGC_TEST_LEVEL = cap
+
+        -- Ranking never asks the server; Request does; the answer tells listeners.
+        local before = _G.AGC_TEST_RAID_INFO_REQUESTS
+        companion()
+        local byRanking = _G.AGC_TEST_RAID_INFO_REQUESTS - before
+        LockoutService.Request()
+        local byRequest = _G.AGC_TEST_RAID_INFO_REQUESTS - before - byRanking
+        local notified = 0
+        LockoutService.RegisterChangeListener(function() notified = notified + 1 end)
+        _G.__FireEvent("UPDATE_INSTANCE_INFO")
+        local absentRequest = withoutApi(function() LockoutService.Request() return "ok" end)
+        out.lockoutRefresh = byRanking .. "," .. byRequest .. "," .. notified .. "," .. absentRequest
+
+        for _, inst in ipairs({ a, b }) do
+            inst.minLevel, inst.levelRange, inst.side = was[inst][1], was[inst][2], was[inst][3]
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS = {}
+        WishlistService.ClearAll()
+        save({})
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
+        Profession stations. The stub's skills are filled for this block and emptied
+        after it. The Classic line answers through the skill-line API and Forever
+        through GetProfessions, and each path is also driven alone and with neither.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local API = { "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo" }
+        local apiWas = {}
+        for _, name in ipairs(API) do apiWas[name] = _G[name] end
+        local function restoreApi()
+            for _, name in ipairs(API) do _G[name] = apiWas[name] end
+        end
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local function render(map)
+            local names = {}
+            for name, rank in pairs(map or {}) do names[#names + 1] = name .. "=" .. rank end
+            table.sort(names)
+            return table.concat(names, ",")
+        end
+
+        -- Compat.GetProfessions through each API alone, then neither: {} not nil.
+        skills({ { name = "Professions", header = true },
+            { name = "Mining", rank = 250, max = 300 },
+            { name = "Alchemy", rank = 300, max = 300 } })
+        local fakes = {}
+        do
+            local rows = SKILLS
+            fakes.GetNumSkillLines = function() return #rows end
+            fakes.GetSkillLineInfo = function(index)
+                local row = rows[index]
+                if not row then return nil end
+                return row.name, row.header == true, true, row.rank or 0, 0, 0, row.max or 0
+            end
+            fakes.GetProfessions = function() return 2, nil, nil, nil, 3 end
+            fakes.GetProfessionInfo = function(index)
+                local row = rows[index]
+                if not row then return nil end
+                return row.name, 1, row.rank, row.max
+            end
+        end
+        local function only(names)
+            for _, name in ipairs(API) do _G[name] = nil end
+            for _, name in ipairs(names) do _G[name] = fakes[name] end
+        end
+        only({ "GetNumSkillLines", "GetSkillLineInfo" })
+        local viaSkills = render(Compat.GetProfessions())
+        only({ "GetProfessions", "GetProfessionInfo" })
+        local viaProfessions = render(Compat.GetProfessions())
+        only({})
+        local none = Compat.GetProfessions()
+        restoreApi()
+        out.professionCompat = viaSkills .. "|" .. viaProfessions .. "|"
+            .. (type(none) == "table" and next(none) == nil and "empty" or tostring(none))
+            .. "|" .. render(Compat.GetProfessions())
+
+        -- Every station names an instance the addon has.
+        local unresolved = {}
+        for _, station in ipairs(ProfessionService.GetStations()) do
+            if not InstanceService.GetInstanceByName(station.instance) then
+                unresolved[#unresolved + 1] = station.instance
+            end
+        end
+        out.professionStationsResolve = table.concat(unresolved, ",")
+
+        --[[
+            Thresholds and tags. Below the threshold, at it, a lower-case name from
+            the client, no professions, and no API. The Scholomance lab is tagged
+            "classic", so TBC has no station there.
+        ]]
+        local brd = InstanceService.FindClientInstance("Blackrock Depths")
+        local scholo = InstanceService.FindClientInstance("Scholomance")
+        local function at(instance)
+            if not instance then return "absent" end
+            local names = {}
+            for _, station in ipairs(ProfessionService.StationsFor(instance)) do
+                names[#names + 1] = station.profession
+            end
+            return #names > 0 and table.concat(names, "+") or "none"
+        end
+        local verdicts = {}
+        skills({ { name = "Mining", rank = 229 }, { name = "Blacksmithing", rank = 264 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 265 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "mining", rank = 300 } })
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Alchemy", rank = 300 } })
+        verdicts[#verdicts + 1] = at(scholo)
+        skills({})
+        verdicts[#verdicts + 1] = at(brd)
+        skills({ { name = "Mining", rank = 300 } })
+        only({})
+        verdicts[#verdicts + 1] = at(brd) .. ":" .. tostring(ProfessionService.BestStation())
+        restoreApi()
+        out.professionStations = table.concat(verdicts, ",")
+
+        -- The dungeon's card carries the station; the ranking does not move for it.
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                names[#names + 1] = entry.name
+            end
+            return table.concat(names, "|")
+        end
+        local function entryFor(name)
+            for _, entry in ipairs(SuggestionService.GetRanked()) do
+                if entry.name == name then return entry end
+            end
+        end
+        local cap = Compat.GetMaxPlayerLevel()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        skills({})
+        local plainOrder = order()
+        skills({ { name = "Mining", rank = 230 } })
+        local brdEntry = brd and entryFor(brd.name)
+        out.professionEntry = brd and ((brdEntry and #brdEntry.stations == 1
+            and brdEntry.stations[1].profession == "Mining"
+            and order() == plainOrder) and 1 or 0) or -1
+
+        -- One GetRanked reads the skill list once, not once per instance: the
+        -- most calls any one skill API gets (whichever this client has).
+        do
+            local calls = {}
+            for _, name in ipairs({ "GetNumSkillLines", "GetProfessions" }) do
+                local fn = _G[name]
+                if fn then
+                    calls[name] = 0
+                    _G[name] = function(...)
+                        calls[name] = calls[name] + 1
+                        return fn(...)
+                    end
+                end
+            end
+            SuggestionService.GetRanked()
+            restoreApi()
+            local most = 0
+            for _, n in pairs(calls) do most = math.max(most, n) end
+            out.professionReadsPerRanking = most
+        end
+
+        --[[
+            The right-hand card at the cap: the lockout card first, then the station
+            card, then the raid as before. Below the cap, none of the new cards.
+        ]]
+        local function companion()
+            return SuggestionService.GetCompanion(SuggestionService.GetRanked())
+        end
+        local card = companion()
+        local parts = { (card and card.kind == "station" and brd and card.instance == brd
+            and card.station and card.station.profession == "Mining") and "station"
+            or ("got " .. tostring(card and card.kind)) }
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            if not raid and #InstanceService.GetEncounters(candidate) > 0
+                    and (not candidate.minLevel or candidate.minLevel <= cap)
+                    and not candidate.side then
+                raid = candidate
+            end
+        end
+        WishlistService.AddItem(990801, "link", "Item", "Boss", raid.name)
+        card = companion()
+        parts[2] = card and card.kind or "nil"
+        WishlistService.ClearAll()
+        _G.AGC_TEST_LEVEL = cap - 5
+        card = companion()
+        parts[3] = (card and card.kind ~= "station") and "levelling" or "station"
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        card = companion()
+        parts[4] = (card and card.kind ~= "station") and "fallback" or "station"
+        out.professionCompanion = table.concat(parts, ",")
+
+        skills({})
+        restoreApi()
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
+        What a card says, within what its pane can hold. The small panes fit three
+        lines of body text above the button and the big one five above its reward
+        ring; a sentence too long for the pane's width counts as two. The worst
+        cases are built by hand, every reason present at once, and both the lines
+        kept and the lines they cost are asserted, so a reworded sentence that
+        starts wrapping fails here rather than in game.
+    ]]
+    do
+        local stationBy = {}
+        for _, station in ipairs(ProfessionService.GetStations()) do
+            stationBy[station.profession] = station
+        end
+        local anvil, forge = stationBy.Blacksmithing, stationBy.Mining
+        local function said(entry, size)
+            local lines, used = SuggestionService.Describe(entry, size)
+            return table.concat(lines, "|") .. " [" .. used .. "/"
+                .. SuggestionService.TEXT_BUDGETS[size].lines .. "]"
+        end
+
+        -- The lockout card with a wishlist item and upgrades: the raid's level
+        -- range is the reason that gives way.
+        out.describeLockoutSmall = said({ kind = "lockout", saved = false, wanted = 2,
+            upgrades = 3, quests = 0, stations = {}, levelRange = { 60, 60 },
+            defeated = 0, total = 10 }, "small")
+
+        -- The station card for a miner-blacksmith in Blackrock Depths, with every
+        -- other reason that dungeon can have: the anvil leads, then the wishlist,
+        -- then upgrades; quests, the forge and the level range give way.
+        out.describeStationSmall = said({ kind = "station", station = anvil,
+            stations = { anvil, forge }, wanted = 1, upgrades = 2, quests = 12,
+            levelRange = { 52, 60 }, defeated = 3, total = 20 }, "small")
+        out.describeStationNoWishlist = said({ kind = "station", station = anvil,
+            stations = { anvil, forge }, wanted = 0, upgrades = 0, quests = 0,
+            levelRange = { 52, 60 }, defeated = 3, total = 20 }, "small")
+
+        -- The big pane with every reason at once, a named quest long enough to wrap
+        -- among them.
+        out.describeLargeEverything = said({ kind = "wishlist", wanted = 3, saved = true,
+            bossesLeft = 2, resetsIn = 3 * 86400, upgrades = 4, quests = 1,
+            questName = "The Rise of the Machines", stations = { anvil, forge },
+            levelRange = { 52, 60 }, defeated = 2, total = 10 }, "large")
+
+        -- An ordinary card keeps its level line, and a saved, cleared raid its reset.
+        out.describePartialSmall = said({ kind = "partial", wanted = 0, upgrades = 0,
+            quests = 0, stations = {}, levelRange = { 52, 60 }, defeated = 3,
+            total = 5 }, "small")
+        out.describeSavedCleared = said({ kind = "cleared", saved = true, resetsIn = 86400 + 5,
+            bossesLeft = 0, wanted = 0, upgrades = 1, quests = 0, stations = {},
+            levelRange = { 60, 60 }, defeated = 10, total = 10 }, "small")
+    end
+
+    --[[
+        The right-hand carousel: every reminder that applies, best first, where the
+        first is what the single card used to show. Written as kinds, with "raid" for
+        an instance card that is a raid and "dungeon" for any other instance card, so
+        the expectation does not name each client's instances. Driven levelling and
+        at the cap, with a wishlist raid and professions, and with each API removed.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local savedWas = _G.AGC_TEST_SAVED
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local cap = Compat.GetMaxPlayerLevel()
+        local raidNames = {}
+        for _, raid in ipairs(InstanceService.GetRaids()) do raidNames[raid.name] = true end
+        local SPECIAL = { locked = true, lockout = true, station = true, enchant = true }
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local problems = {}
+        local function kinds(label)
+            local ranked = SuggestionService.GetRanked()
+            local reminders = SuggestionService.GetReminders(ranked)
+            -- One card per instance, whatever its kind; the enchant card has none.
+            local seen, parts = {}, {}
+            for _, entry in ipairs(reminders) do
+                local key = tostring(entry.name or entry.kind)
+                if seen[key] then problems[#problems + 1] = label .. ":dup " .. key end
+                seen[key] = true
+                if SPECIAL[entry.kind] then
+                    parts[#parts + 1] = entry.kind
+                else
+                    parts[#parts + 1] = raidNames[entry.name] and "raid" or "dungeon"
+                end
+            end
+            return table.concat(parts, "+"), reminders
+        end
+        local raid
+        for _, candidate in ipairs(InstanceService.GetRaids()) do
+            if not raid and #InstanceService.GetEncounters(candidate) > 0
+                    and (not candidate.minLevel or candidate.minLevel <= cap)
+                    and not candidate.side then
+                raid = candidate
+            end
+        end
+        local CRAFTER = { { name = "Mining", rank = 230 }, { name = "Blacksmithing", rank = 275 },
+            { name = "Alchemy", rank = 300 } }
+        WishlistService.ClearAll()
+        ProgressService.ClearAll()
+        _G.AGC_TEST_SAVED = {}
+
+        local results = {}
+        _G.AGC_TEST_LEVEL = cap - 5
+        skills({})
+        results[#results + 1] = kinds("levelling")
+        skills(CRAFTER)
+        results[#results + 1] = kinds("levellingCrafter")
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        results[#results + 1] = kinds("cap")
+        skills(CRAFTER)
+        WishlistService.AddItem(990802, "link", "Item", "Boss", raid.name)
+        local all, list = kinds("capEverything")
+        results[#results + 1] = all
+        -- One card per dungeon with a usable station: Blackrock Depths has two.
+        local stationCards = {}
+        for _, entry in ipairs(list) do
+            if entry.kind == "station" then
+                stationCards[#stationCards + 1] = entry.name .. "=" .. entry.station.profession
+            end
+        end
+        out.remindersStationCards = table.concat(stationCards, ",")
+
+        -- Each API taken away in turn: its card goes, the rest stay.
+        local savedApi = { _G.GetNumSavedInstances, _G.GetSavedInstanceInfo }
+        _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = nil, nil
+        results[#results + 1] = kinds("noLockoutApi")
+        _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = savedApi[1], savedApi[2]
+        local skillApi = { _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions,
+            _G.GetProfessionInfo }
+        _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions, _G.GetProfessionInfo =
+            nil, nil, nil, nil
+        results[#results + 1] = kinds("noProfessionApi")
+        _G.GetNumSkillLines, _G.GetSkillLineInfo, _G.GetProfessions, _G.GetProfessionInfo =
+            skillApi[1], skillApi[2], skillApi[3], skillApi[4]
+        -- Saved to the wishlist raid: no lockout card, and that raid is not offered again.
+        _G.AGC_TEST_SAVED = { { name = raid.name, locked = true, resetsIn = 10, isRaid = true } }
+        results[#results + 1] = kinds("savedRaid")
+        out.reminders = table.concat(results, ",")
+        out.remindersProblems = table.concat(problems, ";")
+
+        --[[
+            What the carousel opens on, as kind:instance: levelling and at the cap,
+            each with the server's lockout answer and with no saved-instance API. No
+            professions, and the wishlist raid from above still wanted.
+        ]]
+        _G.AGC_TEST_SAVED = {}
+        skills({})
+        local function firstCard()
+            local card = SuggestionService.GetCompanion(SuggestionService.GetRanked())
+            return card and (tostring(card.kind) .. ":" .. tostring(card.name)) or "none"
+        end
+        local function noLockouts()
+            _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = nil, nil
+            local said = firstCard()
+            _G.GetNumSavedInstances, _G.GetSavedInstanceInfo = savedApi[1], savedApi[2]
+            return said
+        end
+        local firsts = {}
+        _G.AGC_TEST_LEVEL = cap - 5
+        firsts[#firsts + 1] = firstCard()
+        firsts[#firsts + 1] = noLockouts()
+        _G.AGC_TEST_LEVEL = cap
+        firsts[#firsts + 1] = firstCard()
+        firsts[#firsts + 1] = noLockouts()
+        out.remindersFirst = table.concat(firsts, "|")
+
+        WishlistService.ClearAll()
+        skills({})
+        _G.AGC_TEST_SAVED = savedWas
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
+        Where the carousel stands after a refresh or an arrow. Once the reader has
+        stepped it: on the card it was showing if that card is still there, wherever
+        it moved to; otherwise at the same number, clamped to the list. Before any
+        step: the first card, whatever was showing, so a better reminder arriving
+        later is what the reader sees. Session-only state lives in ui/Suggest.lua;
+        the decision is here so it can be asserted.
+    ]]
+    do
+        local function card(kind, name) return { kind = kind, name = name } end
+        local a, b, c = card("locked", "A"), card("station", "B"), card("lockout", "C")
+        local key = SuggestionService.ReminderKey
+        local at = SuggestionService.ReminderPosition
+        out.reminderPosition = table.concat({
+            at({ a, b, c }, 2, key(b), true),  -- unchanged list: stays
+            at({ c, b, a }, 2, key(a), true),  -- reordered: follows its card
+            at({ b, c }, 2, key(b), true),     -- shrank ahead of it: follows
+            at({ a, c }, 3, key(card("station", "X")), true), -- its card gone: clamped
+            at({ a }, 3, nil, true),           -- shrank under it: clamped
+            at({}, 2, key(a), true),           -- nothing left
+            at({ a, b, c }, nil, nil, true),   -- first draw
+            at({ a, b, c }, 0, nil, true),     -- stepped before the first
+            at({ a, b, c }, 4, nil, true),     -- stepped past the last
+            tostring(key(card("enchant", nil))),
+            at({ c, a, b }, 2, key(a), false), -- never stepped: a lockout arrived first
+            at({ a, b, c }, 3, key(c), nil),   -- never stepped: first, not the last shown
+            at({}, 2, key(a), false),          -- never stepped, nothing to show
+        }, ",")
+    end
+
+    --[[
+        One card per instance in the carousel: where two kinds name the same place,
+        the more specific stays where it stands -- lockout, then station, then the
+        unlock, then a plain instance card. The enchant card names no instance.
+    ]]
+    do
+        local function card(kind, name) return { kind = kind, name = name } end
+        local function shown(cards)
+            local parts = {}
+            for _, entry in ipairs(SuggestionService.OneCardPerInstance(cards)) do
+                parts[#parts + 1] = entry.kind .. ":" .. tostring(entry.name or "")
+            end
+            return table.concat(parts, "+")
+        end
+        out.remindersOnePerInstance = table.concat({
+            shown({ card("partial", "BRD"), card("station", "BRD"), card("station", "Scholo"),
+                card("enchant", nil) }),
+            shown({ card("lockout", "MC"), card("station", "BRD"), card("locked", "BRD"),
+                card("wishlist", "MC") }),
+            shown({ card("unvisited", "A"), card("locked", "A") }),
+            shown({ card("station", "A"), card("station", "A") }),
+        }, ",")
+    end
+
+    --[[
+        The page's redraw requests: one redraw per burst, after a short wait, and
+        none while the page is not visible -- an equipment-set swap fires once per
+        slot, and two services both hear it. The stub queues timers until run.
+    ]]
+    do
+        for _ = 1, 10 do
+            if _G.__RunTimers() == 0 then break end
+        end
+        local visible, drawn = true, 0
+        local request = SuggestionService.CoalescedRequest(function() return visible end,
+            function() drawn = drawn + 1 end)
+        local parts = {}
+        for _ = 1, 12 do request() end
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = false
+        request()
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = true
+        request()
+        visible = false
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        visible = true
+        request()
+        parts[#parts + 1] = _G.__RunTimers() .. ":" .. drawn
+        out.suggestCoalesce = table.concat(parts, ",")
+    end
+
+    --[[
+        Missing enchants. The stub writes the enchant into the equipped item's link
+        (AGC_TEST_ENCHANTS), with empty fields on Forever and zeros on the Classic
+        line for a bare item, so each spelling is read on some client. Legs and rings
+        count on TBC only, rings only with Enchanting 360; head and shoulders never
+        (reputation enchants on TBC, librams elsewhere); the ranged slot never; a
+        held-in-off-hand item never; a two-hander once.
+    ]]
+    do
+        local levelWas = _G.AGC_TEST_LEVEL
+        local SKILLS = _G.AGC_TEST_SKILLS
+        local ITEMS, EQUIPPED, ENCHANTS = _G.AGC_TEST_ITEMS, _G.AGC_TEST_EQUIPPED,
+            _G.AGC_TEST_ENCHANTS
+        local cap = Compat.GetMaxPlayerLevel()
+        local function skills(list)
+            for key in pairs(SKILLS) do SKILLS[key] = nil end
+            for index, row in ipairs(list or {}) do SKILLS[index] = row end
+        end
+        local function wear(slot, itemID, item, enchant)
+            ITEMS[itemID] = item
+            EQUIPPED[slot] = itemID
+            ENCHANTS[slot] = enchant
+        end
+        local function clear()
+            for key in pairs(EQUIPPED) do EQUIPPED[key] = nil end
+            for key in pairs(ENCHANTS) do ENCHANTS[key] = nil end
+        end
+        local function missing()
+            local names = {}
+            for _, row in ipairs(EnchantService.Missing()) do
+                names[#names + 1] = row.slotName
+                if type(row.slot) ~= "number" or type(row.itemLink) ~= "string" then
+                    names[#names + 1] = "badrow"
+                end
+            end
+            return #names > 0 and table.concat(names, "+") or "none"
+        end
+        local equippedWas = {}
+        for key, value in pairs(EQUIPPED) do equippedWas[key] = value end
+        clear()
+
+        local ARMOR, WEAPON = 4, 2
+        _G.AGC_TEST_LEVEL = cap
+        skills({})
+        wear(15, 990901, { ilvl = 60, equipLoc = "INVTYPE_CLOAK", classID = ARMOR, subclassID = 1 })
+        wear(9, 990902, { ilvl = 60, equipLoc = "INVTYPE_WRIST", classID = ARMOR, subclassID = 4 }, 1883)
+        wear(5, 990903, { ilvl = 60, equipLoc = "INVTYPE_CHEST", classID = ARMOR, subclassID = 4 })
+        wear(16, 990904, { ilvl = 60, equipLoc = "INVTYPE_2HWEAPON", classID = WEAPON, subclassID = 1 })
+        wear(1, 990905, { ilvl = 60, equipLoc = "INVTYPE_HEAD", classID = ARMOR, subclassID = 4 })
+        wear(18, 990906, { ilvl = 60, equipLoc = "INVTYPE_RANGED", classID = WEAPON, subclassID = 2 })
+        wear(11, 990907, { ilvl = 60, equipLoc = "INVTYPE_FINGER", classID = ARMOR, subclassID = 0 })
+        wear(3, 990915, { ilvl = 60, equipLoc = "INVTYPE_SHOULDER", classID = ARMOR, subclassID = 4 })
+        wear(7, 990916, { ilvl = 60, equipLoc = "INVTYPE_LEGS", classID = ARMOR, subclassID = 4 })
+        local results = { missing() }
+        skills({ { name = "Enchanting", rank = 360 } })
+        results[#results + 1] = missing()
+        skills({ { name = "Enchanting", rank = 359 } })
+        results[#results + 1] = missing()
+        skills({})
+
+        -- The off hand: a held-in-off-hand item does not count, a shield does.
+        wear(16, 990908, { ilvl = 60, equipLoc = "INVTYPE_WEAPONMAINHAND", classID = WEAPON, subclassID = 0 })
+        wear(17, 990909, { ilvl = 60, equipLoc = "INVTYPE_HOLDABLE", classID = ARMOR, subclassID = 0 })
+        local held = missing()
+        wear(17, 990910, { ilvl = 60, equipLoc = "INVTYPE_SHIELD", classID = ARMOR, subclassID = 6 })
+        results[#results + 1] = held .. "/" .. missing()
+
+        --[[
+            Below the cap only rare-or-better gear within five levels counts, and an
+            item the client has not cached is skipped rather than nagged about.
+        ]]
+        clear()
+        _G.AGC_TEST_LEVEL = cap - 10
+        wear(15, 990911, { ilvl = 50, minLevel = 48, quality = 2, equipLoc = "INVTYPE_CLOAK", classID = ARMOR, subclassID = 1 })
+        wear(5, 990912, { ilvl = 50, minLevel = cap - 15, quality = 3, equipLoc = "INVTYPE_CHEST", classID = ARMOR, subclassID = 4 })
+        wear(16, 990913, { ilvl = 45, minLevel = cap - 16, quality = 4, equipLoc = "INVTYPE_WEAPON", classID = WEAPON, subclassID = 0 })
+        wear(8, 990914, { ilvl = 50, minLevel = cap - 10, quality = 3, uncached = true, equipLoc = "INVTYPE_FEET", classID = ARMOR, subclassID = 4 })
+        results[#results + 1] = missing()
+
+        -- No inventory-link API at all: nothing, not an error.
+        local linkApi = _G.GetInventoryItemLink
+        _G.GetInventoryItemLink = nil
+        local ok, none = pcall(EnchantService.Missing)
+        _G.GetInventoryItemLink = linkApi
+        results[#results + 1] = (ok and type(none) == "table" and #none == 0) and "noapi" or "error"
+        out.enchantMissing = table.concat(results, ",")
+
+        --[[
+            The reminder: last in the carousel at the cap, worded within the small
+            pane, and no effect on any instance's score.
+        ]]
+        clear()
+        _G.AGC_TEST_LEVEL = cap
+        WishlistService.ClearAll()
+        local function order()
+            local names = {}
+            for _, entry in ipairs(SuggestionService.GetRanked()) do names[#names + 1] = entry.name end
+            return table.concat(names, "|")
+        end
+        local bareOrder = order()
+        local bareReminders = SuggestionService.GetReminders(SuggestionService.GetRanked())
+        local hadEnchant = false
+        for _, entry in ipairs(bareReminders) do
+            if entry.kind == "enchant" then hadEnchant = true end
+        end
+        wear(15, 990901, ITEMS[990901])
+        wear(9, 990902, ITEMS[990902])
+        wear(16, 990908, ITEMS[990908])
+        local reminders = SuggestionService.GetReminders(SuggestionService.GetRanked())
+        local last = reminders[#reminders]
+        out.enchantReminder = table.concat({
+            hadEnchant and "bare-had-card" or "bare-none",
+            (last and last.kind == "enchant" and last.title == "Enchants") and "last" or "notlast",
+            #reminders == #bareReminders + 1 and "added" or "count",
+            order() == bareOrder and "unscored" or "moved",
+        }, ",")
+        local function said(entry)
+            local lines, used = SuggestionService.Describe(entry, "small")
+            return table.concat(lines, "|") .. " [" .. used .. "/3]"
+        end
+        out.enchantLine = said(last or {})
+        local function slots(...)
+            local rows = {}
+            for index, name in ipairs({ ... }) do
+                rows[index] = { slot = index, slotName = name, itemLink = "item:1" }
+            end
+            return { kind = "enchant", title = "Enchants", missing = rows }
+        end
+        out.enchantLineOne = said(slots("cloak"))
+        out.enchantLineMany = said(slots("cloak", "chest", "bracers", "gloves", "legs",
+            "boots", "main hand", "off hand", "first ring", "second ring"))
+
+        -- Changing gear tells listeners, once per event.
+        local told = 0
+        EnchantService.RegisterChangeListener(function() told = told + 1 end)
+        local fired = _G.__FireEvent("PLAYER_EQUIPMENT_CHANGED", 15, true)
+        out.enchantEvent = told .. ":" .. (fired > 0 and "fired" or "unheard")
+
+        -- /run AGC_DebugEnchants(): a line per slot with its verdict, then the total.
+        ENCHANTS[9] = 1883
+        local printWas, printed = _G.print, {}
+        _G.print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do parts[#parts + 1] = tostring((select(index, ...))) end
+            printed[#printed + 1] = table.concat(parts, " ")
+        end
+        local debugOk = pcall(_G.AGC_DebugEnchants)
+        _G.print = printWas
+        local joined = table.concat(printed, "\\n")
+        out.enchantDebug = (debugOk and joined:find("cloak", 1, true)
+            and joined:find("no enchant", 1, true)
+            and joined:find("enchanted", 1, true)
+            and joined:find("empty", 1, true)) and #printed or 0
+
+        clear()
+        for key, value in pairs(equippedWas) do EQUIPPED[key] = value end
+        skills({})
+        _G.AGC_TEST_LEVEL = levelWas
+    end
+
+    --[[
+        /agcprobe's three unknowns: the saved-instance API, the skill-line API and
+        item level. Which of them each client has is exactly what is not known, so
+        the probe is run twice per client -- every one of those APIs present, then
+        every one absent -- and must finish without error both times and say what
+        it found. Output is captured from print rather than shown.
+    ]]
+    do
+        local PROBE_APIS = {
+            "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo",
+            "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions",
+            "GetProfessionInfo", "C_TradeSkillUI", "GetDetailedItemLevelInfo",
+            "C_Item", "GetItemInfo", "GetItemInfoInstant", "GetInventoryItemID",
+        }
+        local saved = {}
+        for _, name in ipairs(PROBE_APIS) do saved[name] = _G[name] end
+        local printWas = _G.print
+        local lines
+        _G.print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do
+                parts[#parts + 1] = tostring((select(index, ...)))
+            end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+        local function run()
+            lines = {}
+            local ok, err = pcall(function()
+                _G.AGC_Probe()
+                _G.__RunTimers()
+            end)
+            return ok and "ok" or ("error: " .. tostring(err))
+        end
+        local function anyLine(...)
+            local needles = { ... }
+            for _, line in ipairs(lines) do
+                local all = true
+                for _, needle in ipairs(needles) do
+                    if not line:find(needle, 1, true) then all = false break end
+                end
+                if all then return 1 end
+            end
+            return 0
+        end
+
+        local askedRaidInfo = false
+        local function ItemInfo(itemID)
+            return "Item " .. tostring(itemID), "link", 4, 63, 55, "Weapon",
+                "Two-Handed Swords", 1, "INVTYPE_2HWEAPON"
+        end
+        local function Instant(itemID)
+            return itemID, "Weapon", "Two-Handed Swords", "INVTYPE_2HWEAPON", 1, 2, 8
+        end
+        local function Detailed() return 66, false, 66 end
+        local SKILLS = {
+            { "Professions", true },
+            { "Mining", false, nil, 150, 0, 0, 300 },
+            { "Cooking", false, nil, 75, 0, 0, 150 },
+        }
+        _G.GetNumSavedInstances = function() return 1 end
+        _G.GetSavedInstanceInfo = function(index)
+            if index ~= 1 then return nil end
+            return "Molten Core", 409, 3600, 9, true, false, 0, true, 40
+        end
+        _G.RequestRaidInfo = function() askedRaidInfo = true end
+        _G.GetNumSkillLines = function() return #SKILLS end
+        _G.GetSkillLineInfo = function(index)
+            local row = SKILLS[index]
+            if not row then return nil end
+            return table.unpack(row, 1, 7)
+        end
+        _G.GetProfessions = function() return 1, nil, nil, nil, 2 end
+        _G.GetProfessionInfo = function(index)
+            if index == 1 then return "Alchemy", 1, 200, 300 end
+            if index == 2 then return "Cooking", 1, 75, 150 end
+            return nil
+        end
+        _G.C_TradeSkillUI = {}
+        _G.GetDetailedItemLevelInfo = Detailed
+        _G.C_Item = {
+            GetItemInfo = ItemInfo,
+            GetItemInfoInstant = Instant,
+            GetDetailedItemLevelInfo = Detailed,
+        }
+        _G.GetItemInfo = ItemInfo
+        _G.GetItemInfoInstant = Instant
+        _G.GetInventoryItemID = function(_, slot)
+            if slot == 16 then return 19019 end
+            return nil
+        end
+        out.probeWithApis = run()
+        out.probeAsksRaidInfo = askedRaidInfo and 1 or 0
+        out.probeListsSaved = anyLine("Molten Core")
+        out.probeListsSkill = anyLine("Mining", "150/300")
+        out.probeListsProfession = anyLine("Alchemy", "200/300")
+        out.probeSkipsSkillHeaders = 1 - anyLine("Professions", "/")
+        out.probeMainHandLevel = anyLine("main hand", "19019", "63")
+        out.probeForeverItemLevel = anyLine("Forever item", "63")
+        out.probeDetailedLevel = anyLine("66")
+
+        for _, name in ipairs(PROBE_APIS) do _G[name] = nil end
+        out.probeWithoutApis = run()
+        local unreported = {}
+        for _, name in ipairs({
+            "GetNumSavedInstances", "GetSavedInstanceInfo", "RequestRaidInfo",
+            "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions",
+            "GetProfessionInfo", "C_TradeSkillUI", "GetDetailedItemLevelInfo",
+            "C_Item.GetDetailedItemLevelInfo",
+        }) do
+            if anyLine(name .. ":", "absent") == 0 then
+                unreported[#unreported + 1] = name
+            end
+        end
+        out.probeReportsAbsent = table.concat(unreported, ",")
+
+        for _, name in ipairs(PROBE_APIS) do _G[name] = saved[name] end
+        _G.print = printWas
+    end
+
     return out
 
 """
@@ -3425,6 +5071,169 @@ TRACKER_EXPECTED = {
     "trackerKillSignalSingleMark": 1,
     "trackerKillSignalNotBulk": 1,
     "trackerKillSignalNotHydrate": 1,
+}
+
+# /agcprobe, run with every saved-instance, skill-line and item-level API present
+# and then with none. Same on every client: the stub decides what exists here.
+PROBE_EXPECTED = {
+    "probeWithApis": "ok",
+    "probeAsksRaidInfo": 1,
+    "probeListsSaved": 1,
+    "probeListsSkill": 1,
+    "probeListsProfession": 1,
+    "probeSkipsSkillHeaders": 1,
+    "probeMainHandLevel": 1,
+    "probeForeverItemLevel": 1,
+    "probeDetailedLevel": 1,
+    "probeWithoutApis": "ok",
+    "probeReportsAbsent": "",
+}
+
+# Upgrades for you. Driven from the stub's item table, so the same on every client;
+# what differs per client is only which namespace answers, which
+# upgradeCompatProblems covers.
+UPGRADE_EXPECTED = {
+    "upgradeCompatProblems": "",
+    "upgradeEquipRules": (
+        "W60:plate=1,mail=0,cloth=0,cloak=1,shield=1,2h=1,wand=0,shirt=0"
+        " W30:plate=0,mail=1"
+        " M60:cloth=1,leather=0,staff=1,mace=0,shield=0,wand=1"
+        " P60:libram=1,totem=0,staff=0"
+        " R60:leather=1,offhand=1,axe2h=0"
+        " Pr60:offhand=0"
+    ),
+    # druid (usable, shown by class filter, upgrade): polearm, staff, 2H mace |
+    # a Wrath flavour keeps polearms
+    "druidPolearms": "000,111,111,wrath:1",
+    # equal, higher, ring over the weaker ring, ring under both, trinket into an
+    # empty slot, item above the character's level
+    "upgradeItemLevel": "0,1,1,0,1,0",
+    # worn trinket over its weaker pair, worn ring, worn chest, obtained wishlist
+    # item | an unworn trinket of the same level still counts
+    "upgradeSkipsWorn": "0,0,0,0,1",
+    # vs a worn 2H: 1H, better 2H, shield | vs 1H + shield: 2H between, 2H above both
+    # | dual wielder's 1H vs weaker hand, caster's 1H vs main hand
+    "upgradeWeapons": "0,1,0|0,1|1,0",
+    # holdables for casters only; the ranged slot compares within a family (bow,
+    # gun, crossbow | thrown | wand), and an empty one takes only the class's own
+    "upgradeOffHandAndRanged": (
+        "W:holdable=0,thrown=1 Wt:bow=0,thrown=1 M:holdable=1 Mw:wand=1"
+        " H:thrown=0,xbow=1 Hb:thrown=0,gun=1"
+    ),
+    "upgradeUncached": "0,0|1,1|1",
+    # both upgrades | after the cold item's answer: warm not looked at again, cold
+    # re-judged | after an equipment change: warm re-judged
+    "upgradeKeepsSettledVerdicts": "1,1|0,1|1",
+    "upgradeCount": "2:990502",
+    "upgradeHonoursFilter": 0,
+    "upgradeDebugHelper": 1,
+    "upgradeNoneWithoutApi": 0,
+    "upgradeNoneByDefault": 1,
+    "upgradeLiftsInBand": 1,
+    "upgradeEntryFields": 1,
+    "upgradeWishlistOutweighs": 1,
+    "upgradeRaidStaysOutOfBand": 1,
+    # 3 levels outside the band counts, 4 does not; no band counts only at the cap.
+    "upgradeNearBandOnly": "1,0",
+    "upgradeUnknownRangeAtCapOnly": "0,1",
+    # A cold first GetRanked asks about at most 20 items (the in-flight budget), at
+    # level 20 and at the cap, and none from an instance far outside the band.
+    "upgradeLookupsLow": 1,
+    "upgradeLookupsCap": 1,
+    "upgradeLookupsStayInBand": 0,
+    "upgradeRefreshSettles": 1,
+    "upgradeSilentServerSettles": 1,
+}
+
+# Raid lockouts. Driven from the stub's saved list, so the same on every client.
+LOCKOUT_EXPECTED = {
+    "lockoutCompat": (
+        "Molten Core:true:3600:true,Zul'Gurub:true:60:true,"
+        "Shadow Labyrinth:true:5:false|nil"
+    ),
+    # AQ40, case, Tempest Keep, Hyjal Summit (alias on TBC), Hyjal Summit (Forever's
+    # own), Sunken Temple, expired, a dungeon lockout, not saved
+    # unknown before the answer (no status, no saved field, no card) | known after
+    # | listeners told once
+    "lockoutUnknownUntilAnswered": "1,1,1",
+    "lockoutNames": "1,1,1,1,1,1,0,0,0",
+    "lockoutResetsIn": 100,
+    "lockoutAbsentIsNil": 1,
+    "lockoutAbsentLeavesRanking": 1,
+    "lockoutSavedPenalty": 1,
+    # bosses left (service:entry:rank) with 4 of 10 down | all 10 down | no progress
+    "lockoutBossesLeft": "6:6:kept,0:0:sunk,nil:nil:sunk",
+    # with a reason | saved to it | no reason | no API | below the cap
+    "lockoutCompanion": "lockout,fallback,fallback,fallback,levelling",
+    # requests made by ranking, by Request, listeners told, Request without the API
+    "lockoutRefresh": "0,1,1,ok",
+}
+
+# Profession stations. Driven from the stub's skills; TBC differs (set below).
+PROFESSION_EXPECTED = {
+    # skill lines alone | GetProfessions alone | neither | the client's own path
+    "professionCompat": (
+        "Alchemy=300,Mining=250|Alchemy=300,Mining=250|empty|Alchemy=300,Mining=250"
+    ),
+    "professionStationsResolve": "",
+    # BRD below both thresholds, at both, lower-case "mining" | Scholomance with
+    # Alchemy 300 | no professions | no API (and no best station)
+    "professionStations": "none,Blacksmithing+Mining,Mining,Alchemy,none,none:nil",
+    "professionEntry": 1,
+    "professionReadsPerRanking": 1,
+    # Card text within its pane: lines kept, then [lines used/budget]. Small panes
+    # hold 3 lines at 32 characters, the big one 5 at 35; longer wraps and costs 2.
+    "describeLockoutSmall": (
+        "Not saved this week.|2 wishlist items drop here.|3 upgrades for you drop here. [3/3]"
+    ),
+    "describeStationSmall": (
+        "The Black Anvil is here.|A wishlist item drops here.|2 upgrades for you drop here. [3/3]"
+    ),
+    "describeStationNoWishlist": (
+        "The Black Anvil is here.|The Black Forge is here.|Levels 52 to 60. [3/3]"
+    ),
+    "describeLargeEverything": (
+        "3 wishlist items drop here.|Saved. 2 bosses left.|4 upgrades for you drop here."
+        "|Quest to pick up: The Rise of the Machines. [5/5]"
+    ),
+    "describePartialSmall": "3 of 5 bosses defeated.|Levels 52 to 60. [2/3]",
+    "describeSavedCleared": (
+        "All 10 bosses defeated.|Saved. Resets in 1 day.|An upgrade for you drops here. [3/3]"
+    ),
+    # at the cap | with a lockout reason too | below the cap | no professions
+    "professionCompanion": "station,lockout,levelling,fallback",
+    # The carousel, per client below: levelling | levelling crafter | cap | cap with
+    # a wishlist raid and professions | no saved-instance API | no profession API |
+    # saved to the wishlist raid.
+    "remindersProblems": "",
+    # stepped: stays, follows, follows, clamped, clamped, empty, first, first, last;
+    # a card with no instance keys on its kind alone; never stepped: first, first,
+    # empty
+    "reminderPosition": "2,3,1,2,1,0,1,1,3,enchant:,1,1,0",
+    # station beats the plain card | lockout beats the raid, station the unlock |
+    # unlock beats the plain card | a repeat goes
+    "remindersOnePerInstance": (
+        "station:BRD+station:Scholo+enchant:,lockout:MC+station:BRD,locked:A,station:A"
+    ),
+    # twelve requests: one timer, one redraw | hidden: none | hidden before it
+    # fired: no redraw | a later burst: its own redraw
+    "suggestCoalesce": "1:1,0:1,1:1,1:2",
+    # Missing enchants, Era-shaped (TBC set below): at the cap | with Enchanting 360
+    # | 359 | held item / shield in the off hand | below the cap, where only the
+    # nearby rare chest counts and the uncached boots are skipped | no link API
+    "enchantMissing": (
+        "cloak+chest+main hand,cloak+chest+main hand,cloak+chest+main hand,"
+        "cloak+chest+main hand/cloak+chest+main hand+off hand,chest,noapi"
+    ),
+    "enchantReminder": "bare-none,last,added,unscored",
+    "enchantLine": "3 slots are missing an enchant: cloak, bracers, main hand. [3/3]",
+    "enchantLineOne": "1 slot is missing an enchant: cloak. [2/3]",
+    "enchantLineMany": (
+        "10 slots are missing an enchant: cloak, chest, bracers, gloves and 6 more. [3/3]"
+    ),
+    "enchantEvent": "1:fired",
+    # Ten slots and the total.
+    "enchantDebug": 11,
 }
 
 # The synthetic Probe Halls: an untagged boss, a forever one and a noforever one.
@@ -3643,6 +5452,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **TEXT_WIDGET_EXPECTED,
+        **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3784,6 +5595,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **TEXT_WIDGET_EXPECTED,
+        **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3925,6 +5738,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **TEXT_WIDGET_EXPECTED,
+        **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -4085,6 +5900,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **TEXT_WIDGET_EXPECTED,
+        **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -4230,6 +6047,8 @@ EXPECTED = {
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
         **TEXT_WIDGET_EXPECTED,
+        **PROBE_EXPECTED,
+        **UPGRADE_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -4241,6 +6060,69 @@ EXPECTED = {
         "unitDiedByNpcId": "594:0,7273:1,13282:1,4275:1,9040:0",
     },
 }
+
+# Compat.GetMaxPlayerLevel: as the client stands, with the API answering 62, with
+# no API, and pretending to be TBC. Forever ignores the API's answer.
+MAX_PLAYER_LEVEL = {
+    "era": "60,62,60,70",
+    "sod": "60,62,60,70",
+    "tbc": "70,62,70,70",
+    "forever": "60,60,60,70",
+    "forever_old": "60,60,60,70",
+}
+# The reminders carousel, as kinds (see the probe), and the station cards it holds.
+# Levelling leads with the next door; TBC at 65 and Forever (no minLevel anywhere)
+# have none, so the best raid leads, as the single card did. At the cap with a
+# wishlist raid the lockout card is that raid, so the best raid is not repeated --
+# except on SoD, whose best-ranked raid is another one. Scholomance's lab is
+# "classic", so TBC has one station card.
+_ERA_STATIONS = "Blackrock Depths=Blacksmithing,Scholomance=Alchemy"
+REMINDERS = {
+    "era": ("locked,locked+station+station,raid,lockout+station+station,"
+            "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+    "sod": ("locked,locked+station+station,raid,lockout+station+station+raid,"
+            "station+station+raid,lockout+raid,station+station+raid", _ERA_STATIONS),
+    "tbc": ("raid,raid+station,raid,lockout+station,station+raid,lockout,station+raid",
+            "Blackrock Depths=Blacksmithing"),
+    "forever": ("raid,raid+station+station,raid,lockout+station+station,"
+                "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+    "forever_old": ("raid,raid+station+station,raid,lockout+station+station,"
+                    "station+station+raid,lockout,station+station+raid", _ERA_STATIONS),
+}
+# The carousel's first card, kind:instance, with a wishlist item in the probe's raid
+# and no professions: levelling | levelling, no saved-instance API | at the cap |
+# at the cap, no saved-instance API. Levelling never leads with a lockout, so the
+# API makes no difference there. At the cap the lockout card is the wishlist raid,
+# and without lockout data the best raid leads instead -- on SoD a different one,
+# since Blackfathom Deeps is far below the cap.
+_HYJAL_FIRST = ("wishlist:Hyjal Summit|wishlist:Hyjal Summit|lockout:Hyjal Summit|"
+                "wishlist:Hyjal Summit")
+REMINDERS_FIRST = {
+    "era": ("locked:Blackwing Lair|locked:Blackwing Lair|lockout:Blackwing Lair|"
+            "wishlist:Blackwing Lair"),
+    "sod": ("locked:Blackwing Lair|locked:Blackwing Lair|lockout:Blackfathom Deeps|"
+            "unvisited:The Temple of Atal'hakkar"),
+    "tbc": ("wishlist:Blackwing Lair|wishlist:Blackwing Lair|lockout:Blackwing Lair|"
+            "wishlist:Blackwing Lair"),
+    "forever": _HYJAL_FIRST,
+    "forever_old": _HYJAL_FIRST,
+}
+for _client, _expected in EXPECTED.items():
+    _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
+    _expected.update(LOCKOUT_EXPECTED)
+    _expected.update(PROFESSION_EXPECTED)
+    _expected["reminders"], _expected["remindersStationCards"] = REMINDERS[_client]
+    _expected["remindersFirst"] = REMINDERS_FIRST[_client]
+    if _client == "tbc":
+        # The Scholomance lab is tagged "classic", so TBC has no station there.
+        _expected["professionStations"] = (
+            "none,Blacksmithing+Mining,Mining,none,none,none:nil")
+        # Legs count on TBC, and the ring with Enchanting 360; head and shoulders,
+        # whose enchants come from reputation there, do not.
+        _expected["enchantMissing"] = (
+            "cloak+chest+legs+main hand,cloak+chest+legs+main hand+first ring,"
+            "cloak+chest+legs+main hand,"
+            "cloak+chest+legs+main hand/cloak+chest+legs+main hand+off hand,chest,noapi")
 
 
 def main():

@@ -11,6 +11,16 @@ local components
 local suggest
 local panes = { }
 local offset = 0
+--[[
+	The right-hand carousel: the reminders last drawn, which one is showing, that
+	card's key, and whether the reader has stepped it since the page was opened. Only
+	a stepped carousel follows its card across a redraw; otherwise it shows the first,
+	which is the best (SuggestionService.ReminderPosition). Opening the page or the
+	journal starts again at the first card: a reminder is about now, and opening on
+	the third card from last time would hide what the first one says today.
+]]
+local reminders = { }
+local reminderPosition, reminderKey, reminderStepped = 1, nil, false
 
 --[[
 	Blizzard's own Adventure Guide furniture, measured off
@@ -200,48 +210,12 @@ end
 --[[
 	What to say about an instance, from what the service decided is true of it.
 
-	The service picks which of the four cases holds; the words are here, because
-	they are the part that is cosmetic. The level line is added separately so an
-	instance with no range -- Forever's -- simply has one line fewer rather than a
-	sentence with a hole in it.
+	The words and which of them fit live in SuggestionService.Describe, because a
+	card can now carry more reasons than its pane holds and choosing which survive
+	is tested without frames. The view says which pane, and joins the lines.
 ]]
-local function Describe(suggestion)
-	local lines = { }
-	if suggestion.kind == "wishlist" then
-		local count = suggestion.wanted
-		lines[1] = count == 1
-				and "An item you are still hunting drops here."
-				or ("%d items you are still hunting drop here."):format(count)
-	elseif suggestion.kind == "locked" then
-		-- The door, which is the one thing the other three panes never mention:
-		-- they only ever show what can be entered today.
-		lines[1] = ("Opens at level %d."):format(suggestion.unlockLevel or 0)
-	elseif suggestion.kind == "unvisited" then
-		lines[1] = "You have never set foot in here."
-	elseif suggestion.kind == "partial" then
-		lines[1] = ("%d of %d bosses defeated."):format(suggestion.defeated, suggestion.total)
-	else
-		lines[1] = ("All %d bosses defeated."):format(suggestion.total)
-	end
-	local range = suggestion.levelRange
-	if range then
-		lines[#lines + 1] = range[1] == range[2]
-				and ("Level %d."):format(range[1])
-				or ("Levels %d to %d."):format(range[1], range[2])
-	end
-	--[[
-		The quests, named when there is one of them. A single quest's name is the
-		useful thing to say and fits the pane; nine names would be the pane's whole
-		contents, so those are counted instead.
-	]]
-	local quests = suggestion.quests or 0
-	if quests == 1 and suggestion.questName then
-		lines[#lines + 1] = ("Quest to pick up: %s."):format(suggestion.questName)
-	elseif quests == 1 then
-		lines[#lines + 1] = "One quest here is still open."
-	elseif quests > 1 then
-		lines[#lines + 1] = ("%d quests here are still open."):format(quests)
-	end
+local function Describe(suggestion, large)
+	local lines = SuggestionService.Describe(suggestion, large and "large" or "small")
 	return table.concat(lines, "\n")
 end
 
@@ -254,6 +228,7 @@ end
 	can.
 ]]
 local function ButtonLabel(suggestion)
+	if suggestion.kind == "enchant" then return "Character" end
 	if suggestion.kind == "locked" then return "Preview" end
 	if suggestion.kind == "cleared" then return "Revisit" end
 	return "Open"
@@ -330,6 +305,51 @@ local function LeftOffCard()
 	}
 end
 
+--[[
+	The enchant card's portrait: the Enchanting profession's own icon, a plain file
+	path that every client in the line carries (CLAUDE.md, "Artwork": no atlas names).
+]]
+local ENCHANT_ICON = "Interface\\Icons\\Trade_Engraving"
+
+--[[
+	The enchant card's button opens the character pane, where the gear is.
+
+	ToggleCharacter is Blizzard's own call for the C key. Opening a panel from addon
+	code is fine out of combat; in combat lockdown the panel manager is not ours to
+	drive, so the click does nothing then rather than risk a blocked action. A pane
+	already open is left alone rather than toggled shut. No button at all on a client
+	without the function.
+]]
+local function CanOpenCharacterPane()
+	return ToggleCharacter ~= nil
+end
+
+local function OpenCharacterPane()
+	if not CanOpenCharacterPane() or InCombatLockdown() then return end
+	if PaperDollFrame and PaperDollFrame:IsVisible() then return end
+	ToggleCharacter("PaperDollFrame")
+end
+
+--[[
+	The ring on the enchant card's shoulder: the first bare item's icon, and every slot
+	in the tooltip, since the card's own line counts the tail once there are many.
+]]
+local function EnchantBadge(entry)
+	local missing = entry.missing or { }
+	local first = missing[1]
+	if not first then return nil end
+	local lines = { }
+	for index, row in ipairs(missing) do
+		local slotName = row.slotName:gsub("^%l", string.upper)
+		lines[index] = ("%s: %s"):format(slotName, row.itemLink)
+	end
+	return {
+		icon = Compat.GetItemIcon(tonumber(first.itemLink:match("item:(%-?%d+)"))),
+		title = "Missing an enchant",
+		lines = lines,
+	}
+end
+
 local function GoTo(suggestion)
 	local instance = suggestion and suggestion.instance
 	if not instance then return end
@@ -383,10 +403,11 @@ local function RewardOnLeave()
 end
 
 --[[
-	The reward corner: the one wishlist item that pulled this instance up.
+	The reward corner: the one wishlist item that pulled this instance up, or else
+	its best upgrade.
 
-	Shown only for a wishlist suggestion, because on any other kind the ring would
-	be making a promise the ranking never made.
+	Shown only when one of those is there, because otherwise the ring would be
+	making a promise the ranking never made.
 ]]
 local function BuildReward(pane)
 	pane.reward = CreateFrame("Frame", nil, pane)
@@ -408,6 +429,8 @@ local function BuildPane(parent, large)
 	local pane = CreateFrame("Frame", nil, parent)
 	local piece = large and LARGE or SMALL
 	pane:SetSize(piece.width, piece.height)
+	-- Which text budget the description gets (SuggestionService.TEXT_BUDGETS).
+	pane.large = large and true or false
 
 	pane.bg = pane:CreateTexture(nil, "BACKGROUND")
 	ApplyPiece(pane.bg, piece)
@@ -427,7 +450,12 @@ local function BuildPane(parent, large)
 
 	pane.button = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
 	pane.button:SetScript("OnClick", function(self)
-		GoTo(self:GetParent().entry)
+		local entry = self:GetParent().entry
+		if entry and entry.kind == "enchant" then
+			OpenCharacterPane()
+			return
+		end
+		GoTo(entry)
 	end)
 
 	BuildReward(pane)
@@ -516,7 +544,38 @@ local function ShowBadge(pane, badge)
 	pane.reward.itemLink = badge.itemLink
 	pane.reward.tooltipTitle = badge.title
 	pane.reward.tooltipLines = badge.lines
+	-- Only the big pane labels its ring, and the label says why the item is there.
+	if pane.reward.label then
+		pane.reward.label:SetText(badge.label or "Still wanted")
+	end
 	pane.reward:Show()
+end
+
+--[[
+	What an instance's ring holds: the wishlist item if one pulled it up, since the
+	player chose that, otherwise the best upgrade. Nothing for any other entry, so the
+	ring never makes a promise the ranking did not. Asked of the count rather than the
+	kind, because the lockout card carries a wishlist item under its own kind.
+]]
+local function InstanceBadge(entry)
+	local item = (entry.wanted or 0) > 0 and entry.wantedItem
+	if item then
+		return {
+			icon = Compat.GetItemIcon(item.itemID),
+			itemLink = item.itemLink,
+			label = "Still wanted",
+		}
+	end
+	if entry.upgradeItem then
+		return {
+			icon = Compat.GetItemIcon(entry.upgradeItem),
+			-- A bare item string is enough for SetHyperlink, and is all a cold
+			-- cache can offer.
+			itemLink = "item:" .. entry.upgradeItem,
+			label = "Upgrade",
+		}
+	end
+	return nil
 end
 
 local function FillPane(pane, entry)
@@ -526,6 +585,17 @@ local function FillPane(pane, entry)
 		return
 	end
 	pane:Show()
+
+	-- The enchant reminder: worded by the service like an instance, but about gear.
+	if entry.kind == "enchant" then
+		SetIcon(pane.icon, ENCHANT_ICON)
+		pane.title:SetText(entry.title)
+		pane.description:SetText(Describe(entry, pane.large))
+		pane.button:SetText(ButtonLabel(entry))
+		pane.button:SetShown(CanOpenCharacterPane())
+		ShowBadge(pane, EnchantBadge(entry))
+		return
+	end
 
 	if not entry.instance then
 		SetIcon(pane.icon, entry.icon)
@@ -538,14 +608,10 @@ local function FillPane(pane, entry)
 
 	SetIcon(pane.icon, InstanceIcon(entry.instance))
 	pane.title:SetText(entry.name)
-	pane.description:SetText(Describe(entry))
+	pane.description:SetText(Describe(entry, pane.large))
 	pane.button:SetText(ButtonLabel(entry))
 	pane.button:Show()
-	local item = entry.kind == "wishlist" and entry.wantedItem
-	ShowBadge(pane, item and {
-		icon = Compat.GetItemIcon(item.itemID),
-		itemLink = item.itemLink,
-	} or nil)
+	ShowBadge(pane, InstanceBadge(entry))
 end
 
 local function Step(by)
@@ -560,6 +626,43 @@ local function Step(by)
 	component.Refresh()
 end
 
+-- The spellbook's page arrows, which both carousels use. `which` is "Prev" or "Next".
+local function PageArrow(parent, which, onClick)
+	local arrow = CreateFrame("Button", nil, parent)
+	arrow:SetSize(32, 32)
+	local base = "Interface\\Buttons\\UI-SpellbookIcon-" .. which .. "Page-"
+	arrow:SetNormalTexture(base .. "Up")
+	arrow:SetPushedTexture(base .. "Down")
+	arrow:SetDisabledTexture(base .. "Disabled")
+	arrow:SetScript("OnClick", onClick)
+	return arrow
+end
+
+-- The right-hand card's arrows and wheel: one reminder at a time, stopping at the ends.
+local function StepReminder(by)
+	if #reminders < 2 then return end
+	local wanted = SuggestionService.ReminderPosition(reminders, reminderPosition + by, nil, true)
+	if wanted == reminderPosition then return end
+	-- No key: an arrow asks for a position, not for the card that was showing. From
+	-- here on a redraw follows the card the reader chose.
+	reminderPosition, reminderKey, reminderStepped = wanted, nil, true
+	PlaySound(SOUNDKIT.IG_ABILITY_PAGE_TURN)
+	component.Refresh()
+end
+
+--[[
+	Shown only when there is somewhere to go: a single reminder is a card, not a
+	carousel, and arrows on it would promise more. Lit like the big pane's otherwise.
+]]
+local function ShowReminderArrows()
+	local pane = panes.secondary
+	local several = #reminders > 1
+	pane.prev:SetShown(several)
+	pane.next:SetShown(several)
+	pane.prev:SetEnabled(reminderPosition > 1)
+	pane.next:SetEnabled(reminderPosition < #reminders)
+end
+
 --[[
 	The three panes, each answering its own question.
 
@@ -567,7 +670,8 @@ end
 	two's business -- retail's own frame calls it the *primary* offset for that
 	reason, and fills its Suggestion2 and Suggestion3 from elsewhere entirely.
 
-	So: what to do now, what opens up next, and where this character left off.
+	So: what to do now, the reminders (what opens up next, lockouts, stations,
+	enchants -- a carousel of its own), and where this character left off.
 	Each side pane falls back to the ranking when it has nothing of its own to
 	say, because an empty pane is a hole in the artwork rather than a blank space.
 ]]
@@ -580,21 +684,50 @@ function component.Refresh()
 		suggest.empty:Show()
 		suggest.prev:SetEnabled(false)
 		suggest.next:SetEnabled(false)
+		-- The position and key are kept, so the carousel comes back where it was.
+		reminders = { }
+		ShowReminderArrows()
 		return
 	end
 
 	suggest.empty:Hide()
 	if offset > #ranked - 1 then offset = 0 end
 	FillPane(panes.primary, ranked[offset + 1])
-	FillPane(panes.secondary, SuggestionService.GetCompanion(ranked))
+	reminders = SuggestionService.GetReminders(ranked)
+	reminderPosition = SuggestionService.ReminderPosition(reminders, reminderPosition, reminderKey,
+		reminderStepped)
+	local reminder = reminders[reminderPosition]
+	-- Kept only when there is a card, so an empty draw does not forget the last one.
+	if reminder then reminderKey = SuggestionService.ReminderKey(reminder) end
+	FillPane(panes.secondary, reminder)
+	ShowReminderArrows()
 	FillPane(panes.tertiary, LeftOffCard() or ranked[3])
 	suggest.prev:SetEnabled(offset > 0)
 	suggest.next:SetEnabled(offset + 1 < #ranked)
 end
 
-function component.Show()
+--[[
+	A fresh look at the page: the carousel back on its first card with nothing
+	followed, a fresh saved list, and a redraw. The saved list's answer redraws
+	through the listener in Init; it is asked for here and not in Refresh, which that
+	answer calls.
+
+	Run as the page becomes visible -- the tab clicked, or the journal reopened on
+	this page, which shows the frame again without calling Show -- so a page that was
+	not redrawn while the journal was closed is drawn fresh before it is seen.
+]]
+local function Open()
+	reminderPosition, reminderKey, reminderStepped = 1, nil, false
+	LockoutService.Request()
 	component.Refresh()
+end
+
+function component.Show()
+	-- Already on screen (the tab clicked again) is a fresh look too; otherwise the
+	-- frame's OnShow opens it as it becomes visible.
+	local wasVisible = suggest:IsVisible()
 	components.EncounterJournal.SetCurrentView(suggest)
+	if wasVisible then Open() end
 	components.NavBar.Reset()
 end
 
@@ -632,24 +765,42 @@ function component.Init(components_)
 		on the page for the same reason: what they page is the thing they are drawn
 		on, and a reader should not have to find that out by pressing one.
 	]]
-	suggest.prev = CreateFrame("Button", nil, panes.primary)
-	suggest.prev:SetSize(32, 32)
+	suggest.prev = PageArrow(panes.primary, "Prev", function() Step(-1) end)
 	suggest.prev:SetPoint("BOTTOMLEFT", 14, 10)
-	suggest.prev:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Up")
-	suggest.prev:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Down")
-	suggest.prev:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-PrevPage-Disabled")
-	suggest.prev:SetScript("OnClick", function() Step(-1) end)
-
-	suggest.next = CreateFrame("Button", nil, panes.primary)
-	suggest.next:SetSize(32, 32)
+	suggest.next = PageArrow(panes.primary, "Next", function() Step(1) end)
 	suggest.next:SetPoint("BOTTOMRIGHT", -14, 10)
-	suggest.next:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up")
-	suggest.next:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Down")
-	suggest.next:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Disabled")
-	suggest.next:SetScript("OnClick", function() Step(1) end)
 
 	suggest:EnableMouseWheel(true)
 	suggest:SetScript("OnMouseWheel", function(_, delta) Step(delta > 0 and -1 or 1) end)
+
+	--[[
+		The same arrows on the right-hand card, paging its reminders. On the button's
+		row at the right, where nothing else is: the button ends 186 across, the
+		description is 240 wide from 70 and three lines end about 97 down, and these
+		start 262 across and 104 down. The ring and its badge are on the left.
+
+		The wheel too, over this card alone, while it has more than one reminder. A
+		frame that takes the wheel keeps it from the page behind, so with one card or
+		none -- nothing to page here -- the wheel pages the big pane, as it did before
+		this card had a carousel. The bottom card takes no wheel and always pages the
+		big one.
+	]]
+	local side = panes.secondary
+	side.next = PageArrow(side, "Next", function() StepReminder(1) end)
+	side.next:SetPoint("TOPRIGHT", -16, -104)
+	side.prev = PageArrow(side, "Prev", function() StepReminder(-1) end)
+	side.prev:SetPoint("RIGHT", side.next, "LEFT", -2, 0)
+	side.prev:Hide()
+	side.next:Hide()
+	side:EnableMouseWheel(true)
+	side:SetScript("OnMouseWheel", function(_, delta)
+		local by = delta > 0 and -1 or 1
+		if #reminders < 2 then
+			Step(by)
+		else
+			StepReminder(by)
+		end
+	end)
 
 	--[[
 		Nothing to suggest happens on a client whose whole instance list is behind
@@ -662,14 +813,33 @@ function component.Init(components_)
 	suggest.empty:SetText("Nothing to suggest yet. Come back a few levels from now.")
 	suggest.empty:Hide()
 
+	suggest:SetScript("OnShow", Open)
+
+	--[[
+		Every listener below asks through one coalescing request: gear changing
+		reaches both UpgradeService and EnchantService, and a set swap fires once per
+		slot, so a burst is one redraw. Nothing is drawn while the page is not
+		visible -- a closed journal included -- and Open redraws it when it is seen.
+	]]
+	local RequestRefresh = SuggestionService.CoalescedRequest(
+		function() return suggest:IsVisible() end, component.Refresh)
+
 	--[[
 		The ranking reads the wishlist, so adding or removing an item while this is
 		open should move the panes. ui/Loot.lua owns the single OnWishlistChanged
 		slot, which is why this registers rather than assigns.
 	]]
-	WishlistService.RegisterChangeListener(function()
-		if suggest:IsShown() then component.Refresh() end
-	end)
+	WishlistService.RegisterChangeListener(RequestRefresh)
+
+	-- Upgrades change with what is worn and fill in as item data arrives, so the
+	-- panes follow them for the same reason.
+	UpgradeService.RegisterChangeListener(RequestRefresh)
+
+	-- And lockouts, when the server's answer to LockoutService.Request arrives.
+	LockoutService.RegisterChangeListener(RequestRefresh)
+
+	-- And the enchant card, when gear or level changes.
+	EnchantService.RegisterChangeListener(RequestRefresh)
 
 	suggest:Hide()
 end

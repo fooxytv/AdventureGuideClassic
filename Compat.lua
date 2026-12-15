@@ -149,6 +149,17 @@ end
 Compat.isVanillaLoot = Compat.isEraClient or Compat.isForever
 
 --[[
+	Whether Druids can use polearms: from Wrath (3.0) on. Era, SoD, TBC and Forever
+	are all before that. A function over the flavour rather than a flag, so the
+	client tuner's pretend flavour reaches it without SetPretend having to know.
+]]
+local POLEARM_DRUID_FLAVORS = { wrath = true, cata = true, retail = true }
+
+function Compat.DruidsUsePolearms()
+	return POLEARM_DRUID_FLAVORS[Compat.flavor] == true
+end
+
+--[[
 	A spell's name and icon.
 
 	The GetSpellInfo global is gone on the mainline-family clients, Forever included,
@@ -206,6 +217,158 @@ function Compat.GetItemIcon(itemID)
 	end
 
 	return nil
+end
+
+--[[
+	An item's level, or nil when the client cannot say.
+
+	Which item-level call each client carries is not settled -- /agcprobe reports it --
+	so every candidate is tried in turn: GetDetailedItemLevelInfo from C_Item and as a
+	global, then the fourth return of GetItemInfo, C_Item first. nil both for an item
+	the client has not cached yet and for a client with none of these, so a caller
+	treats "unknown" as unknown rather than as zero.
+]]
+function Compat.GetItemLevel(item)
+	if not item then return nil end
+
+	local detailed = (C_Item and C_Item.GetDetailedItemLevelInfo) or _G.GetDetailedItemLevelInfo
+	if detailed then
+		local level = detailed(item)
+		if level and level > 0 then return level end
+	end
+
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if getInfo then
+		local _, _, _, level = getInfo(item)
+		if level and level > 0 then return level end
+	end
+
+	return nil
+end
+
+--[[
+	The level a character needs to equip an item: GetItemInfo's fifth return, C_Item
+	first. nil until the item is cached, like the item level beside it.
+]]
+function Compat.GetItemRequiredLevel(item)
+	if not item then return nil end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if not getInfo then return nil end
+	local name, _, _, _, minLevel = getInfo(item)
+	if not name then return nil end
+	return minLevel or 0
+end
+
+--[[
+	An item's quality (0 poor ... 3 rare, 4 epic): GetItemInfo's third return, C_Item
+	first. nil until the item is cached, like the two above.
+]]
+function Compat.GetItemQuality(item)
+	if not item then return nil end
+	local getInfo = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+	if not getInfo then return nil end
+	local name, _, quality = getInfo(item)
+	if not name then return nil end
+	return quality
+end
+
+--[[
+	Where an item goes and what kind it is: equipLoc ("INVTYPE_HEAD"), classID and
+	subclassID, from GetItemInfoInstant -- static client data, so it answers for an
+	item the client has never seen. C_Item's first, then the global. nil when neither
+	exists or the item is unknown.
+]]
+function Compat.GetEquipLoc(item)
+	if not item then return nil end
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+	if not instant then return nil end
+	local _, _, _, equipLoc, _, classID, subclassID = instant(item)
+	return equipLoc, classID, subclassID
+end
+
+--[[
+	The instances this character is saved to, as
+	{ { name, locked, resetsIn, isRaid, numEncounters, encounterProgress } }: the
+	client's own name for each, whether the lockout still holds (an extended one
+	counts), seconds until it resets, whether it is a raid, and how many bosses it
+	has and how many are down this lockout -- GetSavedInstanceInfo's 11th and 12th
+	returns, nil where a client does not give them, which a caller reads as
+	unknown. nil when the client has no saved-instance API, which is
+	not known for Forever -- /agcprobe reports it -- so a caller treats nil as "cannot
+	say", never as "saved to nothing".
+
+	The list is the client's last answer from the server; RequestSavedInstances asks
+	for a fresh one, which arrives as UPDATE_INSTANCE_INFO.
+]]
+function Compat.GetSavedInstances()
+	local getCount, getInfo = _G.GetNumSavedInstances, _G.GetSavedInstanceInfo
+	if not (getCount and getInfo) then return nil end
+	local list = { }
+	for index = 1, getCount() or 0 do
+		local name, _, resetsIn, _, locked, extended, _, isRaid, _, _,
+			numEncounters, encounterProgress = getInfo(index)
+		if name then
+			list[#list + 1] = {
+				name = name,
+				locked = (locked or extended) and true or false,
+				resetsIn = resetsIn or 0,
+				isRaid = isRaid and true or false,
+				numEncounters = type(numEncounters) == "number" and numEncounters or nil,
+				encounterProgress = type(encounterProgress) == "number" and encounterProgress or nil,
+			}
+		end
+	end
+	return list
+end
+
+--[[
+	The character's skills by name, { [name] = rank }: professions, and on the
+	Classic line every other skill line too (weapons, languages), which a caller
+	looking up a profession simply never asks about.
+
+	Two APIs, and which one a client has is not settled for Forever -- /agcprobe
+	reports it -- so both are read where present: the skill-line list (the Classic
+	line), then GetProfessions (the mainline family). Empty when neither exists, so a
+	caller finds no profession rather than an error.
+
+	The names are the client's own, localised strings. A skill line under a collapsed
+	header in the character's skill pane is not listed by GetSkillLineInfo; expanding
+	it here would change the player's pane, so such a skill is simply not seen.
+]]
+function Compat.GetProfessions()
+	local ranks = { }
+
+	local getCount, getLine = _G.GetNumSkillLines, _G.GetSkillLineInfo
+	if getCount and getLine then
+		for index = 1, getCount() or 0 do
+			local name, isHeader, _, rank = getLine(index)
+			if name and not isHeader and rank then
+				ranks[name] = rank
+			end
+		end
+	end
+
+	local getList, getInfo = _G.GetProfessions, _G.GetProfessionInfo
+	if getList and getInfo then
+		-- prof1, prof2, archaeology, fishing, cooking, with nils for the ones missing.
+		local list = { getList() }
+		for slot = 1, 5 do
+			local index = list[slot]
+			if index then
+				local name, _, rank = getInfo(index)
+				if name and rank then ranks[name] = rank end
+			end
+		end
+	end
+
+	return ranks
+end
+
+-- Ask the server for the saved list again. False when the client cannot.
+function Compat.RequestSavedInstances()
+	if not _G.RequestRaidInfo then return false end
+	_G.RequestRaidInfo()
+	return true
 end
 
 --[[
@@ -455,4 +618,23 @@ end
 function Compat.GetPlayerLevel()
 	if pretendLevel then return pretendLevel end
 	return (UnitLevel and UnitLevel("player")) or 1
+end
+
+--[[
+	The level cap, for "at the cap" on the Suggested Content page.
+
+	The client's own GetMaxPlayerLevel on the Classic line, where its meaning is
+	settled. Not on Forever: that client is mainline-derived and what its copy of the
+	API answers has not been checked, while its cap is known to be vanilla's. Not
+	while pretending either, because the pretend client's cap is the point. The
+	flavour's cap stands in for all of those and for a client with no API.
+]]
+local MAX_LEVEL_BY_FLAVOR = { era = 60, forever = 60, tbc = 70, wrath = 80, cata = 85 }
+
+function Compat.GetMaxPlayerLevel()
+	if not Compat.pretending and Compat.isClassicLine and _G.GetMaxPlayerLevel then
+		local level = _G.GetMaxPlayerLevel()
+		if type(level) == "number" and level > 0 then return level end
+	end
+	return MAX_LEVEL_BY_FLAVOR[Compat.flavor] or 60
 end

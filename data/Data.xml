@@ -154,6 +154,9 @@
     <!-- Tier-set token -> per-class set piece, for the loot preview -->
     <Script file="data/TierTokens.lua" />
 
+    <!-- Crafting stations inside dungeons, for Suggested Content -->
+    <Script file="data/ProfessionStations.lua" />
+
     <!-- Classic Era learnable spells by level (per class) -->
     <Script file="data/Spells/era/Druid.lua" />
     <Script file="data/Spells/era/Hunter.lua" />

@@ -463,6 +463,8 @@ it to be read.
 | `AGC_Layer()` | which layer/shard the character is on (`/agc layer`), read off a nearby creature's GUID; no client exposes a layer API |
 | `AGC_PreviewQuests("active")` | draw every quest row in that state (`available`, `active`, `completed`; no argument to clear) |
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
+| `AGC_DebugEnchants()` | each gear slot's verdict for the missing-enchants card, and why |
+| `AGC_DebugUpgrades()` | every item the selected instance drops, and why it does or does not count as an upgrade |
 | `AGC_ToggleDebug()` | encounter-detection debug printing |
 | `AGC_MarkDefeated("Deadmines", "Mr. Smite")` | mark one boss beaten without beating it |
 | `AGC_SimulateKill("The Deadmines", "Mr. Smite")` | everything a real kill does: the mark, the split, the journal refresh, then the toast and sound (debounced like a real kill: the same boss again within 5s is recorded but not toasted) |

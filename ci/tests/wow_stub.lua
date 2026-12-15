@@ -34,6 +34,87 @@ end
 _G.getfenv = function() return _G end
 
 --------------------------------------------------------------------------------
+-- Items
+--------------------------------------------------------------------------------
+
+--[[
+	The items the client knows, and what the character is wearing, settable so the
+	upgrade rule can be driven: AGC_TEST_ITEMS[id] = { ilvl = 30, minLevel = 25,
+	equipLoc = "INVTYPE_CHEST", classID = 4, subclassID = 4 }, and
+	AGC_TEST_EQUIPPED[slot] = id. Both empty by default, which is a client that knows
+	nothing -- what every earlier assertion was written against.
+
+	`uncached = true` is an item whose static data answers (GetItemInfoInstant) while
+	GetItemInfo and the item-level calls still return nil, which is a real client
+	before GET_ITEM_INFO_RECEIVED.
+
+	Where these functions live differs by client and is set in __SetClient.
+]]
+_G.AGC_TEST_ITEMS = {}
+_G.AGC_TEST_EQUIPPED = {}
+
+local function TestItem(itemID)
+	return itemID and _G.AGC_TEST_ITEMS[tonumber(itemID) or itemID]
+end
+
+local function ItemInfo(itemID)
+	local item = TestItem(itemID)
+	if not item or item.uncached then return nil end
+	return "Item " .. tostring(itemID), "item:" .. tostring(itemID), item.quality or 3,
+		item.ilvl, item.minLevel or 1, nil, nil, 1, item.equipLoc or "",
+		100000 + itemID, 0, item.classID, item.subclassID
+end
+
+local function ItemInfoInstant(itemID)
+	local item = TestItem(itemID)
+	if not item then return nil end
+	return itemID, nil, nil, item.equipLoc or "", 100000 + itemID,
+		item.classID, item.subclassID
+end
+
+local function DetailedItemLevel(itemID)
+	local item = TestItem(itemID)
+	if not item or item.uncached then return nil end
+	return item.ilvl, false, item.ilvl
+end
+
+--[[
+	The character's skills, settable: AGC_TEST_SKILLS = { { name = "Professions",
+	header = true }, { name = "Mining", rank = 250, max = 300 } }. Empty by default,
+	a character with no professions.
+
+	Read through the skill-line API on the Classic line and through GetProfessions on
+	Forever (set in __SetClient). Like the item-level split, not a claim about Forever:
+	which it has is what /agcprobe is for, and each Compat branch needs a client that
+	only answers through it.
+]]
+_G.AGC_TEST_SKILLS = {}
+
+local function NumSkillLines() return #_G.AGC_TEST_SKILLS end
+
+local function SkillLineInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, row.header == true, true, row.rank or 0, 0, 0, row.max or 0
+end
+
+-- prof1, prof2, archaeology, fishing, cooking: the first two non-header rows, then a
+-- third in the cooking slot, so the holes a real character has are there too.
+local function Professions()
+	local found = {}
+	for index, row in ipairs(_G.AGC_TEST_SKILLS) do
+		if not row.header then found[#found + 1] = index end
+	end
+	return found[1], found[2], nil, nil, found[3]
+end
+
+local function ProfessionInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, 1, row.rank or 0, row.max or 0
+end
+
+--------------------------------------------------------------------------------
 -- Client identity
 --------------------------------------------------------------------------------
 
@@ -76,6 +157,12 @@ function _G.__SetClient(name)
 
 	_G.GetBuildInfo = function()
 		return client.version, client.build, "Oct 2026", client.toc
+	end
+
+	-- The level cap: 70 on TBC, 60 everywhere else here. Present on every client,
+	-- Forever included; Compat reads it only on the Classic line.
+	_G.GetMaxPlayerLevel = function()
+		return client.tocFlavor == "tbc" and 70 or 60
 	end
 
 	-- C_Seasons is a Classic-line namespace and is simply absent on Forever, where
@@ -137,6 +224,21 @@ function _G.__SetClient(name)
 			if not itemID then return nil end
 			return 100000 + itemID
 		end
+		--[[
+			Item level and static item data through C_Item, globals gone. Not a claim
+			about Forever -- which of these it has is what /agcprobe is there to find
+			out -- but the namespace half of each Compat accessor needs a client that
+			only answers there, and the Classic line below covers the global half.
+		]]
+		_G.C_Item.GetDetailedItemLevelInfo = DetailedItemLevel
+		_G.C_Item.GetItemInfoInstant = ItemInfoInstant
+		_G.GetDetailedItemLevelInfo = nil
+		_G.GetItemInfoInstant = nil
+		-- Professions through GetProfessions; no skill-line API.
+		_G.GetProfessions = Professions
+		_G.GetProfessionInfo = ProfessionInfo
+		_G.GetNumSkillLines = nil
+		_G.GetSkillLineInfo = nil
 	else
 		-- The Classic line still has the global, and no C_Item.GetItemIconByID.
 		_G.GetItemIcon = function(itemID)
@@ -144,6 +246,16 @@ function _G.__SetClient(name)
 			return 100000 + itemID
 		end
 		_G.C_Item.GetItemIconByID = nil
+		-- Item level and static item data through the globals.
+		_G.C_Item.GetDetailedItemLevelInfo = nil
+		_G.C_Item.GetItemInfoInstant = nil
+		_G.GetDetailedItemLevelInfo = DetailedItemLevel
+		_G.GetItemInfoInstant = ItemInfoInstant
+		-- Professions through the skill-line API; no GetProfessions.
+		_G.GetNumSkillLines = NumSkillLines
+		_G.GetSkillLineInfo = SkillLineInfo
+		_G.GetProfessions = nil
+		_G.GetProfessionInfo = nil
 		-- The Classic global returns a list, and its third value is the icon.
 		_G.GetSpellInfo = function(spellID)
 			if not spellID then return nil end
@@ -328,7 +440,7 @@ _G.C_Item = {
 	DoesItemExistByID = function() return true end,
 	IsItemDataCachedByID = function() return true end,
 	RequestLoadItemDataByID = function() end,
-	GetItemInfo = function() return nil end,
+	GetItemInfo = ItemInfo,
 }
 
 _G.C_Map = {
@@ -456,13 +568,58 @@ _G.geterrorhandler = function()
 		table.insert(_G.AGC_TEST_ERRORS, tostring(err))
 	end
 end
-_G.GetInventoryItemID = function() return nil end
-_G.GetItemInfo = function() return nil end
-_G.GetItemInfoInstant = function() return nil end
+_G.GetInventoryItemID = function(_, slot) return _G.AGC_TEST_EQUIPPED[slot] end
+--[[
+	The equipped item's link, whose second field is its enchant: AGC_TEST_ENCHANTS[slot]
+	= enchantID for an enchanted item, nothing for a bare one. Empty by default.
+
+	Two spellings of "no enchant", because links have carried both: the empty fields
+	of the modern client on Forever, zeros on the Classic line. Like the item-level
+	split this is not a claim about which client writes which -- it is so each
+	spelling is read on some client.
+]]
+_G.AGC_TEST_ENCHANTS = {}
+_G.GetInventoryItemLink = function(_, slot)
+	local itemID = _G.AGC_TEST_EQUIPPED[slot]
+	if not itemID then return nil end
+	local enchant = _G.AGC_TEST_ENCHANTS[slot]
+	local fields
+	if client and client.retailShaped then
+		fields = ("%d:%s::::::::60:::::"):format(itemID, enchant and tostring(enchant) or "")
+	else
+		fields = ("%d:%d:0:0:0:0:0:0:60"):format(itemID, enchant or 0)
+	end
+	return ("|cffa335ee|Hitem:%s|h[Item %d]|h|r"):format(fields, itemID)
+end
+_G.GetItemInfo = ItemInfo
+_G.GetItemInfoInstant = ItemInfoInstant   -- moved to C_Item by __SetClient on Forever
 _G.GetNumLootItems = function() return 0 end
 _G.GetLootSlotLink = function() return nil end
-_G.GetNumSavedInstances = function() return 0 end
-_G.GetSavedInstanceInfo = function() return nil end
+--[[
+	Saved instances, settable: AGC_TEST_SAVED = { { name = "Molten Core", locked = true,
+	resetsIn = 3600, isRaid = true } }. Empty by default, which is a character saved to
+	nothing -- what every earlier assertion was written against. RequestRaidInfo only
+	counts its calls; the server's answer, UPDATE_INSTANCE_INFO, is fired by a test.
+
+	Present on every client. Whether Forever has these is what /agcprobe is there to
+	find out, so a client without them is driven inside the test by removing them.
+]]
+_G.AGC_TEST_SAVED = {}
+_G.AGC_TEST_RAID_INFO_REQUESTS = 0
+_G.GetNumSavedInstances = function() return #_G.AGC_TEST_SAVED end
+_G.GetSavedInstanceInfo = function(index)
+	local saved = _G.AGC_TEST_SAVED[index]
+	if not saved then return nil end
+	-- name, id, reset, difficulty, locked, extended, instanceIDMostSig, isRaid,
+	-- maxPlayers, difficultyName, numEncounters, encounterProgress. The last two are
+	-- nil unless a test sets them, which is a client that does not report progress.
+	return saved.name, index, saved.resetsIn or 0, 9, saved.locked == true,
+		saved.extended == true, 0, saved.isRaid == true, 40, "Normal",
+		saved.numEncounters, saved.progress
+end
+_G.RequestRaidInfo = function()
+	_G.AGC_TEST_RAID_INFO_REQUESTS = _G.AGC_TEST_RAID_INFO_REQUESTS + 1
+end
 _G.CombatLogGetCurrentEventInfo = function() return nil end
 _G.PlaySoundFile = function() end
 _G.GetTime = function() return 1000.0 end

@@ -31,12 +31,13 @@ globals = {
     "EncounterObjective",
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
-    "InstanceService", "LeatrixMapsService", "LootFilterService",
-    "ModelPresetService", "NPCService",
+    "EnchantService",
+    "InstanceService", "LeatrixMapsService", "LockoutService", "LootFilterService",
+    "ModelPresetService", "NPCService", "ProfessionService",
     "SearchService", "SettingsService", "SpellsByLevelService",
     "LevellingService",
     "SeasonalService", "SuggestionService",
-    "TierTokenService", "TokenizedTextService", "WishlistService",
+    "TierTokenService", "TokenizedTextService", "UpgradeService", "WishlistService",
 
     -- Frames and widget mixins the addon creates. EncounterJournal is in here
     -- rather than read_globals because the addon builds its entire frame tree
@@ -85,7 +86,8 @@ globals = {
     -- Slash commands and the debug/test entry points driven from todo.md
     "SLASH_ADVENTUREGUIDECLASSIC1", "SLASH_AGCTEST1",
     "AdventureGuideClassic_DebugEvents",
-    "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
+    "AGC_CheckEquipped", "AGC_DebugEnchants", "AGC_DebugLootFilter", "AGC_DebugUpgrades",
+    "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke", "AGC_PortraitGuide",
     "PortraitGuides",
@@ -148,6 +150,9 @@ read_globals = {
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",
     "EJ_GetInstanceByIndex", "EJ_GetNumTiers",
     "GetNumSavedInstances", "GetSavedInstanceInfo", "INSTANCE_RESET_SUCCESS",
+    -- Asks the server for the saved list again. Read through _G in Compat, which
+    -- does without it.
+    "RequestRaidInfo",
     -- The classic-line half of Compat.GetQuestLogEntry. Both are gone on the
     -- mainline family, where C_QuestLog answers instead, so each call site
     -- tests for them.
@@ -172,10 +177,21 @@ read_globals = {
     -- surfaces without breaking the kill handler that fired it.
     "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
+    -- The equipped item's link, whose second field is its enchant (EnchantService).
+    "GetInventoryItemLink",
+    -- The enchant card's button opens the character pane, out of combat only.
+    "ToggleCharacter", "PaperDollFrame",
     -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
     -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
     -- on every client.
     "GetItemIcon", "QUESTION_MARK_ICON",
+    -- The level cap, read through _G inside Compat.GetMaxPlayerLevel, which has a
+    -- per-flavour fallback, so it does not have to exist on every client.
+    "GetMaxPlayerLevel",
+    -- Skill and profession lists, read through _G inside Compat.GetProfessions:
+    -- the skill-line pair on the Classic line, GetProfessions on the mainline
+    -- family. Either may be missing.
+    "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",
     "ITEM_QUALITY_COLORS", "RAID_CLASS_COLORS",
