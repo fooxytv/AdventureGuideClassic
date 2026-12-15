@@ -91,8 +91,11 @@ WIDGET_FILES = (
 # CreateComponent: its file scope makes only bare frames, and its browser's
 # instance grouping and done/total counting are plain functions on
 # component.Browse. Its frames are built on first open, which nothing here does.
+#
+# The map spike rides along too: its file scope only defines functions, and the
+# promise worth asserting is that Reset all puts every captured Minimap value back.
 REGISTRY_FILES = ("ui/UI.lua", "ui/Component.lua", "ui/PortraitGuide.lua",
-                  "ui/PortraitStudio.lua")
+                  "ui/PortraitStudio.lua", "ui/MapSpike.lua")
 
 
 def check(name, actual, expected):
@@ -4908,9 +4911,143 @@ PROBE = """
         _G.print = printWas
     end
 
+    --[[
+        The map spike (ui/MapSpike.lua), a throwaway. Its promises: loading it
+        touches no Minimap (the stub has none, so a file-scope read would have
+        errored), nothing runs in combat, and after changing everything Reset all
+        puts back every value captured when the panel first opened.
+    ]]
+    local spike = UI.GetComponent("MapSpike")
+    if not spike then
+        out.mapSpikeReset = "no MapSpike component"
+    else
+        out.mapSpikeHelper = (type(_G.AGC_MapSpike) == "function"
+            and SlashCmdList.AGCMAP == _G.AGC_MapSpike and _G.SLASH_AGCMAP1 == "/agcmap")
+            and 1 or 0
+        out.mapSpikeNoMinimapAtLoad = _G.Minimap == nil and 1 or 0
+
+        local function Region()
+            return setmetatable({ }, { __index = function(_, key)
+                if key == "CreateFontString" or key == "CreateTexture" then
+                    return function() return Region() end
+                end
+                if type(key) == "string" and key:match("^%u") then return function() end end
+            end })
+        end
+
+        local Frame = { }
+        Frame.__index = Frame
+        function Frame:GetNumPoints() return #self.points end
+        function Frame:GetPoint(i) return unpack(self.points[i]) end
+        function Frame:ClearAllPoints() self.points = { } end
+        function Frame:SetPoint(...) self.points[#self.points + 1] = { ... } end
+        function Frame:GetScale() return self.scale end
+        function Frame:SetScale(v) self.scale = v end
+        function Frame:GetEffectiveScale() return self.scale end
+        function Frame:GetAlpha() return self.alpha end
+        function Frame:SetAlpha(v) self.alpha = v end
+        function Frame:GetParent() return self.parent end
+        -- A real SetParent moves the frame level too; Reset all must undo it.
+        function Frame:SetParent(p) self.parent = p; self.level = 99 end
+        function Frame:GetName() return self.name end
+        function Frame:GetWidth() return self.w end
+        function Frame:GetHeight() return self.h end
+        function Frame:SetSize(w, h) self.w, self.h = w, h end
+        function Frame:GetZoom() return self.zoom end
+        function Frame:SetZoom(z) self.zoom = z end
+        function Frame:GetZoomLevels() return 5 end
+        function Frame:GetFrameStrata() return self.strata end
+        function Frame:SetFrameStrata(s) self.strata = s end
+        function Frame:GetFrameLevel() return self.level end
+        function Frame:SetFrameLevel(l) self.level = l end
+        function Frame:IsShown() return self.shown end
+        function Frame:Show() self.shown = true end
+        function Frame:Hide() self.shown = false end
+        function Frame:SetMaskTexture(m) self.mask = m end
+        function Frame:GetIgnoreParentAlpha() return self.ignore end
+        function Frame:SetIgnoreParentAlpha(v) self.ignore = v end
+
+        local cluster = setmetatable({ name = "MinimapCluster", scale = 1, alpha = 1,
+            strata = "LOW", level = 1, shown = true,
+            points = { { "TOPRIGHT", UIParent, "TOPRIGHT", 0, 0 } } }, Frame)
+        local minimap = setmetatable({ name = "Minimap", parent = cluster, scale = 1,
+            w = 140, h = 140, alpha = 1, zoom = 2, strata = "LOW", level = 3,
+            shown = true, ignore = false, mask = "untouched",
+            points = { { "CENTER", cluster, "TOP", 9, -92 } } }, Frame)
+
+        local function Snapshot()
+            local function P(f)
+                local parts = { }
+                for _, p in ipairs(f.points) do
+                    parts[#parts + 1] = table.concat({ p[1], tostring(p[2] and p[2].name or p[2]),
+                        p[3], p[4], p[5] }, ":")
+                end
+                return table.concat(parts, ";")
+            end
+            return table.concat({ tostring(minimap.parent and minimap.parent.name), P(minimap),
+                minimap.scale, minimap.w, minimap.h, minimap.alpha, minimap.zoom,
+                minimap.strata, minimap.level, tostring(minimap.shown), tostring(minimap.ignore),
+                -- No GetMaskTexture exists, so the untouched mask and the stock
+                -- round one Reset all re-applies count as the same.
+                (minimap.mask == "untouched" or minimap.mask == spike.Masks[1].path)
+                    and "round" or tostring(minimap.mask),
+                P(cluster), cluster.scale, cluster.alpha }, "|")
+        end
+
+        local createWas, printWas = CreateFrame, _G.print
+        local timerWas = _G.C_Timer.NewTicker
+        local cancelled = 0
+        _G.C_Timer.NewTicker = function() return { Cancel = function() cancelled = cancelled + 1 end } end
+        CreateFrame = function() return Region() end
+        _G.print = function() end
+        _G.Minimap, _G.MinimapCluster = minimap, cluster
+        local before = Snapshot()
+
+        _G.InCombatLockdown = function() return true end
+        local refused = spike.Open() == false and spike.Captured() == nil
+        spike.RunTrick(3)
+        out.mapSpikeCombatRefused = (refused and Snapshot() == before) and 1 or 0
+
+        _G.InCombatLockdown = function() return false end
+        local ok, err = pcall(function()
+            assert(spike.Open(), "Open failed")
+            local A = spike.Apply
+            A.Centre(true); A.ClusterCentre(true); A.Scale(4); A.ClusterScale(2)
+            A.Size(500); A.Alpha(0.5); A.ParentAlpha(0.4); A.IgnoreParentAlpha(true)
+            A.Backdrop(true); A.BackdropAlpha(0.3); A.Mask(4); A.Zoom(4); A.Auto(true)
+            for index = 1, #spike.Tricks do spike.RunTrick(index, true) end
+            __RunTimers()
+        end)
+        local changed = Snapshot()
+        out.mapSpikeApplied = (ok and minimap.parent == UIParent and minimap.scale == 4
+            and minimap.w == 500 and minimap.alpha == 0.5 and minimap.zoom == 4
+            and minimap.ignore == true and minimap.mask == spike.Masks[4].path
+            and cluster.alpha == 0.4 and cluster.scale == 2
+            and cluster.points[1][1] == "CENTER") and 1 or ("err:" .. tostring(err))
+
+        local ok2, err2 = pcall(spike.ResetAll)
+        local after = Snapshot()
+        out.mapSpikeReset = (ok2 and changed ~= before and after == before) and 1
+            or ("err:" .. tostring(err2) .. " before=" .. before .. " after=" .. after)
+        out.mapSpikeAutoStopped = cancelled == 1 and 1 or 0
+
+        CreateFrame, _G.print, _G.C_Timer.NewTicker = createWas, printWas, timerWas
+        _G.Minimap, _G.MinimapCluster, _G.InCombatLockdown = nil, nil, nil
+    end
+
     return out
 
 """
+
+# The map spike: the same on every client, since it reads only a fake Minimap.
+MAPSPIKE_EXPECTED = {
+    "mapSpikeHelper": 1,
+    "mapSpikeNoMinimapAtLoad": 1,
+    "mapSpikeCombatRefused": 1,
+    "mapSpikeApplied": 1,
+    "mapSpikeReset": 1,
+    "mapSpikeAutoStopped": 1,
+}
 
 # Portrait guide data and settings are client-independent.
 GUIDE_EXPECTED = {
@@ -5322,6 +5459,7 @@ EXPECTED = {
         **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         **STUDIO_EXPECTED,
+        **MAPSPIKE_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -5465,6 +5603,7 @@ EXPECTED = {
         **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         **STUDIO_EXPECTED,
+        **MAPSPIKE_EXPECTED,
         "resolveBlackfathom": "raid",
         "pretendFailures": "",
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
@@ -5608,6 +5747,7 @@ EXPECTED = {
         **GUIDE_EXPECTED,
         **FOREVER_RAIDS_ABSENT,
         **STUDIO_EXPECTED,
+        **MAPSPIKE_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
@@ -5770,6 +5910,7 @@ EXPECTED = {
         **GUIDE_EXPECTED,
         **FOREVER_RAIDS_PRESENT,
         **STUDIO_EXPECTED,
+        **MAPSPIKE_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
@@ -5917,6 +6058,7 @@ EXPECTED = {
         **GUIDE_EXPECTED,
         **FOREVER_RAIDS_PRESENT,
         **STUDIO_EXPECTED,
+        **MAPSPIKE_EXPECTED,
         "resolveBlackfathom": "dungeon",
         "pretendFailures": "",
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,

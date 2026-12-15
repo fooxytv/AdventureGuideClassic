@@ -103,6 +103,8 @@ globals = {
     "AGC_ResetAllDungeons",
     "AGC_TextDump",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
+    -- ui/MapSpike.lua, a throwaway spike
+    "AGC_MapSpike", "SLASH_AGCMAP1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",
     "TestLevelUpToast", "TestLevelUpToastAt",
     "TestWishlistToast", "TestWishlistToastCustom",
@@ -158,6 +160,9 @@ read_globals = {
     -- tests for them.
     "GetNumQuestLogEntries", "GetQuestLogTitle",
     "WorldMapFrame", "OpenWorldMap", "ShowUIPanel",
+    -- The map spike (ui/MapSpike.lua). IsIndoors and GetMinimapZoneText are
+    -- read guarded through _G first; MinimapCluster may be absent.
+    "Minimap", "MinimapCluster", "IsIndoors", "GetMinimapZoneText",
 
     -- Project constants. Only Compat.lua and Probe.lua should read these
     -- directly; everything else asks Compat. Declared because those two do.

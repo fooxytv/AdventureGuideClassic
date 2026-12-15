@@ -32,6 +32,8 @@
     <Script file="ui/ModelTuner.lua" />
     <Script file="ui/ClientTuner.lua" />
     <Script file="ui/IconProbe.lua" />
+    <!-- SPIKE: live Minimap test panel, /agcmap only. Throwaway. -->
+    <Script file="ui/MapSpike.lua" />
     <Script file="ui/InstanceOverview.lua" />
     <Script file="ui/NpcPreview.lua" />
     <Script file="ui/PortraitGuide.lua" />
