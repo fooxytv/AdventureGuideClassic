@@ -522,6 +522,109 @@ SlashCmdList["AGCPROBEEVENTS"] = function(msg)
 	end
 end
 
+--[[
+	The group finder, /run AGC_ProbeLFG().
+
+	Compat.FindGroup is built on the documented Classic "LFGBrowse" UI, and on Forever
+	only four of its pieces are confirmed. This prints every frame, function and
+	member that code reads, then the categories and the first activities with their
+	ids, so one paste settles which of its assumptions hold. Raw reads, as for the
+	rest of this file; nothing is opened, searched or clicked.
+]]
+local LFG_SAMPLE = 15
+
+local function ProbeLFG()
+	Header("Looking For Group")
+	local parent, browse, api = _G.LFGParentFrame, _G.LFGBrowseFrame, _G.C_LFGList
+	Line("LFGParentFrame", Presence(parent))
+	Line("LFGBrowseFrame", Presence(browse))
+	Line("ToggleLFGParentFrame", Presence(_G.ToggleLFGParentFrame))
+	Line("ShowUIPanel", Presence(_G.ShowUIPanel))
+	Line("InCombatLockdown", Presence(_G.InCombatLockdown))
+	Line("ChatFrame_OpenChat", Presence(_G.ChatFrame_OpenChat))
+	Line("ChatFrameUtil.OpenChat", Presence(type(_G.ChatFrameUtil) == "table"
+		and _G.ChatFrameUtil.OpenChat or nil))
+	Line("ChatEdit_ActivateChat", Presence(_G.ChatEdit_ActivateChat))
+	Line("ChatEdit_ChooseBoxForSend", Presence(_G.ChatEdit_ChooseBoxForSend))
+
+	if type(parent) == "table" then
+		Line("LFGParentFrame shown", type(parent.IsShown) == "function" and tostring(parent:IsShown()) or "no IsShown")
+		Line("LFGParentFrame.numTabs", parent.numTabs)
+		Line("LFGParentFrame.Tabs", Presence(parent.Tabs))
+		Line("LFGParentFrame.selectedTab", parent.selectedTab)
+		local count = math.max(tonumber(parent.numTabs) or 0, 4)
+		for index = 1, count do
+			local tab = _G["LFGParentFrameTab" .. index]
+			if tab then
+				local text = type(tab.GetText) == "function" and tab:GetText() or "?"
+				Line("LFGParentFrameTab" .. index, ("%s, Click %s"):format(tostring(text),
+					Presence(tab.Click)))
+			end
+		end
+	end
+	if type(browse) == "table" then
+		Line("LFGBrowseFrame shown", type(browse.IsShown) == "function" and tostring(browse:IsShown()) or "no IsShown")
+		for _, member in ipairs({ "CategoryDropDown", "ActivityDropDown", "SearchButton",
+				"RefreshButton", "DoSearch", "UpdateResultList", "ScrollBox" }) do
+			Line("LFGBrowseFrame." .. member, Presence(browse[member]))
+		end
+	end
+	for _, name in ipairs({ "LFGBrowse_DoSearch", "LFGParentFrame_SelectTab",
+			"PanelTemplates_SetTab" }) do
+		Line(name, Presence(_G[name]))
+	end
+
+	Line("C_LFGList", Presence(api))
+	if type(api) ~= "table" then return end
+	for _, member in ipairs({ "Search", "GetAvailableCategories", "GetAvailableActivities",
+			"GetActivityInfoTable", "GetLfgCategoryInfo", "GetCategoryInfo",
+			"GetSearchResults" }) do
+		Line("C_LFGList." .. member, Presence(api[member]))
+	end
+
+	if type(api.GetAvailableCategories) == "function" then
+		local ok, categories = Try(api.GetAvailableCategories)
+		if not ok then
+			Line("categories", "error: " .. tostring(categories))
+		elseif type(categories) == "table" then
+			for _, categoryID in ipairs(categories) do
+				local name
+				if type(api.GetLfgCategoryInfo) == "function" then
+					local gotInfo, info = Try(api.GetLfgCategoryInfo, categoryID)
+					name = gotInfo and type(info) == "table" and info.name or nil
+				end
+				if not name and type(api.GetCategoryInfo) == "function" then
+					local gotInfo, info = Try(api.GetCategoryInfo, categoryID)
+					name = gotInfo and (type(info) == "table" and info.name or info) or nil
+				end
+				print(("    category %s: %s"):format(tostring(categoryID), tostring(name)))
+			end
+		end
+	end
+
+	-- The list Compat matches against, read the way Compat reads it.
+	local activities = Compat.GetLFGActivities()
+	if not activities then
+		Line("activities", "unreadable (no GetAvailableActivities or GetActivityInfoTable)")
+		return
+	end
+	Line("activities", #activities)
+	for index = 1, math.min(#activities, LFG_SAMPLE) do
+		local row = activities[index]
+		print(("    %s  %s (%s) category %s"):format(tostring(row.id), tostring(row.fullName),
+			tostring(row.shortName), tostring(row.categoryID)))
+	end
+	-- What FindGroup would do for the dungeon you are standing in, as a worked example.
+	local here = GetInstanceInfo and GetInstanceInfo() or nil
+	if here then
+		local how, ids = Compat.PlanFindGroup(here)
+		Line("Find group for " .. tostring(here), tostring(how)
+			.. (ids and (" " .. table.concat(ids, "+")) or ""))
+	end
+end
+
+_G.AGC_ProbeLFG = ProbeLFG
+
 _G.AGC_Probe = Probe
 
 _G.SLASH_AGCPROBE1 = "/agcprobe"

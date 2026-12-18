@@ -331,6 +331,75 @@ local function OpenCharacterPane()
 end
 
 --[[
+	Find group: a second button on the big card when it is there for a wishlist item,
+	and the lockout card's own button. Compat.FindGroup decides what a click does on
+	this client -- a search in the group finder, the group finder unfiltered, or a
+	line left in chat to send -- and the tooltip says which before it is pressed.
+
+	The lockout card gives up its "Open" for it: that card's whole message is "go this
+	week", the small pane has room for one button beside its arrows, and the raid is
+	still a click away on the big card's ranking. Its raid is never saved (the card
+	only exists for a raid that is not), but that is checked here too rather than
+	trusted. A client with no way to find a group keeps "Open" there and shows no
+	second button on the big card.
+
+	In combat lockdown Compat refuses and the click does nothing; the tooltip says so.
+]]
+local FIND_GROUP_LABEL = "Find group"
+
+local FIND_GROUP_TOOLTIP = {
+	search = "Search the group finder for %s, or just open it if its Browse tab cannot be found.",
+	window = "Open the group finder to look for %s.",
+	chat = "Put a looking-for-group line for %s in chat. You send it.",
+}
+
+local function FindGroupOnEnter(self)
+	local entry = self:GetParent().entry
+	local instance = entry and entry.instance
+	if not instance then return end
+	local how = Compat.PlanFindGroup(instance)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:SetText(FIND_GROUP_LABEL)
+	local line = FIND_GROUP_TOOLTIP[how]
+	GameTooltip:AddLine(line and line:format(instance.name)
+		or "This client has no way to look for a group.", 1, 0.82, 0, true)
+	if InCombatLockdown() then
+		GameTooltip:AddLine("Out of combat only.", 1, 0.25, 0.25)
+	end
+	GameTooltip:Show()
+end
+
+local function FindGroup(entry)
+	local instance = entry and entry.instance
+	if not instance then return end
+	Compat.FindGroup(instance)
+end
+
+--[[
+	The big pane's two buttons. Alone, "Open" is 140 wide and centred, 34 up. With
+	"Find group" beside it both are 110 wide either side of the middle, so the pair
+	spans 54 to 281 of the pane's 335: clear of the page arrows (14 to 46 and 289 to
+	321, up to 42 high) by seven points a side, and no taller than "Open" alone, so the
+	reward ring above (its 48pt box from 60 up, its label ending 8 left of it, about
+	84 up) sits where it did.
+]]
+local BUTTON_WIDE, BUTTON_PAIRED, BUTTON_HEIGHT, BUTTON_RAISE = 140, 110, 30, 34
+local BUTTON_PAIR_OFFSET = (BUTTON_PAIRED + 8) / 2
+
+local function ShowFindGroup(pane, shown)
+	if not pane.findGroup then return end
+	pane.findGroup:SetShown(shown)
+	pane.button:ClearAllPoints()
+	if shown then
+		pane.button:SetSize(BUTTON_PAIRED, BUTTON_HEIGHT)
+		pane.button:SetPoint("BOTTOM", -BUTTON_PAIR_OFFSET, BUTTON_RAISE)
+	else
+		pane.button:SetSize(BUTTON_WIDE, BUTTON_HEIGHT)
+		pane.button:SetPoint("BOTTOM", 0, BUTTON_RAISE)
+	end
+end
+
+--[[
 	The ring on the enchant card's shoulder: the first bare item's icon, and every slot
 	in the tooltip, since the card's own line counts the tail once there are many.
 ]]
@@ -455,8 +524,17 @@ local function BuildPane(parent, large)
 			OpenCharacterPane()
 			return
 		end
+		if self:GetParent().buttonFindsGroup then
+			FindGroup(entry)
+			return
+		end
 		GoTo(entry)
 	end)
+	-- A tooltip only while the button is the lockout card's "Find group".
+	pane.button:SetScript("OnEnter", function(self)
+		if self:GetParent().buttonFindsGroup then FindGroupOnEnter(self) end
+	end)
+	pane.button:SetScript("OnLeave", GameTooltip_Hide)
 
 	BuildReward(pane)
 	if large then
@@ -478,8 +556,14 @@ local function BuildPane(parent, large)
 		pane.description:SetPoint("TOP", pane.title, "BOTTOM", 0, -12)
 		pane.description:SetWidth(264)
 		pane.description:SetJustifyH("CENTER")
-		pane.button:SetSize(140, 30)
-		pane.button:SetPoint("BOTTOM", 0, 34)
+		pane.findGroup = CreateFrame("Button", nil, pane, "UIPanelButtonTemplate")
+		pane.findGroup:SetSize(BUTTON_PAIRED, BUTTON_HEIGHT)
+		pane.findGroup:SetPoint("BOTTOM", BUTTON_PAIR_OFFSET, BUTTON_RAISE)
+		pane.findGroup:SetText(FIND_GROUP_LABEL)
+		pane.findGroup:SetScript("OnClick", function(self) FindGroup(self:GetParent().entry) end)
+		pane.findGroup:SetScript("OnEnter", FindGroupOnEnter)
+		pane.findGroup:SetScript("OnLeave", GameTooltip_Hide)
+		ShowFindGroup(pane, false)
 		-- Labelled, or the ring reads as an ornament rather than as the item.
 		pane.reward:SetPoint("CENTER", pane, "BOTTOM", 34, 84)
 		-- On the reward frame, not on the pane, so it hides with it. A frame does
@@ -578,13 +662,16 @@ local function InstanceBadge(entry)
 	return nil
 end
 
-local function FillPane(pane, entry)
+local function FillPaneContents(pane, entry)
 	pane.entry = entry
 	if not entry then
 		pane:Hide()
 		return
 	end
 	pane:Show()
+	-- Find group is per entry; only an instance below can turn it back on.
+	pane.buttonFindsGroup = false
+	ShowFindGroup(pane, false)
 
 	-- The enchant reminder: worded by the service like an instance, but about gear.
 	if entry.kind == "enchant" then
@@ -609,9 +696,34 @@ local function FillPane(pane, entry)
 	SetIcon(pane.icon, InstanceIcon(entry.instance))
 	pane.title:SetText(entry.name)
 	pane.description:SetText(Describe(entry, pane.large))
-	pane.button:SetText(ButtonLabel(entry))
+	local canFindGroup = Compat.CanFindGroup()
+	if pane.large then
+		ShowFindGroup(pane, canFindGroup and entry.kind == "wishlist")
+	else
+		pane.buttonFindsGroup = canFindGroup and entry.kind == "lockout" and not entry.saved
+	end
+	pane.button:SetText(pane.buttonFindsGroup and FIND_GROUP_LABEL or ButtonLabel(entry))
 	pane.button:Show()
 	ShowBadge(pane, InstanceBadge(entry))
+end
+
+--[[
+	A refill under the cursor (wheel or arrow step) leaves the tooltip describing the
+	previous entry, or a "Find group" tooltip over a button now labelled "Open". So a
+	button the tooltip is anchored to has its OnEnter run again for the new entry, or
+	the tooltip is dropped if the button is gone or has nothing to say.
+]]
+local function RefreshButtonTooltip(button)
+	if not button or not GameTooltip:IsOwned(button) then return end
+	GameTooltip:Hide()
+	local onEnter = button:GetScript("OnEnter")
+	if button:IsShown() and onEnter then onEnter(button) end
+end
+
+local function FillPane(pane, entry)
+	FillPaneContents(pane, entry)
+	RefreshButtonTooltip(pane.button)
+	RefreshButtonTooltip(pane.findGroup)
 end
 
 local function Step(by)

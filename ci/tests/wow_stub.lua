@@ -269,6 +269,13 @@ function _G.__SetClient(name)
 		_G.PanelTabButtonTemplate = nil
 		_G.CharacterFrameTabButtonTemplate = {}
 	end
+
+	--[[
+		The group finder, defined further down with the widgets it builds. Absent only
+		on the stub's own first __SetClient, which the call at the bottom of this file
+		makes once it exists.
+	]]
+	if _G.__ResetLFG then _G.__ResetLFG(client.retailShaped) end
 end
 
 function _G.__ClientName()
@@ -396,6 +403,122 @@ end
 
 _G.UIParent = NewWidget("Frame", "UIParent")
 _G.GameTooltip = NewWidget("GameTooltip", "GameTooltip")
+
+--------------------------------------------------------------------------------
+-- Looking For Group, combat and the chat edit box
+--------------------------------------------------------------------------------
+
+--[[
+	The group finder as Compat.FindGroup expects to find it: Blizzard's Classic
+	"LFGBrowse" UI -- LFGParentFrame with numbered tabs, the second of which shows
+	LFGBrowseFrame -- and C_LFGList with the Classic Search(categoryID, activityIDs).
+	That shape is the documented Classic one, not a recording of any client. Forever
+	is known only to have LFGParentFrame, LFGBrowseFrame, C_LFGList.Search and
+	GetAvailableActivities and to lack ToggleLFGParentFrame, which is the one client
+	difference modelled here (__SetClient). A test takes the rest away a piece at a
+	time to walk the degradation chain, then calls __ResetLFG to put it back.
+
+	AGC_TEST_LFG records what was done: each search as { categoryID, ids }, which
+	opener ran ("toggle" or "panel"), the text left in the chat edit box, and how many
+	chat messages were sent -- which must stay 0. AGC_TEST_IN_COMBAT is combat lockdown.
+]]
+_G.AGC_TEST_LFG = {}
+_G.AGC_TEST_IN_COMBAT = false
+_G.InCombatLockdown = function() return _G.AGC_TEST_IN_COMBAT == true end
+
+local LFG_ACTIVITIES = {
+	[1] = { fullName = "The Deadmines", shortName = "Deadmines", categoryID = 2 },
+	[2] = { fullName = "Hellfire Ramparts (Normal)", categoryID = 2 },
+	[3] = { fullName = "Hellfire Ramparts (Heroic)", categoryID = 2 },
+	[4] = { fullName = "Molten Core", shortName = "MC", categoryID = 114 },
+}
+
+function _G.__ResetLFG(retailShaped)
+	local record = { searches = {}, opener = nil, chatText = nil, sent = 0, tabClicks = 0 }
+	_G.LFG_LIST_BROWSE, _G.BROWSE, _G.LFG_BROWSE = nil, nil, nil
+	_G.AGC_TEST_LFG = record
+
+	local parent = NewWidget("Frame", "LFGParentFrame")
+	local listing = NewWidget("Frame", "LFGListingFrame", parent)
+	local browse = NewWidget("Frame", "LFGBrowseFrame", parent)
+	local function showTab(index)
+		listing.__shown = index == 1
+		browse.__shown = index == 2
+	end
+	parent.numTabs = 2
+	for index = 1, 2 do
+		local tab = NewWidget("Button", "LFGParentFrameTab" .. index, parent)
+		tab.__text = index == 1 and "Listing" or "Browse"
+		tab.GetText = function(self) return self.__text end
+		tab.Click = function()
+			record.tabClicks = record.tabClicks + 1
+			if parent.__shown then showTab(index) end
+		end
+	end
+	-- Opens on its first tab, the listing, so reaching Browse takes a tab click.
+	parent.Show = function(self)
+		self.__shown = true
+		showTab(1)
+	end
+	parent.Hide = function(self)
+		self.__shown = false
+		showTab(0)
+	end
+
+	if retailShaped then
+		_G.ToggleLFGParentFrame = nil
+	else
+		_G.ToggleLFGParentFrame = function()
+			record.opener = "toggle"
+			if parent.__shown then parent:Hide() else parent:Show() end
+		end
+	end
+	_G.ShowUIPanel = function(frame)
+		record.opener = "panel"
+		frame:Show()
+	end
+
+	_G.C_LFGList = {
+		GetAvailableCategories = function() return { 2, 114 } end,
+		GetAvailableActivities = function(categoryID)
+			local ids = {}
+			for id, info in pairs(LFG_ACTIVITIES) do
+				if not categoryID or info.categoryID == categoryID then ids[#ids + 1] = id end
+			end
+			table.sort(ids)
+			return ids
+		end,
+		GetActivityInfoTable = function(id)
+			local info = LFG_ACTIVITIES[id]
+			if not info then return nil end
+			return { fullName = info.fullName, shortName = info.shortName,
+				categoryID = info.categoryID }
+		end,
+		Search = function(categoryID, ids)
+			record.searches[#record.searches + 1] = { categoryID = categoryID, ids = ids }
+		end,
+	}
+
+	local editBox = NewWidget("EditBox", "ChatFrame1EditBox")
+	editBox.SetText = function(self, text)
+		self.__text = text
+		record.chatText = text
+	end
+	editBox.GetText = function(self) return self.__text end
+	_G.DEFAULT_CHAT_FRAME = { editBox = editBox }
+	_G.ChatEdit_ActivateChat = function(box)
+		record.chatVia = "activate"
+		box:Show()
+	end
+	_G.ChatEdit_ChooseBoxForSend = function() return editBox end
+	_G.ChatFrame_OpenChat = function(text)
+		record.chatVia = "open"
+		editBox:Show()
+		editBox:SetText(text)
+	end
+	_G.ChatFrameUtil = nil
+	_G.SendChatMessage = function() record.sent = record.sent + 1 end
+end
 
 --------------------------------------------------------------------------------
 -- C_* namespaces
