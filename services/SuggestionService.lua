@@ -604,6 +604,23 @@ function SuggestionService.Describe(entry, size)
 end
 
 --[[
+	Whether a card carries the round Find group icon beside its ring: a wishlist entry,
+	or a raid's lockout card while the raid is not saved, on a client where
+	Compat.FindGroup can do something. That last test is Compat.CanFindGroup, which is
+	Compat.PlanFindGroup's own "anything at all?" without its activity read -- the
+	icon is decided on every refill, and the activity list is only read on a hover or
+	a click. Pure, so it is asserted without frames.
+]]
+function SuggestionService.OffersFindGroup(entry)
+	local instance = entry and entry.instance
+	local name = type(instance) == "table" and instance.name
+	if type(name) ~= "string" or name == "" then return false end
+	local kind = entry.kind
+	if kind ~= "wishlist" and not (kind == "lockout" and not entry.saved) then return false end
+	return Compat.CanFindGroup() and true or false
+end
+
+--[[
 	Which reminder a card is, for telling two apart: its kind and its instance. The
 	carousel follows the card it is showing by this across a refresh, and GetReminders
 	never holds two with the same one.
