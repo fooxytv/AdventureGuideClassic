@@ -4404,6 +4404,156 @@ PROBE = """
         _G.print = printWas
     end
 
+    --[[
+        Find group: matching an instance name to the client's activities. Pure, so it
+        is asserted against a list made up here: a leading "The" and punctuation
+        ignored, a difficulty in brackets ignored so normal and heroic both come back,
+        wings found by their dungeon's name, the alias table, an exact match beating a
+        longer name that starts the same, and one category per search.
+    ]]
+    do
+        local activities = {
+            { id = 1, fullName = "The Deadmines", shortName = "Deadmines", categoryID = 2 },
+            { id = 2, fullName = "Hellfire Ramparts (Normal)", categoryID = 2 },
+            { id = 3, fullName = "Hellfire Ramparts (Heroic)", categoryID = 2 },
+            { id = 4, fullName = "Dire Maul - East", categoryID = 2 },
+            { id = 5, fullName = "Dire Maul - West", categoryID = 2 },
+            { id = 6, fullName = "The Stockade", categoryID = 2 },
+            { id = 7, fullName = "Sunken Temple", categoryID = 2 },
+            { id = 8, fullName = "Karazhan", categoryID = 114 },
+            { id = 9, fullName = "Karazhan Crypts", categoryID = 2 },
+            { id = 10, fullName = "Magisters' Terrace", categoryID = 2 },
+            { id = 11, fullName = "Molten Core", shortName = "MC", categoryID = 114 },
+            { id = 12, fullName = "Lower Blackrock Spire", categoryID = 2 },
+            { id = 13, fullName = "Upper Blackrock Spire", categoryID = 114 },
+            { id = 14, fullName = "Tempest Keep", shortName = "The Eye", categoryID = 114 },
+        }
+        local results = {}
+        for _, name in ipairs({
+            "Deadmines", "The Deadmines", "hellfire ramparts", "Dire Maul",
+            "Stormwind Stockade", "The Temple of Atal'hakkar", "Karazhan",
+            "Karazhan Crypts", "Magister's Terrace", "Molten Core", "Blackrock Spire",
+            "The Eye", "Gnomeregan",
+        }) do
+            local ids, categoryID = Compat.MatchLFGActivities(name, activities)
+            results[#results + 1] = name .. "=" .. table.concat(ids, "+") .. "@"
+                .. tostring(categoryID)
+        end
+        local okNil, none = pcall(Compat.MatchLFGActivities, "Deadmines", nil)
+        results[#results + 1] = (okNil and type(none) == "table" and #none == 0)
+            and "nolist" or "error"
+        out.lfgMatch = table.concat(results, ";")
+    end
+
+    --[[
+        Find group (Compat.FindGroup), down its degradation chain one piece at a time.
+        Each step reads label=how/planned:what-was-done, where planned is what the
+        button's tooltip would promise (Compat.PlanFindGroup) and what was done is the
+        search made, Browse showing, which opener ran and the chat edit box's text.
+
+        A filtered search; a pair of difficulties; no match, no activity info, a
+        Search that rejects its arguments and no Search at all each leave the window
+        open on Browse unfiltered; no Browse tab leaves just the window; no window is
+        a line in chat; combat refuses outright; without ChatFrame_OpenChat the edit
+        box is filled by hand; with no chat either, nothing. The opener is the one
+        per-client difference: Blizzard's toggle where it exists, ShowUIPanel on
+        Forever, which has no ToggleLFGParentFrame. Nothing is ever sent.
+    ]]
+    do
+        local retailShaped = _G.ToggleLFGParentFrame == nil
+        local deadmines = { name = "The Deadmines" }
+        local steps, sent = {}, 0
+        local function step(label, instance)
+            local planned = Compat.PlanFindGroup(instance)
+            local how = Compat.FindGroup(instance)
+            local lfg = _G.AGC_TEST_LFG
+            local did = {}
+            local search = lfg.searches[#lfg.searches]
+            if search then
+                did[#did + 1] = tostring(search.categoryID) .. "/"
+                    .. table.concat(search.ids or {}, "+")
+            end
+            local browse = _G.LFGBrowseFrame
+            if browse and browse:IsShown() then did[#did + 1] = "browse" end
+            if lfg.opener then did[#did + 1] = lfg.opener end
+            if lfg.chatText then did[#did + 1] = "chat=" .. lfg.chatText end
+            sent = sent + lfg.sent
+            steps[#steps + 1] = label .. "=" .. tostring(how) .. "/" .. tostring(planned)
+                .. ":" .. table.concat(did, ",")
+            _G.__ResetLFG(retailShaped)
+        end
+        _G.__ResetLFG(retailShaped)
+        step("search", deadmines)
+        step("pair", { name = "Hellfire Ramparts" })
+        step("nomatch", { name = "Gnomeregan" })
+        _G.C_LFGList.GetActivityInfoTable = nil
+        step("noinfo", deadmines)
+        _G.C_LFGList.Search = function() error("bad argument #2 to 'Search'") end
+        step("searcherror", deadmines)
+        _G.C_LFGList.Search = nil
+        step("nosearch", deadmines)
+        _G.LFGParentFrame.numTabs = 0
+        step("notabs", deadmines)
+        _G.LFGParentFrame = nil
+        step("nowindow", deadmines)
+        _G.AGC_TEST_IN_COMBAT = true
+        step("combat", deadmines)
+        _G.AGC_TEST_IN_COMBAT = false
+        _G.LFGParentFrame, _G.ChatFrame_OpenChat = nil, nil
+        step("editbox", deadmines)
+        _G.LFGParentFrame, _G.ChatFrame_OpenChat, _G.ChatEdit_ActivateChat = nil, nil, nil
+        step("nothing", deadmines)
+        step("noname", {})
+        out.lfgSteps = table.concat(steps, ";")
+        out.lfgSent = sent
+        out.lfgCanFindGroup = Compat.CanFindGroup() and 1 or 0
+    end
+
+    --[[
+        /run AGC_ProbeLFG(): runs with the group finder present and with it gone, and
+        says what it found -- the frames and functions, the categories, and activity
+        names with their ids.
+    ]]
+    do
+        local retailShaped = _G.ToggleLFGParentFrame == nil
+        local printWas, lines = _G.print, {}
+        _G.print = function(...)
+            local parts = {}
+            for index = 1, select("#", ...) do parts[#parts + 1] = tostring((select(index, ...))) end
+            lines[#lines + 1] = table.concat(parts, " ")
+        end
+        local function has(...)
+            local needles = { ... }
+            for _, line in ipairs(lines) do
+                local all = true
+                for _, needle in ipairs(needles) do
+                    if not line:find(needle, 1, true) then all = false break end
+                end
+                if all then return true end
+            end
+            return false
+        end
+        _G.__ResetLFG(retailShaped)
+        local okWith = pcall(_G.AGC_ProbeLFG)
+        local withLines = table.concat({
+            okWith and "ok" or "error",
+            has("LFGParentFrame:", "present") and "parent" or "noparent",
+            has("ToggleLFGParentFrame:", retailShaped and "absent" or "present") and "toggle" or "notoggle",
+            has("C_LFGList.Search:", "present") and "search" or "nosearch",
+            has("LFGParentFrameTab2") and "tabs" or "notabs",
+            has("114") and "categories" or "nocategories",
+            has("1", "The Deadmines", "Deadmines") and "activity" or "noactivity",
+        }, ",")
+        lines = {}
+        _G.C_LFGList, _G.LFGParentFrame, _G.LFGBrowseFrame = nil, nil, nil
+        local okWithout = pcall(_G.AGC_ProbeLFG)
+        out.lfgProbe = withLines .. "|" .. (okWithout and "ok" or "error") .. ","
+            .. ((has("C_LFGList:", "absent") and has("LFGBrowseFrame:", "absent"))
+                and "absent" or "unreported")
+        _G.print = printWas
+        _G.__ResetLFG(retailShaped)
+    end
+
     return out
 
 """
@@ -5511,7 +5661,49 @@ REMINDERS_FIRST = {
     "forever": _HYJAL_FIRST,
     "forever_old": _HYJAL_FIRST,
 }
+# Find group. The matcher is pure and the same everywhere. The chain differs by
+# client only in how the window is opened: ToggleLFGParentFrame on the Classic line,
+# ShowUIPanel on Forever, which is confirmed to have no toggle.
+LFG_MATCH = ";".join((
+    "Deadmines=1@2", "The Deadmines=1@2", "hellfire ramparts=2+3@2",
+    "Dire Maul=4+5@2", "Stormwind Stockade=6@2", "The Temple of Atal'hakkar=7@2",
+    "Karazhan=8@114", "Karazhan Crypts=9@2", "Magister's Terrace=10@2",
+    "Molten Core=11@114", "Blackrock Spire=12@2", "The Eye=14@114",
+    "Gnomeregan=@nil", "nolist",
+))
+
+
+def _lfg_steps(opener):
+    return ";".join((
+        f"search=search/search:2/1,browse,{opener}",
+        f"pair=search/search:2/2+3,browse,{opener}",
+        f"nomatch=window/window:browse,{opener}",
+        f"noinfo=window/window:browse,{opener}",
+        f"searcherror=window/search:browse,{opener}",
+        f"nosearch=window/window:browse,{opener}",
+        f"notabs=window/search:{opener}",
+        "nowindow=chat/chat:chat=LFG The Deadmines",
+        "combat=nil/search:",
+        "editbox=chat/chat:chat=LFG The Deadmines",
+        "nothing=nil/nil:",
+        "noname=nil/nil:",
+    ))
+
+
+# "toggle" in lfgProbe is the probe reporting ToggleLFGParentFrame as each client has
+# it: present on the Classic line, absent on Forever.
+def _lfg_expected(opener):
+    return {
+        "lfgMatch": LFG_MATCH,
+        "lfgSteps": _lfg_steps(opener),
+        "lfgSent": 0,
+        "lfgCanFindGroup": 1,
+        "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|ok,absent",
+    }
+
+
 for _client, _expected in EXPECTED.items():
+    _expected.update(_lfg_expected("panel" if _client.startswith("forever") else "toggle"))
     _expected["maxPlayerLevel"] = MAX_PLAYER_LEVEL[_client]
     _expected.update(LOCKOUT_EXPECTED)
     _expected.update(PROFESSION_EXPECTED)

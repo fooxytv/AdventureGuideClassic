@@ -87,6 +87,7 @@ globals = {
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_ProbeLFG",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
@@ -172,6 +173,12 @@ read_globals = {
     "GetInventoryItemLink",
     -- The enchant card's button opens the character pane, out of combat only.
     "ToggleCharacter", "PaperDollFrame",
+    -- Find group (Compat.FindGroup, AGC_ProbeLFG): the Looking For Group window and
+    -- its API, and the chat edit box it falls back to. All read through _G and
+    -- feature-detected, since which clients carry which is mostly not known.
+    "C_LFGList", "LFGParentFrame", "LFGBrowseFrame", "ToggleLFGParentFrame",
+    "ChatFrameUtil", "ChatEdit_ActivateChat", "ChatEdit_ChooseBoxForSend",
+    "DEFAULT_CHAT_FRAME",
     -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
     -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
     -- on every client.

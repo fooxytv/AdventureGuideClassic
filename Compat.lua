@@ -638,3 +638,290 @@ function Compat.GetMaxPlayerLevel()
 	end
 	return MAX_LEVEL_BY_FLAVOR[Compat.flavor] or 60
 end
+
+--[[
+	Find group: open the client's own group finder on an instance, or failing that put
+	a looking-for-group line in chat for the player to send.
+
+	What is documented and what is assumed. Blizzard's Classic Era and TBC Classic
+	"Looking For Group" UI (Blizzard_LookingForGroupUI) is LFGParentFrame, a panel
+	with tabs, one of which shows LFGBrowseFrame. Its search is
+	C_LFGList.Search(categoryID, activityIDs), and the activities come from
+	C_LFGList.GetAvailableActivities and GetActivityInfoTable (fullName, shortName,
+	categoryID). That much is the documented Classic API.
+
+	Confirmed in game on Forever (16001): LFGParentFrame and LFGBrowseFrame are
+	tables, ToggleLFGParentFrame is nil, and C_LFGList.Search and
+	GetAvailableActivities are functions. Nothing else.
+
+	Assumed, on every client, and each one a reason the chain below steps down rather
+	than fails:
+	- one of LFGParentFrame's tabs (its Tabs array, or LFGParentFrameTab1 to numTabs,
+	  the FrameXML convention) shows LFGBrowseFrame when clicked;
+	- GetActivityInfoTable exists on Forever with those field names, and
+	  GetAvailableActivities() with no category lists every activity;
+	- Search takes the Classic arguments. The mainline family's takes a filter
+	  second, which would reject our table; that is an ordinary Lua error, caught
+	  below, and the window is left open unfiltered;
+	- the browse list shows the results of a search it did not start itself, because
+	  it listens for the results arriving rather than for its own button.
+	Its category and activity dropdowns are not touched: setting their selection
+	would mean writing fields on Blizzard's frame, which taints it, and their API is
+	the least certain part of all this. So they may still read what they did while
+	the list shows our search. /run AGC_ProbeLFG() prints what a client really has.
+
+	The chain, each step feature-detected: a filtered search -> the window on Browse,
+	unfiltered (no activity matched, or no way to search) -> the window as it opens
+	(no Browse tab reached) -> a line in chat (no window) -> nothing.
+
+	Out of combat only: the panel manager is not ours to drive in combat lockdown, and
+	pcall does not suppress ADDON_ACTION_FORBIDDEN, so nothing is attempted in the hope
+	of getting away with it. Nothing called here is protected. Search is restricted to
+	a hardware event on the mainline family, which a button click is. The addon never
+	sends a chat message: the line is left in the edit box.
+]]
+
+--[[
+	A name as the matcher compares it: lower case, a bracketed difficulty dropped
+	("Hellfire Ramparts (Heroic)"), punctuation dropped (so "Magisters' Terrace" and
+	"Magister's Terrace" agree, and "Dire Maul - East" reads "dire maul east"), a
+	leading "Heroic" or "Normal" and then a leading "The" dropped. The difficulty
+	forms are a guess at how a client might spell them; dropping them costs nothing
+	where it spells them some other way.
+]]
+local function NormalizeActivityName(name)
+	if type(name) ~= "string" then return nil end
+	local text = name:lower():gsub("%b()", " "):gsub("%p", ""):gsub("%s+", " ")
+	text = text:gsub("^ ", ""):gsub(" $", "")
+	text = text:gsub("^heroic ", ""):gsub("^normal ", "")
+	text = text:gsub("^the ", "")
+	if text == "" then return nil end
+	return text
+end
+
+--[[
+	Where our name for an instance is not the group finder's, keyed by our name as
+	normalised above. From Blizzard's own names on the Classic line; not checked
+	against Forever's list, which AGC_ProbeLFG prints.
+]]
+local LFG_ALIASES = {
+	["stormwind stockade"] = { "The Stockade" },
+	["temple of atalhakkar"] = { "Sunken Temple" },
+	["blackrock spire"] = { "Lower Blackrock Spire", "Upper Blackrock Spire" },
+	["eye"] = { "Tempest Keep" },
+	["black morass"] = { "Opening of the Dark Portal" },
+	["old hillsbrad foothills"] = { "Escape from Durnholde Keep" },
+	["hyjal summit"] = { "The Battle for Mount Hyjal" },
+	["battle for mount hyjal"] = { "Hyjal Summit" },
+}
+
+--[[
+	The activities that are this instance, from a list of
+	{ id, fullName, shortName, categoryID }: ids, categoryID.
+
+	A match is either name, normalised, equal to ours or an alias of ours, so normal
+	and heroic come back together. Failing any, an activity whose full name starts
+	with ours as whole words: the wings, "Dire Maul - East" for Dire Maul. The prefix
+	is only a fallback so that Karazhan does not pull in Karazhan Crypts. Search takes
+	one category, so the ids are those in the first match's category. Empty and nil
+	for no match. Pure.
+]]
+function Compat.MatchLFGActivities(instanceName, activities)
+	local wanted = NormalizeActivityName(instanceName)
+	if not wanted or type(activities) ~= "table" then return { }, nil end
+	local names = { [wanted] = true }
+	for _, alias in ipairs(LFG_ALIASES[wanted] or { }) do
+		names[NormalizeActivityName(alias)] = true
+	end
+
+	local exact, prefixed = { }, { }
+	for _, activity in ipairs(activities) do
+		if type(activity) == "table" and activity.id ~= nil then
+			local full = NormalizeActivityName(activity.fullName)
+			local short = NormalizeActivityName(activity.shortName)
+			if (full and names[full]) or (short and names[short]) then
+				exact[#exact + 1] = activity
+			elseif full then
+				for name in pairs(names) do
+					if full:sub(1, #name + 1) == name .. " " then
+						prefixed[#prefixed + 1] = activity
+						break
+					end
+				end
+			end
+		end
+	end
+
+	local found = #exact > 0 and exact or prefixed
+	local ids, categoryID = { }, nil
+	for _, activity in ipairs(found) do
+		if #ids == 0 then categoryID = activity.categoryID end
+		if activity.categoryID == categoryID then ids[#ids + 1] = activity.id end
+	end
+	if #ids == 0 then return ids, nil end
+	return ids, categoryID
+end
+
+--[[
+	The client's activities as { id, fullName, shortName, categoryID }, or nil without
+	the API. Every activity at once where GetAvailableActivities() answers with no
+	category, else category by category. Read fresh each time: it is only read on a
+	hover or a click. The pcalls are for a call this client shapes differently -- an
+	ordinary error -- not for anything forbidden.
+]]
+function Compat.GetLFGActivities()
+	local api = _G.C_LFGList
+	if type(api) ~= "table" or type(api.GetAvailableActivities) ~= "function"
+			or type(api.GetActivityInfoTable) ~= "function" then
+		return nil
+	end
+	local ids = { }
+	local gotAll, all = pcall(api.GetAvailableActivities)
+	if gotAll and type(all) == "table" then ids = all end
+	if #ids == 0 and type(api.GetAvailableCategories) == "function" then
+		local gotCategories, categories = pcall(api.GetAvailableCategories)
+		if gotCategories and type(categories) == "table" then
+			for _, categoryID in ipairs(categories) do
+				local gotSome, some = pcall(api.GetAvailableActivities, categoryID)
+				if gotSome and type(some) == "table" then
+					for _, id in ipairs(some) do ids[#ids + 1] = id end
+				end
+			end
+		end
+	end
+	local list = { }
+	for _, id in ipairs(ids) do
+		local gotInfo, info = pcall(api.GetActivityInfoTable, id)
+		if gotInfo and type(info) == "table" then
+			list[#list + 1] = { id = id, fullName = info.fullName, shortName = info.shortName,
+				categoryID = info.categoryID }
+		end
+	end
+	return list
+end
+
+local function FindGroupName(instance)
+	local name = type(instance) == "table" and instance.name or instance
+	if type(name) ~= "string" or name == "" then return nil end
+	return name
+end
+
+-- The window can be opened: the frame, and Blizzard's toggle or the panel manager.
+local function CanOpenLFGWindow()
+	local parent = _G.LFGParentFrame
+	return type(parent) == "table" and type(parent.IsShown) == "function"
+		and (type(_G.ToggleLFGParentFrame) == "function" or type(_G.ShowUIPanel) == "function")
+end
+
+-- A search can be started and has somewhere to show.
+local function CanSearchLFG()
+	local api, browse = _G.C_LFGList, _G.LFGBrowseFrame
+	return type(api) == "table" and type(api.Search) == "function"
+		and type(browse) == "table" and type(browse.IsShown) == "function"
+end
+
+--[[
+	A function that leaves text in the chat edit box without sending it, or nil.
+	ChatFrame_OpenChat is the Classic line's; ChatFrameUtil.OpenChat is where the
+	mainline family moved it. Failing both, the edit box is activated and filled by
+	hand.
+]]
+local function ChatOpener()
+	if type(_G.ChatFrame_OpenChat) == "function" then return _G.ChatFrame_OpenChat end
+	local util = _G.ChatFrameUtil
+	if type(util) == "table" and type(util.OpenChat) == "function" then return util.OpenChat end
+	local activate = _G.ChatEdit_ActivateChat
+	if type(activate) ~= "function" then return nil end
+	local choose = _G.ChatEdit_ChooseBoxForSend
+	local editBox = (type(choose) == "function" and choose())
+		or (type(_G.DEFAULT_CHAT_FRAME) == "table" and _G.DEFAULT_CHAT_FRAME.editBox)
+	if type(editBox) ~= "table" or type(editBox.SetText) ~= "function" then return nil end
+	return function(text)
+		activate(editBox)
+		editBox:SetText(text)
+	end
+end
+
+-- Whether a Find group button would do anything here, cheaply: no activity list read.
+function Compat.CanFindGroup()
+	return CanOpenLFGWindow() or ChatOpener() ~= nil
+end
+
+--[[
+	What Compat.FindGroup would do for this instance, without doing it, for the
+	button's tooltip: "search", ids, categoryID | "window" | "chat" | nil. Combat is
+	not considered; FindGroup refuses then. A search can still come out as "window"
+	at the click, when no Browse tab is reached or Search rejects its arguments.
+]]
+function Compat.PlanFindGroup(instance)
+	local name = FindGroupName(instance)
+	if not name then return nil end
+	if CanOpenLFGWindow() then
+		if CanSearchLFG() then
+			local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+			if #ids > 0 and categoryID ~= nil then return "search", ids, categoryID end
+		end
+		return "window"
+	end
+	if ChatOpener() then return "chat" end
+	return nil
+end
+
+-- Brings LFGBrowseFrame up inside the open window, trying each tab until it shows.
+local function ShowLFGBrowseTab(parent)
+	local browse = _G.LFGBrowseFrame
+	if type(browse) ~= "table" or type(browse.IsShown) ~= "function" then return false end
+	if browse:IsShown() then return true end
+	local tabs = { }
+	if type(parent.Tabs) == "table" then
+		for _, tab in ipairs(parent.Tabs) do tabs[#tabs + 1] = tab end
+	else
+		for index = 1, tonumber(parent.numTabs) or 0 do
+			tabs[#tabs + 1] = _G["LFGParentFrameTab" .. index]
+		end
+	end
+	for _, tab in ipairs(tabs) do
+		if type(tab) == "table" and type(tab.Click) == "function" then
+			tab:Click()
+			if browse:IsShown() then return true end
+		end
+	end
+	return false
+end
+
+--[[
+	Find a group for an instance (a table with a name, or the name): "search",
+	"window", "chat", or nil when refused -- in combat, or with nothing to do it with.
+	Called from a button's click.
+]]
+function Compat.FindGroup(instance)
+	if InCombatLockdown() then return nil end
+	local name = FindGroupName(instance)
+	if not name then return nil end
+	local how, ids, categoryID = Compat.PlanFindGroup(name)
+
+	if how == "search" or how == "window" then
+		local parent = _G.LFGParentFrame
+		if not parent:IsShown() then
+			if type(_G.ToggleLFGParentFrame) == "function" then
+				_G.ToggleLFGParentFrame()
+			else
+				_G.ShowUIPanel(parent)
+			end
+		end
+		if parent:IsShown() then
+			local onBrowse = ShowLFGBrowseTab(parent)
+			if how == "search" and onBrowse
+					and pcall(_G.C_LFGList.Search, categoryID, ids) then
+				return "search"
+			end
+			return "window"
+		end
+		-- The window would not open: chat, as on a client without one.
+	end
+
+	local open = ChatOpener()
+	if not open then return nil end
+	open("LFG " .. name)
+	return "chat"
+end
