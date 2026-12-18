@@ -4572,6 +4572,42 @@ PROBE = """
         _G.__ResetLFG(retailShaped)
     end
 
+    --[[
+        The Find group icon beside a card's ring (SuggestionService.OffersFindGroup):
+        a wishlist entry and an unsaved raid's lockout card carry it, a saved one,
+        a station, the enchant card, a locked instance and an entry with no instance
+        do not, and on a client where Compat.PlanFindGroup has nothing to offer
+        nothing does. "agrees" checks the icon's cheap test against the plan.
+    ]]
+    do
+        local retailShaped = _G.ToggleLFGParentFrame == nil
+        local raid = { name = "Molten Core" }
+        local function offers()
+            local parts = {}
+            for _, entry in ipairs({
+                { kind = "wishlist", instance = raid },
+                { kind = "lockout", instance = raid, saved = false },
+                { kind = "lockout", instance = raid, saved = true },
+                { kind = "station", instance = raid },
+                { kind = "enchant", title = "Enchants" },
+                { kind = "locked", instance = raid },
+                { kind = "wishlist", instance = {} },
+                { kind = "wishlist" },
+            }) do
+                parts[#parts + 1] = SuggestionService.OffersFindGroup(entry) and "1" or "0"
+            end
+            local agrees = (Compat.PlanFindGroup(raid) ~= nil) == Compat.CanFindGroup()
+            return table.concat(parts) .. (agrees and "/agrees" or "/disagrees")
+        end
+        _G.__ResetLFG(retailShaped)
+        local possible = offers()
+        _G.LFGParentFrame, _G.ChatEdit_ActivateChat, _G.ChatFrame_OpenChat = nil, nil, nil
+        _G.ChatFrameUtil = nil
+        local impossible = offers()
+        out.findGroupIcon = possible .. "|" .. impossible
+        _G.__ResetLFG(retailShaped)
+    end
+
     return out
 
 """
@@ -5723,6 +5759,8 @@ def _lfg_expected(opener):
         "lfgSent": 0,
         "lfgCanFindGroup": 1,
         "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|ok,absent",
+        # Wishlist and unsaved lockout only, and nothing where no finder exists.
+        "findGroupIcon": "11000000/agrees|00000000/agrees",
     }
 
 
