@@ -434,7 +434,8 @@ local LFG_ACTIVITIES = {
 }
 
 function _G.__ResetLFG(retailShaped)
-	local record = { searches = {}, opener = nil, chatText = nil, sent = 0 }
+	local record = { searches = {}, opener = nil, chatText = nil, sent = 0, tabClicks = 0 }
+	_G.LFG_LIST_BROWSE, _G.BROWSE, _G.LFG_BROWSE = nil, nil, nil
 	_G.AGC_TEST_LFG = record
 
 	local parent = NewWidget("Frame", "LFGParentFrame")
@@ -447,7 +448,10 @@ function _G.__ResetLFG(retailShaped)
 	parent.numTabs = 2
 	for index = 1, 2 do
 		local tab = NewWidget("Button", "LFGParentFrameTab" .. index, parent)
+		tab.__text = index == 1 and "Listing" or "Browse"
+		tab.GetText = function(self) return self.__text end
 		tab.Click = function()
+			record.tabClicks = record.tabClicks + 1
 			if parent.__shown then showTab(index) end
 		end
 	end
@@ -502,9 +506,13 @@ function _G.__ResetLFG(retailShaped)
 	end
 	editBox.GetText = function(self) return self.__text end
 	_G.DEFAULT_CHAT_FRAME = { editBox = editBox }
-	_G.ChatEdit_ActivateChat = function(box) box:Show() end
+	_G.ChatEdit_ActivateChat = function(box)
+		record.chatVia = "activate"
+		box:Show()
+	end
 	_G.ChatEdit_ChooseBoxForSend = function() return editBox end
 	_G.ChatFrame_OpenChat = function(text)
+		record.chatVia = "open"
 		editBox:Show()
 		editBox:SetText(text)
 	end

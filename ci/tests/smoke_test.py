@@ -4463,7 +4463,8 @@ PROBE = """
         local retailShaped = _G.ToggleLFGParentFrame == nil
         local deadmines = { name = "The Deadmines" }
         local steps, sent = {}, 0
-        local function step(label, instance)
+        local function step(label, instance, prepare)
+            if prepare then prepare() end
             local planned = Compat.PlanFindGroup(instance)
             local how = Compat.FindGroup(instance)
             local lfg = _G.AGC_TEST_LFG
@@ -4476,7 +4477,10 @@ PROBE = """
             local browse = _G.LFGBrowseFrame
             if browse and browse:IsShown() then did[#did + 1] = "browse" end
             if lfg.opener then did[#did + 1] = lfg.opener end
-            if lfg.chatText then did[#did + 1] = "chat=" .. lfg.chatText end
+            if lfg.chatText then
+                did[#did + 1] = "chat=" .. lfg.chatText .. "/" .. tostring(lfg.chatVia)
+            end
+            did[#did + 1] = "tabs=" .. lfg.tabClicks
             sent = sent + lfg.sent
             steps[#steps + 1] = label .. "=" .. tostring(how) .. "/" .. tostring(planned)
                 .. ":" .. table.concat(did, ",")
@@ -4484,6 +4488,18 @@ PROBE = """
         end
         _G.__ResetLFG(retailShaped)
         step("search", deadmines)
+        step("onbrowse", deadmines, function()
+            _G.LFGParentFrame:Show()
+            _G.LFGParentFrameTab2:Click()
+            _G.AGC_TEST_LFG.tabClicks = 0
+        end)
+        step("unlabelled", deadmines, function()
+            _G.LFGParentFrameTab2.__text = "Tab"
+        end)
+        step("localised", deadmines, function()
+            _G.LFG_LIST_BROWSE = "Durchsuchen"
+            _G.LFGParentFrameTab2.__text = "Durchsuchen"
+        end)
         step("pair", { name = "Hellfire Ramparts" })
         step("nomatch", { name = "Gnomeregan" })
         _G.C_LFGList.GetActivityInfoTable = nil
@@ -4501,6 +4517,8 @@ PROBE = """
         _G.AGC_TEST_IN_COMBAT = false
         _G.LFGParentFrame, _G.ChatFrame_OpenChat = nil, nil
         step("editbox", deadmines)
+        _G.LFGParentFrame, _G.ChatEdit_ActivateChat = nil, nil
+        step("openchat", deadmines)
         _G.LFGParentFrame, _G.ChatFrame_OpenChat, _G.ChatEdit_ActivateChat = nil, nil, nil
         step("nothing", deadmines)
         step("noname", {})
@@ -5675,18 +5693,24 @@ LFG_MATCH = ";".join((
 
 def _lfg_steps(opener):
     return ";".join((
-        f"search=search/search:2/1,browse,{opener}",
-        f"pair=search/search:2/2+3,browse,{opener}",
-        f"nomatch=window/window:browse,{opener}",
-        f"noinfo=window/window:browse,{opener}",
-        f"searcherror=window/search:browse,{opener}",
-        f"nosearch=window/window:browse,{opener}",
-        f"notabs=window/search:{opener}",
-        "nowindow=chat/chat:chat=LFG The Deadmines",
-        "combat=nil/search:",
-        "editbox=chat/chat:chat=LFG The Deadmines",
-        "nothing=nil/nil:",
-        "noname=nil/nil:",
+        f"search=search/search:2/1,browse,{opener},tabs=1",
+        # Already on Browse: no tab is touched. Unidentifiable: none is. Identified
+        # by the client's own label: exactly one.
+        "onbrowse=search/search:2/1,browse,tabs=0",
+        f"unlabelled=window/search:{opener},tabs=0",
+        f"localised=search/search:2/1,browse,{opener},tabs=1",
+        f"pair=search/search:2/2+3,browse,{opener},tabs=1",
+        f"nomatch=window/window:browse,{opener},tabs=1",
+        f"noinfo=window/window:browse,{opener},tabs=1",
+        f"searcherror=window/search:browse,{opener},tabs=1",
+        f"nosearch=window/window:browse,{opener},tabs=1",
+        f"notabs=window/search:{opener},tabs=0",
+        "nowindow=chat/chat:chat=LFG The Deadmines/activate,tabs=0",
+        "combat=nil/search:tabs=0",
+        "editbox=chat/chat:chat=LFG The Deadmines/activate,tabs=0",
+        "openchat=chat/chat:chat=LFG The Deadmines/open,tabs=0",
+        "nothing=nil/nil:tabs=0",
+        "noname=nil/nil:tabs=0",
     ))
 
 

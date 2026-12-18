@@ -348,7 +348,7 @@ end
 local FIND_GROUP_LABEL = "Find group"
 
 local FIND_GROUP_TOOLTIP = {
-	search = "Search the group finder for %s.",
+	search = "Search the group finder for %s, or just open it if its Browse tab cannot be found.",
 	window = "Open the group finder to look for %s.",
 	chat = "Put a looking-for-group line for %s in chat. You send it.",
 }
@@ -662,7 +662,7 @@ local function InstanceBadge(entry)
 	return nil
 end
 
-local function FillPane(pane, entry)
+local function FillPaneContents(pane, entry)
 	pane.entry = entry
 	if not entry then
 		pane:Hide()
@@ -705,6 +705,25 @@ local function FillPane(pane, entry)
 	pane.button:SetText(pane.buttonFindsGroup and FIND_GROUP_LABEL or ButtonLabel(entry))
 	pane.button:Show()
 	ShowBadge(pane, InstanceBadge(entry))
+end
+
+--[[
+	A refill under the cursor (wheel or arrow step) leaves the tooltip describing the
+	previous entry, or a "Find group" tooltip over a button now labelled "Open". So a
+	button the tooltip is anchored to has its OnEnter run again for the new entry, or
+	the tooltip is dropped if the button is gone or has nothing to say.
+]]
+local function RefreshButtonTooltip(button)
+	if not button or not GameTooltip:IsOwned(button) then return end
+	GameTooltip:Hide()
+	local onEnter = button:GetScript("OnEnter")
+	if button:IsShown() and onEnter then onEnter(button) end
+end
+
+local function FillPane(pane, entry)
+	FillPaneContents(pane, entry)
+	RefreshButtonTooltip(pane.button)
+	RefreshButtonTooltip(pane.findGroup)
 end
 
 local function Step(by)

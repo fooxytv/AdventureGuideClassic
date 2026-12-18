@@ -657,7 +657,9 @@ end
 	Assumed, on every client, and each one a reason the chain below steps down rather
 	than fails:
 	- one of LFGParentFrame's tabs (its Tabs array, or LFGParentFrameTab1 to numTabs,
-	  the FrameXML convention) shows LFGBrowseFrame when clicked;
+	  the FrameXML convention) is labelled with the client's Browse string and shows
+	  LFGBrowseFrame when clicked; only that one tab is ever clicked, and none if it
+	  cannot be told from the others;
 	- GetActivityInfoTable exists on Forever with those field names, and
 	  GetAvailableActivities() with no category lists every activity;
 	- Search takes the Classic arguments. The mainline family's takes a filter
@@ -822,24 +824,29 @@ end
 
 --[[
 	A function that leaves text in the chat edit box without sending it, or nil.
-	ChatFrame_OpenChat is the Classic line's; ChatFrameUtil.OpenChat is where the
-	mainline family moved it. Failing both, the edit box is activated and filled by
-	hand.
+	The edit box is activated and filled by hand where it can be, since that writes
+	nothing on it. Failing that, ChatFrame_OpenChat is the Classic line's and
+	ChatFrameUtil.OpenChat is where the mainline family moved it.
 ]]
 local function ChatOpener()
+	-- First choice: activate the edit box and set its text, which writes no
+	-- attributes on it (OpenChat sets some, which taints Blizzard's chat box).
+	local activate = _G.ChatEdit_ActivateChat
+	if type(activate) == "function" then
+		local choose = _G.ChatEdit_ChooseBoxForSend
+		local editBox = (type(choose) == "function" and choose())
+			or (type(_G.DEFAULT_CHAT_FRAME) == "table" and _G.DEFAULT_CHAT_FRAME.editBox)
+		if type(editBox) == "table" and type(editBox.SetText) == "function" then
+			return function(text)
+				activate(editBox)
+				editBox:SetText(text)
+			end
+		end
+	end
 	if type(_G.ChatFrame_OpenChat) == "function" then return _G.ChatFrame_OpenChat end
 	local util = _G.ChatFrameUtil
 	if type(util) == "table" and type(util.OpenChat) == "function" then return util.OpenChat end
-	local activate = _G.ChatEdit_ActivateChat
-	if type(activate) ~= "function" then return nil end
-	local choose = _G.ChatEdit_ChooseBoxForSend
-	local editBox = (type(choose) == "function" and choose())
-		or (type(_G.DEFAULT_CHAT_FRAME) == "table" and _G.DEFAULT_CHAT_FRAME.editBox)
-	if type(editBox) ~= "table" or type(editBox.SetText) ~= "function" then return nil end
-	return function(text)
-		activate(editBox)
-		editBox:SetText(text)
-	end
+	return nil
 end
 
 -- Whether a Find group button would do anything here, cheaply: no activity list read.
@@ -851,7 +858,8 @@ end
 	What Compat.FindGroup would do for this instance, without doing it, for the
 	button's tooltip: "search", ids, categoryID | "window" | "chat" | nil. Combat is
 	not considered; FindGroup refuses then. A search can still come out as "window"
-	at the click, when no Browse tab is reached or Search rejects its arguments.
+	at the click, when the Browse tab cannot be identified (none is clicked then) or
+	Search rejects its arguments.
 ]]
 function Compat.PlanFindGroup(instance)
 	local name = FindGroupName(instance)
@@ -867,7 +875,34 @@ function Compat.PlanFindGroup(instance)
 	return nil
 end
 
--- Brings LFGBrowseFrame up inside the open window, trying each tab until it shows.
+--[[
+	The client's own word for Browse, from whichever of these global strings exists;
+	read through _G so a missing one is nil, not a lint error. Which, if any, the group
+	finder's tab uses is not known, hence the list.
+]]
+local BROWSE_LABEL_GLOBALS = { "LFG_LIST_BROWSE", "BROWSE", "LFG_BROWSE" }
+
+local function IsBrowseLabel(text)
+	if type(text) ~= "string" then return false end
+	local known = false
+	for _, name in ipairs(BROWSE_LABEL_GLOBALS) do
+		local label = _G[name]
+		if type(label) == "string" and label ~= "" then
+			known = true
+			if text == label then return true end
+		end
+	end
+	-- No global to compare with: the English label.
+	return not known and text:lower():find("browse", 1, true) ~= nil
+end
+
+--[[
+	Brings LFGBrowseFrame up inside the open window. Nothing is done if it is already
+	showing. Otherwise at most one tab is clicked, the one whose text is the Browse
+	label; each programmatic click runs Blizzard's handlers from addon code and can
+	taint the frame, so there is no trying tabs in turn. A tab that cannot be told
+	from the rest is left alone and the window stays as it opened.
+]]
 local function ShowLFGBrowseTab(parent)
 	local browse = _G.LFGBrowseFrame
 	if type(browse) ~= "table" or type(browse.IsShown) ~= "function" then return false end
@@ -881,9 +916,10 @@ local function ShowLFGBrowseTab(parent)
 		end
 	end
 	for _, tab in ipairs(tabs) do
-		if type(tab) == "table" and type(tab.Click) == "function" then
+		if type(tab) == "table" and type(tab.Click) == "function"
+				and type(tab.GetText) == "function" and IsBrowseLabel(tab:GetText()) then
 			tab:Click()
-			if browse:IsShown() then return true end
+			return browse:IsShown()
 		end
 	end
 	return false
