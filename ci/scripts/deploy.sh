@@ -42,7 +42,10 @@ if [ -z "$addon_name" ] || [ -z "$version" ]; then
     exit 1
 fi
 
-./ci/scripts/package.sh
+./ci/scripts/package.sh || exit 1
+# The zip the release builds: the addon and its modules as top-level folders,
+# so each deploy below unzips into the AddOns folder itself.
+bash ./ci/scripts/repackage.sh || exit 1
 
 zip_file="ci/dist/${addon_name}-${version}.zip"
 echo "Zip file will be: '$zip_file'"
@@ -52,8 +55,8 @@ local_deploy() {
         echo "Error: wow_addons_dir_era is not set in .env file."
         exit 1
     fi
-    echo "Copying $zip_file to \"$wow_addons_dir_era/$addon_name\"..."
-    unzip -o "$zip_file" -d "$wow_addons_dir_era/$addon_name"
+    echo "Copying $zip_file to \"$wow_addons_dir_era\"..."
+    unzip -o "$zip_file" -d "$wow_addons_dir_era"
     echo "Done."
 }
 
@@ -62,8 +65,8 @@ ptr_deploy() {
         echo "Error: wow_addons_dir_ptr is not set in .env file."
         exit 1
     fi
-    echo "Copying $zip_file to \"$wow_addons_dir_ptr/$addon_name\"..."
-    unzip -o "$zip_file" -d "$wow_addons_dir_ptr/$addon_name"
+    echo "Copying $zip_file to \"$wow_addons_dir_ptr\"..."
+    unzip -o "$zip_file" -d "$wow_addons_dir_ptr"
     echo "Done."
 }
 
@@ -72,8 +75,8 @@ forever_deploy() {
         echo "Error: wow_addons_dir_forever is not set in .env file."
         exit 1
     fi
-    echo "Copying $zip_file to \"$wow_addons_dir_forever/$addon_name\"..."
-    unzip -o "$zip_file" -d "$wow_addons_dir_forever/$addon_name"
+    echo "Copying $zip_file to \"$wow_addons_dir_forever\"..."
+    unzip -o "$zip_file" -d "$wow_addons_dir_forever"
     echo "Deployment to Forever complete."
 }
 
@@ -82,8 +85,8 @@ tbc_deploy() {
         echo "Error: wow_addons_dir_tbc is not set in .env file."
         exit 1
     fi
-    echo "Copying $zip_file to \"$wow_addons_dir_tbc/$addon_name\"..."
-    unzip -o "$zip_file" -d "$wow_addons_dir_tbc/$addon_name"
+    echo "Copying $zip_file to \"$wow_addons_dir_tbc\"..."
+    unzip -o "$zip_file" -d "$wow_addons_dir_tbc"
     echo "Done."
 }
 

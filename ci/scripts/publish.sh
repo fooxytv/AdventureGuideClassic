@@ -26,7 +26,7 @@ echo "Committing version bump (if any changes)..."
 # and when this runs in the CI container, whose git has core.autocrlf unset, the
 # CRLF working copies of files with no .gitattributes rule get committed as real
 # content, turning a version bump into a whole-repo line-ending flip.
-git add -- ./*.toc
+git add -- ./*.toc ./modules/*/AdventureGuideClassic_*.toc
 git commit -m "Bump version to $new_version" || {
     echo "No changes to commit (or commit failed)."
 }

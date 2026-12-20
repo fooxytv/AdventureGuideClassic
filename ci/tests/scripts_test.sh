@@ -97,5 +97,78 @@ in_zip=$(unzip -Z1 "$fx/ci/dist/Root-1.2.3.zip" 2>/dev/null | grep -c '^modules/
 check "package.sh leaves modules/ out of the zip" \
     eval '[[ $status -eq 0 ]] && equals "$in_zip" 0'
 
+# The cases below share a fixture shaped like this repository: a root
+# AdventureGuideClassic.toc, and modules/GroupFinder holding our TOC and files
+# next to upstream's (LFGModern.toc, Main.xml, ...), which must neither be
+# stamped nor shipped. A throwaway git repo on branch test/x, everything
+# committed, because the version scripts read the sha and branch.
+agc_fixture() {
+    fixture package.sh repackage.sh version.sh deploy-branch.sh deploy.sh
+    toc "$fx/AdventureGuideClassic.toc" AdventureGuideClassic 1.2.3
+    local m="$fx/modules/GroupFinder"
+    toc "$m/AdventureGuideClassic_GroupFinder_Mainline.toc" "Adventure Guide: Group Finder" 0.0.0
+    toc "$m/LFGModern.toc" LFGModern 0.1.0
+    mkdir -p "$m/agc" "$m/ci/tests"
+    echo '<Ui/>' > "$m/GroupFinder.xml"
+    echo '<Ui/>' > "$m/Main.xml"
+    echo '-- guard' > "$m/agc/Guard.lua"
+    echo 'readme' > "$m/README.md"
+    echo 'sync' > "$m/SYNC.md"
+    echo 'std = "lua51"' > "$m/.luacheckrc"
+    echo '-- test' > "$m/ci/tests/t.lua"
+    printf 'ci/dist/\nci/temp/\n.env\n' > "$fx/.gitignore"
+    git -C "$fx" init -q -b test/x
+    git -C "$fx" add -A
+    git -C "$fx" -c user.name=test -c user.email=test@example.invalid commit -q -m fixture
+    sha=$(git -C "$fx" rev-parse --short HEAD)
+}
+
+toc_version() { tr -d '\r' < "$1" | sed -n 's/^## Version: //p'; }
+zip_version() { unzip -p "$1" "$2" | tr -d '\r' | sed -n 's/^## Version: //p'; }
+gf=modules/GroupFinder
+gf_toc=AdventureGuideClassic_GroupFinder_Mainline.toc
+
+# 5. version.sh stamps our module TOC with the root's version, not upstream's.
+agc_fixture
+(cd "$fx" && bash ci/scripts/version.sh none alpha >/dev/null 2>&1); status=$?
+root_v=$(toc_version "$fx/AdventureGuideClassic.toc")
+module_v=$(toc_version "$fx/$gf/$gf_toc")
+upstream_v=$(toc_version "$fx/$gf/LFGModern.toc")
+check "version.sh stamps the module TOC too, and leaves LFGModern.toc alone" \
+    eval '[[ $status -eq 0 ]] && equals "$root_v" "1.2.3-alpha.$sha" && equals "$module_v" "1.2.3-alpha.$sha" && equals "$upstream_v" 0.1.0'
+
+# 6. The zip holds two addon folders, and the module one only what the game loads.
+agc_fixture
+(cd "$fx" && bash ci/scripts/package.sh && bash ci/scripts/repackage.sh) >/dev/null 2>&1; status=$?
+zip="$fx/ci/dist/AdventureGuideClassic-1.2.3.zip"
+listing=$(unzip -Z1 "$zip" 2>/dev/null)
+folders=$(printf '%s\n' "$listing" | cut -d/ -f1 | sort -u | tr '\n' ' ')
+has() { printf '%s\n' "$listing" | grep -qx "$1"; }
+lacks() { ! printf '%s\n' "$listing" | grep -qE "$1"; }
+check "repackage.sh zips AdventureGuideClassic and AdventureGuideClassic_GroupFinder" \
+    eval '[[ $status -eq 0 ]] && equals "$folders" "AdventureGuideClassic AdventureGuideClassic_GroupFinder "'
+check "the module folder ships its TOC, load list and code, and nothing else of ours" \
+    eval 'has "AdventureGuideClassic_GroupFinder/$gf_toc" && has AdventureGuideClassic_GroupFinder/GroupFinder.xml && has AdventureGuideClassic_GroupFinder/agc/Guard.lua \
+        && lacks "^AdventureGuideClassic_GroupFinder/(LFGModern\.toc|Main\.xml|README\.md|SYNC\.md|\.luacheckrc|ci/)" \
+        && lacks "^AdventureGuideClassic/modules/"'
+
+# 7. deploy-branch.sh stamps the module TOC with the branch, then restores it.
+agc_fixture
+(cd "$fx" && bash ci/scripts/deploy-branch.sh) >/dev/null 2>&1; status=$?
+zip="$fx/ci/dist/AdventureGuideClassic-1.2.3-test-x.$sha.zip"
+stamped=$(zip_version "$zip" "AdventureGuideClassic_GroupFinder/$gf_toc" 2>/dev/null)
+dirty=$(git -C "$fx" status --porcelain)
+check "deploy-branch.sh stamps the module TOC and restores every TOC after" \
+    eval '[[ $status -eq 0 ]] && [[ "$stamped" == 1.2.3-test-x.* ]] && equals "$dirty" ""'
+
+# 8. deploy.sh unpacks both folders side by side into the AddOns folder.
+agc_fixture
+printf 'wow_addons_dir_forever=%s/AddOns\n' "$fx" > "$fx/.env"
+(cd "$fx" && bash ci/scripts/deploy.sh forever) >/dev/null 2>&1; status=$?
+check "deploy.sh installs both addon folders into AddOns" \
+    eval '[[ $status -eq 0 ]] && [[ -f "$fx/AddOns/AdventureGuideClassic/AdventureGuideClassic.toc" ]] \
+        && [[ -f "$fx/AddOns/AdventureGuideClassic_GroupFinder/$gf_toc" ]] \
+        && absent "$fx/AddOns/AdventureGuideClassic/AdventureGuideClassic"'
+
 echo "$checks checks, $failed failed"
 [[ $failed -eq 0 ]]
