@@ -26,7 +26,15 @@ echo "Committing version bump (if any changes)..."
 # and when this runs in the CI container, whose git has core.autocrlf unset, the
 # CRLF working copies of files with no .gitattributes rule get committed as real
 # content, turning a version bump into a whole-repo line-ending flip.
-git add -- ./*.toc
+# An unmatched glob stays literal and would abort `git add` under set -e, so only
+# files that exist are named.
+toc_files=()
+for toc in ./*.toc ./modules/*/AdventureGuideClassic_*.toc; do
+    if [[ -e "$toc" ]]; then
+        toc_files+=("$toc")
+    fi
+done
+git add -- "${toc_files[@]}"
 git commit -m "Bump version to $new_version" || {
     echo "No changes to commit (or commit failed)."
 }

@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: LFGModern
+## Notes: Gives the Looking For Group window the layout of retail's Premade Groups.
+## Version: 0.1.0
+## Author: FooxyTV
+## X-TocFlavor: camelot
+## DefaultState: enabled
+## SavedVariables: LFGModernDB
+
+Main.xml

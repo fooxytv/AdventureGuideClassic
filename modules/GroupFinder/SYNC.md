@@ -1,0 +1,70 @@
+# Syncing from LFGModern
+
+This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy of
+LFGModern, which is developed in its own repository and copied in here.
+
+- Upstream: `fooxytv/LFGModern`, branch `role-filter`
+- Imported commit: `91e3a1f874a936648175408e96ecfd1a9e069e6d`
+
+## Upstream files (copied unchanged; never edit them here)
+
+`LFGModern.toc`, `Main.xml`, `Compat.lua`, `Core.lua`, `SlashCommands.lua`,
+`README.md`, `.luacheckrc`, `services/` (`Model.lua`, `Quest.lua`, `Requests.lua`,
+`Who.lua`, `Services.xml`), `ui/` (`Frame.lua`, `Category.lua`, `Search.lua`,
+`Create.lua`, `Requests.lua`, `Who.lua`, `QuestTracker.lua`, `UI.xml`),
+`ci/tests/model_test.lua`, `ci/tests/ui_smoke_test.lua`.
+
+Not imported: `.github/`, `ci/scripts/`, `.gitattributes`, `.gitignore`.
+
+`LFGModern.toc` and `Main.xml` are kept only so upstream's tests run unmodified.
+Neither is shipped.
+
+## Ours
+
+- `AdventureGuideClassic_GroupFinder_Mainline.toc`, `AdventureGuideClassic_GroupFinder_Camelot.toc`
+  -- the TOCs the game reads. Their `## IconTexture:` is a placeholder
+  (`Interface\Icons\INV_Misc_GroupLooking`) until `agc/Icon.png` is cut from the
+  game's LFG eye.
+- `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
+- `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled, found by
+  folder name or, for a renamed folder such as a GitHub zip's `LFGModern-role-filter`,
+  by its TOC title "LFGModern".
+- `agc/Export.lua` -- `/agcgroup`, and what Adventure Guide calls.
+- `ci/tests/agc_test.lua` -- tests for the above.
+- `SYNC.md` -- this file.
+
+## Steps
+
+1. Check out the new upstream commit somewhere outside this repository. Read it;
+   run nothing in it.
+2. See what changed:
+
+   ```sh
+   diff -rq --strip-trailing-cr -x .git -x .github -x .gitignore -x .gitattributes -x scripts <up> modules/GroupFinder
+   ```
+
+   "Only in modules/GroupFinder" must list only our files. Anything else there was
+   deleted upstream: `git rm` it by name.
+3. Copy the upstream list over, then rerun the `diff`; it should list only our files:
+
+   ```sh
+   cp <up>/{LFGModern.toc,Main.xml,Compat.lua,Core.lua,SlashCommands.lua,README.md,.luacheckrc} modules/GroupFinder/
+   cp -r <up>/services <up>/ui modules/GroupFinder/
+   cp <up>/ci/tests/*.lua modules/GroupFinder/ci/tests/
+   ```
+
+4. If upstream's `Main.xml`, the header of `LFGModern.toc` (`SavedVariables`,
+   `Interface`) or its slash command changed, mirror that in `GroupFinder.xml` and
+   our two TOCs. `agc_test.lua` fails when the load lists drift. If upstream adds a
+   test file under `ci/tests/`, add a CI step for it.
+5. Run the three tests from `modules/GroupFinder` (`lua` in CI, `nvim -l` works
+   locally):
+
+   ```sh
+   lua ci/tests/model_test.lua
+   lua ci/tests/ui_smoke_test.lua
+   lua ci/tests/agc_test.lua
+   ```
+
+   Commit the files by name as "Sync LFGModern <sha>", updating the commit above in
+   the same commit.

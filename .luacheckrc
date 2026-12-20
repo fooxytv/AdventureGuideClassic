@@ -11,6 +11,8 @@ exclude_files = {
     -- Third-party and vendored. Not ours to fix, and linting it only buries
     -- the findings that are.
     "lib/**",
+    -- A separate addon with its own .luacheckrc, linted on its own in CI.
+    "modules/**",
 }
 
 -- Every file starts with `select(2, ...).SetupGlobalFacade()`, which does

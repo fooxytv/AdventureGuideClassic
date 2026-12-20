@@ -96,3 +96,30 @@ jobs:
         run: |
           python -m pip install --quiet lupa
           python ci/tests/smoke_test.py
+
+      # TOC discovery, version stamping and the zip layout, run against
+      # throwaway copies of the packaging scripts.
+      - name: Scripts test
+        timeout-minutes: 2
+        run: bash ci/tests/scripts_test.sh
+
+      # modules/GroupFinder is a separate addon with its own (upstream's)
+      # .luacheckrc, so the root lint and globals check leave it out and these
+      # check it on its own. luacheck, luaparser and Lua are already installed
+      # by the steps above.
+      - name: Group Finder lint
+        timeout-minutes: 2
+        working-directory: modules/GroupFinder
+        run: bash ../../ci/scripts/lint.sh
+
+      - name: Group Finder globals
+        timeout-minutes: 2
+        run: python ci/scripts/check_globals.py modules/GroupFinder
+
+      - name: Group Finder tests
+        timeout-minutes: 2
+        working-directory: modules/GroupFinder
+        run: |
+          lua ci/tests/model_test.lua
+          lua ci/tests/ui_smoke_test.lua
+          lua ci/tests/agc_test.lua

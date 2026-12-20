@@ -1,0 +1,16 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
+..\FrameXML\UI.xsd">
+
+    <!-- Client detection. Must load before anything that branches on the client. -->
+    <Script file="Compat.lua" />
+
+    <!-- Logic with no frames in it. -->
+    <Include file="services/Services.xml" />
+
+    <!-- Shared state, and taking over the game's "open the group finder" calls. -->
+    <Script file="Core.lua" />
+
+    <Include file="ui/UI.xml" />
+
+    <Script file="SlashCommands.lua" />
+</Ui>

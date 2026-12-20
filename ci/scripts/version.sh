@@ -2,8 +2,15 @@
 
 set -euo pipefail
 
-# Find all .toc files in the current directory
-mapfile -t toc_files < <(find "$(pwd)" -maxdepth 1 -name "*.toc")
+# The .toc files in the project root, then the modules' own. In modules/ only
+# ours (AdventureGuideClassic_*.toc): an upstream TOC there, such as
+# LFGModern.toc, stays exactly as upstream wrote it.
+mapfile -t toc_files < <(
+    find "$(pwd)" -maxdepth 1 -name "*.toc"
+    if [[ -d modules ]]; then
+        find "$(pwd)/modules" -mindepth 2 -maxdepth 2 -name "AdventureGuideClassic_*.toc"
+    fi
+)
 
 if [[ ${#toc_files[@]} -eq 0 ]]; then
     echo "No .toc files found."
