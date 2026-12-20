@@ -26,7 +26,9 @@ Neither is shipped.
   (`Interface\Icons\INV_Misc_GroupLooking`) until `agc/Icon.png` is cut from the
   game's LFG eye.
 - `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
-- `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled.
+- `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled, found by
+  folder name or, for a renamed folder such as a GitHub zip's `LFGModern-role-filter`,
+  by its TOC title "LFGModern".
 - `agc/Export.lua` -- `/agcgroup`, and what Adventure Guide calls.
 - `ci/tests/agc_test.lua` -- tests for the above.
 - `SYNC.md` -- this file.

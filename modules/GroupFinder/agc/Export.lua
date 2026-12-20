@@ -59,11 +59,18 @@ local function FindGroup(categoryID, activityIDs)
 	state.questID = nil
 	state.filter = {}
 	ns.Model.SetMany(state.filter, activityIDs, true)
-	ns.UI.StartSearch()
-	if ns.Open("search") then
-		return true
+	-- Open first: it can still refuse (the Blizzard finder fails to load), and a
+	-- search must not go out for a window that did not show. The window is up by
+	-- the time the server answers, and UpdateResults redraws it as "searching".
+	if not ns.Open("search") then
+		return false, "unavailable"
 	end
-	return false, "unavailable"
+	ns.UI.StartSearch()
+	local panel = ns.UI.panels and ns.UI.panels.search
+	if panel and panel.UpdateResults then
+		panel:UpdateResults()
+	end
+	return true
 end
 
 if not agc.standingDown then

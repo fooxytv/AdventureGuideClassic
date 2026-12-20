@@ -108,11 +108,19 @@ if not (mainline and camelot) then
 	os.exit(1)
 end
 
+-- Upstream's own TOC is the source for these; our two must follow it.
+local upstream = ReadToc("LFGModern.toc")
+check(upstream ~= nil and upstream.header.Interface ~= nil and upstream.header.SavedVariables ~= nil,
+	"LFGModern.toc names an Interface and SavedVariables")
+upstream = upstream or { header = {} }
+
 for _, path in ipairs(TOCS) do
 	local toc = ReadToc(path)
 	check(toc.header.Title == "Adventure Guide: Group Finder", path .. ": Title")
-	check(toc.header.Interface == "16001", path .. ": Interface 16001")
-	check(toc.header.SavedVariables == "LFGModernDB", path .. ": SavedVariables is LFGModernDB")
+	check(toc.header.Interface == upstream.header.Interface, path .. ": Interface matches LFGModern.toc")
+	check(toc.header.SavedVariables == upstream.header.SavedVariables, path .. ": SavedVariables matches LFGModern.toc")
+	check(toc.header.SavedVariablesPerCharacter == upstream.header.SavedVariablesPerCharacter,
+		path .. ": SavedVariablesPerCharacter matches LFGModern.toc")
 	check(toc.header.Group == "AdventureGuideClassic", path .. ": Group is AdventureGuideClassic")
 	check(toc.header.Dependencies == nil and toc.header.RequiredDeps == nil, path .. ": no Dependencies line")
 	check(SameList(toc.files, { "GroupFinder.xml" }), path .. ": loads GroupFinder.xml only")
@@ -244,15 +252,36 @@ local function fresh(world)
 	end
 
 	if not world.bare then
+		-- The addon list: ours, a standalone LFGModern under its own folder name
+		-- (world.theirs), and one under another (world.renamed: folder, title,
+		-- loaded, loadable). world.ourTitle lets ours claim the title LFGModern.
+		local addons = { { name = ADDON, title = world.ourTitle or "Adventure Guide: Group Finder", loaded = true, loadable = true } }
+		if world.theirs ~= nil then
+			addons[#addons + 1] = { name = "LFGModern", title = "LFGModern", loaded = world.theirsLoaded or false, loadable = world.theirs.loadable }
+		end
+		if world.renamed then
+			addons[#addons + 1] = { name = world.renamed.folder, title = world.renamed.title or "LFGModern",
+				loaded = world.renamed.loaded or false, loadable = world.renamed.loadable }
+		end
+		local function Find(key)
+			for index, addon in ipairs(addons) do
+				if key == index or key == addon.name then
+					return addon
+				end
+			end
+		end
 		C_AddOns = {
 			IsAddOnLoaded = function(name)
-				return name == "LFGModern" and world.theirsLoaded or false
+				local addon = Find(name)
+				return name == "LFGModern" and world.theirsLoaded or (addon ~= nil and addon.name ~= ADDON and addon.loaded) or false
 			end,
-			GetAddOnInfo = function(name)
-				if name ~= "LFGModern" or world.theirs == nil then
-					error("AddOn not found: " .. tostring(name))
+			GetNumAddOns = function() return #addons end,
+			GetAddOnInfo = function(key)
+				local addon = Find(key)
+				if not addon then
+					error("AddOn not found: " .. tostring(key))
 				end
-				return name, name, "", world.theirs.loadable, world.theirs.reason, "INSECURE", false
+				return addon.name, addon.title, "", addon.loadable, addon.reason, "INSECURE", false
 			end,
 			LoadAddOn = record("LoadAddOn"),
 		}
@@ -353,6 +382,33 @@ check(#prints == 1, "C: one chat line")
 check(AdventureGuideClassic_GroupFinder == nil, "C: exports nothing")
 
 ---------------------------------------------------------------------------
+-- E: the standalone copy under another folder name (a GitHub zip unpacks as
+-- "LFGModern-role-filter"). Found by its TOC title instead.
+---------------------------------------------------------------------------
+
+local TITLED = "|cff33ff99LFGModern|r"
+
+fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = true, loadable = true },
+	before = function() SlashCmdList.LFGMODERN = theirSlash; LFGModernDB = theirDB end })
+check(ns.agc.standingDown == true, "E: renamed folder loaded first: standing down")
+LFGModernDB = staleDB
+Fire("ADDON_LOADED", ADDON)
+check(LFGModernDB == theirDB and SlashCmdList.LFGMODERN == theirSlash, "E: renamed folder loaded first: theirs put back")
+
+fresh({ renamed = { folder = "LFGModern-role-filter", title = "LFGModern", loaded = false, loadable = true } })
+check(ns.agc.standingDown == true, "E: renamed folder loadable and loading later: standing down")
+check(AdventureGuideClassic_GroupFinder == nil, "E: renamed folder loadable: exports nothing")
+
+fresh({ renamed = { folder = "LFGModern-role-filter", title = "LFGModern", loaded = false, loadable = false } })
+check(ns.agc.standingDown == false and AdventureGuideClassic_GroupFinder ~= nil, "E: renamed folder disabled: the module runs")
+
+fresh({ renamed = { folder = "SomethingElse", title = "Other Addon", loaded = true, loadable = true } })
+check(ns.agc.standingDown == false, "E: another addon with another title is not matched")
+
+fresh({ ourTitle = "LFGModern" })
+check(ns.agc.standingDown == false, "E: our own folder never matches itself")
+
+---------------------------------------------------------------------------
 -- The export Adventure Guide calls: AdventureGuideClassic_GroupFinder.FindGroup
 ---------------------------------------------------------------------------
 
@@ -445,6 +501,7 @@ reset()
 openResult = false
 result, reason = FindGroup(2, { 101 })
 check(result == false and reason == "unavailable", "FindGroup is unavailable when the window will not open")
+check(count("Search") == 0, "FindGroup sends no search when the window will not open")
 
 -- The two halves of Core.lua's CanOpen, checked before anything is sent.
 Exported({ theirs = nil, canUse = false })
