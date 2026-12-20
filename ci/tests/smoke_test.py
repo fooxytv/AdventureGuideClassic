@@ -4528,6 +4528,74 @@ PROBE = """
     end
 
     --[[
+        Find group with the Group Finder module loaded: its global,
+        AdventureGuideClassic_GroupFinder, read at the click. Each step reads
+        label=how/planned/planned-ids:calls,the module's arguments,stock=the stock
+        search made,window shown or not.
+
+        A match calls the module once with the category and ids and touches nothing
+        stock; no match calls it with nil, nil; a refusal or an error falls through to
+        the stock chain unchanged; a wrong apiVersion or a FindGroup that is not a
+        function is ignored; combat refuses before the module is asked. With the
+        module present and no stock window or chat, CanFindGroup is still true. The
+        global is cleared after every step.
+    ]]
+    do
+        local retailShaped = _G.ToggleLFGParentFrame == nil
+        local deadmines = { name = "The Deadmines" }
+        local steps = {}
+        local function step(label, instance, module, prepare)
+            local calls = {}
+            if module then
+                local answer = module.answer
+                _G.AdventureGuideClassic_GroupFinder = {
+                    apiVersion = module.apiVersion or 1,
+                    FindGroup = module.notFunction and true or function(categoryID, ids)
+                        calls[#calls + 1] = tostring(categoryID) .. "/"
+                            .. (ids and table.concat(ids, "+") or "nil")
+                        return answer()
+                    end,
+                }
+            end
+            if prepare then prepare() end
+            local planned, plannedIDs = Compat.PlanFindGroup(instance)
+            local how = Compat.FindGroup(instance)
+            local lfg = _G.AGC_TEST_LFG
+            local search = lfg.searches[#lfg.searches]
+            local parent = _G.LFGParentFrame
+            steps[#steps + 1] = label .. "=" .. tostring(how) .. "/" .. tostring(planned)
+                .. "/" .. (plannedIDs and #plannedIDs or "-") .. ":" .. #calls
+                .. (calls[1] and ("," .. calls[1]) or "")
+                .. ",stock=" .. (search and (tostring(search.categoryID) .. "/"
+                    .. table.concat(search.ids or {}, "+")) or "none")
+                .. "," .. ((parent and parent:IsShown()) and "shown" or "hidden")
+            _G.AdventureGuideClassic_GroupFinder = nil
+            _G.AGC_TEST_IN_COMBAT = false
+            _G.__ResetLFG(retailShaped)
+        end
+        local function yes() return true end
+        _G.__ResetLFG(retailShaped)
+        step("absent", deadmines)
+        step("match", deadmines, { answer = yes })
+        step("nomatch", { name = "Gnomeregan" }, { answer = yes })
+        step("refused", deadmines, { answer = function() return false, "unavailable" end })
+        step("throws", deadmines, { answer = function() error("module broke") end })
+        step("version2", deadmines, { answer = yes, apiVersion = 2 })
+        step("notfunction", deadmines, { answer = yes, notFunction = true })
+        step("combat", deadmines, { answer = yes }, function()
+            _G.AGC_TEST_IN_COMBAT = true
+        end)
+        _G.AdventureGuideClassic_GroupFinder = { apiVersion = 1, FindGroup = yes }
+        _G.LFGParentFrame, _G.ChatEdit_ActivateChat, _G.ChatFrame_OpenChat = nil, nil, nil
+        local canWithModule = Compat.CanFindGroup() and 1 or 0
+        _G.AdventureGuideClassic_GroupFinder = nil
+        local canWithout = Compat.CanFindGroup() and 1 or 0
+        _G.__ResetLFG(retailShaped)
+        out.lfgModule = table.concat(steps, ";")
+        out.lfgModuleCanFindGroup = canWithModule .. "/" .. canWithout
+    end
+
+    --[[
         /run AGC_ProbeLFG(): runs with the group finder present and with it gone, and
         says what it found -- the frames and functions, the categories, and activity
         names with their ids.
@@ -5750,6 +5818,20 @@ def _lfg_steps(opener):
     ))
 
 
+# With the Group Finder module loaded. The same on every client: the stub's Search
+# records the ids from whichever argument shape that client takes.
+LFG_MODULE_STEPS = ";".join((
+    "absent=search/search/1:0,stock=2/1,shown",
+    "match=module/module/1:1,2/1,stock=none,hidden",
+    "nomatch=module/module/0:1,nil/nil,stock=none,hidden",
+    "refused=search/module/1:1,2/1,stock=2/1,shown",
+    "throws=search/module/1:1,2/1,stock=2/1,shown",
+    "version2=search/search/1:0,stock=2/1,shown",
+    "notfunction=search/search/1:0,stock=2/1,shown",
+    "combat=nil/module/1:0,stock=none,hidden",
+))
+
+
 # "toggle" in lfgProbe is the probe reporting ToggleLFGParentFrame as each client has
 # it: present on the Classic line, absent on Forever.
 def _lfg_expected(opener):
@@ -5758,6 +5840,8 @@ def _lfg_expected(opener):
         "lfgSteps": _lfg_steps(opener),
         "lfgSent": 0,
         "lfgCanFindGroup": 1,
+        "lfgModule": LFG_MODULE_STEPS,
+        "lfgModuleCanFindGroup": "1/0",
         "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|ok,absent",
         # Wishlist and unsaved lockout only, and nothing where no finder exists.
         "findGroupIcon": "11000000/agrees|00000000/agrees",

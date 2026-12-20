@@ -414,8 +414,9 @@ _G.GameTooltip = NewWidget("GameTooltip", "GameTooltip")
 	LFGBrowseFrame -- and C_LFGList with the Classic Search(categoryID, activityIDs).
 	That shape is the documented Classic one, not a recording of any client. Forever
 	is known only to have LFGParentFrame, LFGBrowseFrame, C_LFGList.Search and
-	GetAvailableActivities and to lack ToggleLFGParentFrame, which is the one client
-	difference modelled here (__SetClient). A test takes the rest away a piece at a
+	GetAvailableActivities and to lack ToggleLFGParentFrame, which is one client
+	difference modelled here (__SetClient); the other is Search's argument shape,
+	below. A test takes the rest away a piece at a
 	time to walk the degradation chain, then calls __ResetLFG to put it back.
 
 	AGC_TEST_LFG records what was done: each search as { categoryID, ids }, which
@@ -494,7 +495,21 @@ function _G.__ResetLFG(retailShaped)
 			return { fullName = info.fullName, shortName = info.shortName,
 				categoryID = info.categoryID }
 		end,
-		Search = function(categoryID, ids)
+		--[[
+			Two shapes. The Classic line's Search(categoryID, activityIDs), and on
+			Forever the mainline one the Group Finder module calls (its
+			services/Model.lua): Search(categoryID, filters, preferredFilters,
+			languageFilter, crossFaction, advancedFilter, activityIDs). A table where
+			Forever wants its filters number is rejected, as a typed C API would.
+		]]
+		Search = function(categoryID, second, ...)
+			local ids = second
+			if retailShaped then
+				if type(second) ~= "number" then
+					error("bad argument #2 to 'Search' (number expected)")
+				end
+				ids = select(5, ...)
+			end
 			record.searches[#record.searches + 1] = { categoryID = categoryID, ids = ids }
 		end,
 	}
