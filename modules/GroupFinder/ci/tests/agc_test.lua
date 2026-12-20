@@ -336,6 +336,7 @@ check(LFGModernDB == theirDB, "B: their LFGModernDB is put back")
 check(SLASH_LFGMODERN2 == nil, "B: no /agcgroup")
 check(count("LoadAddOn") == 0, "B: loads nothing")
 check(#prints == 1 and prints[1]:find("LFGModern", 1, true) ~= nil, "B: one chat line naming LFGModern")
+check(AdventureGuideClassic_GroupFinder == nil, "B: exports nothing")
 
 ---------------------------------------------------------------------------
 -- C: LFGModern enabled, loading after us. Ours stands down before it arrives.
@@ -349,6 +350,113 @@ Fire("PLAYER_LOGIN")
 check(LFGVanilla_ToggleFrame == theirToggle and LFGVanilla_ShowFrame == theirShow, "C: PLAYER_LOGIN wraps nothing")
 check(SLASH_LFGMODERN2 == nil, "C: no /agcgroup")
 check(#prints == 1, "C: one chat line")
+check(AdventureGuideClassic_GroupFinder == nil, "C: exports nothing")
+
+---------------------------------------------------------------------------
+-- The export Adventure Guide calls: AdventureGuideClassic_GroupFinder.FindGroup
+---------------------------------------------------------------------------
+
+-- Scenario A, with ns.Open replaced by a spy once loaded. UI.StartSearch stays
+-- real, so C_LFGList.Search is what shows whether a search went out.
+local opened, openResult
+local function Exported(world)
+	fresh(world)
+	Fire("ADDON_LOADED", ADDON)
+	Fire("PLAYER_LOGIN")
+	opened, openResult = {}, true
+	ns.Open = function(panel)
+		opened[#opened + 1] = panel
+		return openResult
+	end
+	calls = {}
+	return AdventureGuideClassic_GroupFinder
+end
+
+local function reset()
+	calls, opened, openResult = {}, {}, true
+end
+
+local function Keys(set)
+	local out = {}
+	for key in pairs(set) do
+		out[#out + 1] = key
+	end
+	table.sort(out)
+	return out
+end
+
+local api = Exported({ theirs = nil })
+check(type(api) == "table" and api.apiVersion == 1, "export: apiVersion 1")
+check(type(api) == "table" and type(api.FindGroup) == "function", "export: FindGroup is a function")
+local FindGroup = api and api.FindGroup or function() end
+local state = ns.state
+
+local result, reason = FindGroup(2, { 102, 101 })
+local search = last("Search")
+local args = search and search.args or {}
+check(result == true and reason == nil, "FindGroup(2, {102, 101}) returns true")
+check(count("Search") == 1, "FindGroup(2, {102, 101}) sends one search")
+check(args[1] == 2 and args[2] == 0 and args[3] == 0 and args[4] == nil and args[5] == false and args[6] == nil
+	and type(args[7]) == "table" and SameList(args[7], { 101, 102 }),
+	"FindGroup(2, {102, 101}) searches category 2 for 101 and 102")
+check(state.categoryID == 2 and state.questID == nil, "FindGroup sets the category and clears the quest")
+check(SameList(Keys(state.filter), { 101, 102 }) and state.filter[101] == true and state.filter[102] == true,
+	"FindGroup ticks the activities in the filter")
+check(SameList(opened, { "search" }), "FindGroup opens the window on the search panel")
+
+reset()
+result = FindGroup(nil, { 101 })
+search = last("Search")
+check(result == true and search ~= nil and search.args[1] == 2, "FindGroup(nil, {101}) takes the category from the activity")
+
+for _, list in ipairs({ "nil", "{}" }) do
+	reset()
+	if list == "nil" then
+		result = FindGroup(2)
+	else
+		result = FindGroup(2, {})
+	end
+	search = last("Search")
+	check(result == true and search ~= nil and SameList(search.args[7], CATEGORY_ACTIVITIES[2]),
+		"FindGroup(2, " .. list .. ") searches the whole category")
+	check(next(state.filter) == nil, "FindGroup(2, " .. list .. ") leaves the filter empty")
+end
+
+local bad = {
+	{ "FindGroup(\"Deadmines\")", { "Deadmines" } },
+	{ "FindGroup()", {} },
+	{ "FindGroup(2, {\"x\"})", { 2, { "x" } } },
+	{ "FindGroup(2, 101)", { 2, 101 } },
+	{ "FindGroup(nil, {})", { nil, {} }, 2 },
+}
+for _, case in ipairs(bad) do
+	reset()
+	result, reason = FindGroup(unpack(case[2], 1, case[3] or #case[2]))
+	check(result == false and reason == "bad-arguments", case[1] .. " is refused as bad-arguments")
+	check(count("Search") == 0 and #opened == 0, case[1] .. " sends nothing")
+end
+
+reset()
+result, reason = FindGroup(nil, { 999 })
+check(result == false and reason == "unknown-activity", "FindGroup(nil, {999}) is refused as unknown-activity")
+check(count("Search") == 0 and #opened == 0, "FindGroup(nil, {999}) sends nothing")
+
+reset()
+openResult = false
+result, reason = FindGroup(2, { 101 })
+check(result == false and reason == "unavailable", "FindGroup is unavailable when the window will not open")
+
+-- The two halves of Core.lua's CanOpen, checked before anything is sent.
+Exported({ theirs = nil, canUse = false })
+result, reason = AdventureGuideClassic_GroupFinder.FindGroup(2, { 101 })
+check(result == false and reason == "unavailable", "FindGroup is unavailable when premade groups are not allowed")
+check(count("Search") == 0 and #opened == 0, "FindGroup sends nothing when premade groups are not allowed")
+
+Exported({ theirs = nil })
+C_LFGList.GetPremadeGroupFinderStyle = function() return 2 end
+result, reason = AdventureGuideClassic_GroupFinder.FindGroup(2, { 101 })
+check(result == false and reason == "unavailable", "FindGroup is unavailable off Forever's finder")
+check(count("Search") == 0 and #opened == 0, "FindGroup sends nothing off Forever's finder")
 
 say(("%d checks, %d failed"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

@@ -1,15 +1,77 @@
 -- Adventure Guide's, not upstream's. Loads last (see GroupFinder.xml), so the
 -- whole module exists by now.
 --
--- Running: adds /agcgroup next to /lfgmodern.
--- Standing down (see agc/Guard.lua): undoes the two things our files did to a
--- standalone LFGModern that loaded first, and says once why this one is off.
+-- Running: adds /agcgroup next to /lfgmodern, and exports
+-- AdventureGuideClassic_GroupFinder for Adventure Guide to feature-detect.
+-- Standing down (see agc/Guard.lua): exports nothing, undoes the two things our
+-- files did to a standalone LFGModern that loaded first, and says once why this
+-- one is off.
 
 local addonName, ns = ...
 local agc = ns.agc
 
+local function IsNumberList(list)
+	for _, value in ipairs(list) do
+		if type(value) ~= "number" then
+			return false
+		end
+	end
+	return true
+end
+
+-- Opens the window on search results for a category, narrowed to some of its
+-- activities. It sends a search, so call it from a click.
+--   categoryID   number, or nil for the category of activityIDs[1]
+--   activityIDs  array of activity IDs, or nil or empty for the whole category
+-- Returns true when the window opened on its search panel; otherwise false and
+-- "bad-arguments", "unknown-activity" or "unavailable".
+-- IDs rather than an instance name: Adventure Guide already matches its instances
+-- to Blizzard's activities, and this module has no instance data.
+local function FindGroup(categoryID, activityIDs)
+	if categoryID ~= nil and type(categoryID) ~= "number" then
+		return false, "bad-arguments"
+	end
+	if activityIDs ~= nil and (type(activityIDs) ~= "table" or not IsNumberList(activityIDs)) then
+		return false, "bad-arguments"
+	end
+	activityIDs = activityIDs or {}
+
+	if categoryID == nil then
+		if activityIDs[1] == nil then
+			return false, "bad-arguments"
+		end
+		local info = C_LFGList.GetActivityInfoTable(activityIDs[1])
+		categoryID = info and info.categoryID
+		if not categoryID then
+			return false, "unknown-activity"
+		end
+	end
+
+	-- The two halves of Core.lua's CanOpen, checked first so that no search is
+	-- sent for a window that cannot open.
+	if not (ns.Compat.IsForever() and C_LFGInfo.CanPlayerUsePremadeGroup()) then
+		return false, "unavailable"
+	end
+
+	-- What ns.OpenQuest does, for activities rather than a quest.
+	local state = ns.state
+	state.categoryID = categoryID
+	state.questID = nil
+	state.filter = {}
+	ns.Model.SetMany(state.filter, activityIDs, true)
+	ns.UI.StartSearch()
+	if ns.Open("search") then
+		return true
+	end
+	return false, "unavailable"
+end
+
 if not agc.standingDown then
 	_G.SLASH_LFGMODERN2 = "/agcgroup"
+	_G.AdventureGuideClassic_GroupFinder = {
+		apiVersion = 1,
+		FindGroup = FindGroup,
+	}
 	return
 end
 
