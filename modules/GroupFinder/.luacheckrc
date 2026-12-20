@@ -1,0 +1,71 @@
+-- Luacheck configuration for LFGModern
+
+-- 5.1 because that is what the client runs.
+std = "lua51"
+max_line_length = false
+
+exclude_files = {
+    "ci/**",
+}
+
+-- Every global the addon touches is listed here, and the undefined-global
+-- diagnostics stay on (see ci/scripts/lint.sh), so a mistyped API name is caught
+-- by the lint instead of turning up in game as a nil. ci/scripts/check_globals.py
+-- checks the source against the same two lists without needing luacheck.
+
+-- Written to.
+globals = {
+    -- The slash command.
+    "SLASH_LFGMODERN1", "SlashCmdList",
+
+    -- Registering the window as a game panel, or as one Escape closes.
+    "UIPanelWindows", "UISpecialFrames",
+
+    -- Saved setting: where the window was dragged to.
+    "LFGModernDB",
+
+    -- The game's "open the group finder" calls, which Core.lua wraps.
+    "LFGVanilla_ToggleFrame", "LFGVanilla_ShowFrame",
+
+    -- Called by Blizzard's quest tracker button; missing on Forever, so
+    -- ui/QuestTracker.lua supplies it.
+    "LFGListUtil_FindQuestGroup",
+}
+
+-- Only read.
+read_globals = {
+    -- API namespaces
+    "C_AddOns", "C_CVar", "C_FriendList", "C_LFGInfo", "C_LFGList", "C_LFGListRoles",
+    "C_PartyInfo", "C_QuestLog", "C_Texture", "C_Timer",
+    "Constants", "Enum",
+
+    -- API functions
+    "Ambiguate", "CreateFrame", "GetNumGroupMembers", "GetPlayerInfoByGUID",
+    "GetRealZoneText", "GetTime", "InCombatLockdown",
+    "InitiateRolePoll", "IsInGroup", "IsInRaid", "PlaySound", "UnitExists",
+    "UnitGroupRolesAssigned",
+    "UnitInParty", "UnitInRaid", "UnitIsGroupAssistant", "UnitIsGroupLeader",
+    "UnitLevel", "UnitName", "UnitSetRole",
+    "hooksecurefunc", "print", "strcmputf8i",
+
+    -- Blizzard UI code
+    "ChatFrameUtil", "CreateAtlasMarkup", "FriendsFrame_ShowDropdown", "CreateDataProvider",
+    "CreateScrollBoxListLinearView", "GameTooltip", "GameTooltip_Hide",
+    "GetTexCoordsForRole", "HideUIPanel", "Menu", "MenuUtil", "ScrollBoxConstants",
+    "ScrollUtil", "ShowUIPanel", "UIParent",
+
+    -- Blizzard's own group finder and quest tracker, which the addon leans on
+    "LFGBrowseGroupDataDisplay_Update",
+    "LFGBrowseUtil_GetBestDisplayTypeForActivityIDs",
+    "LFGBrowseUtil_ReportAdvertisement", "LFGBrowseUtil_ReportListing",
+    "LFGBrowseUtil_SortSearchResults", "LFGListingComment", "LFGParentFrame",
+    "QuestObjectiveTracker",
+
+    -- Constants, colours and strings
+    "GRAY_FONT_COLOR", "GREEN_FONT_COLOR", "HIGHLIGHT_FONT_COLOR",
+    "LIGHTGREEN_FONT_COLOR", "NORMAL_FONT_COLOR", "RAID_CLASS_COLORS",
+    "RED_FONT_COLOR", "SOUNDKIT", "LE_PARTY_CATEGORY_HOME",
+    "LFGBROWSE_ACTIVITY_COUNT", "LFG_LIST_ONLY_LEADER_CREATE",
+    "LFG_LIST_ONLY_LEADER_UPDATE", "LFG_LIST_TOO_MANY_ACTIVITIES_SELECTED",
+    "LFG_LIST_TOO_MANY_FOR_ACTIVITY",
+}
