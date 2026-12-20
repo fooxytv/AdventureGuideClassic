@@ -364,7 +364,10 @@ local FIND_GROUP_FALLBACK = "Interface\\Icons\\INV_Misc_GroupLooking"
 local ROUND_HIGHLIGHT = "Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight"
 
 local FIND_GROUP_TOOLTIP = {
-	search = "Search the group finder for %s, or just open it if its Browse tab cannot be found.",
+	-- The Group Finder module, with matched activities and without.
+	moduleSearch = "Search Group Finder for %s.",
+	moduleWindow = "Open Group Finder to look for %s.",
+	search ="Search the group finder for %s, or just open it if its Browse tab cannot be found.",
 	window = "Open the group finder to look for %s.",
 	chat = "Put a looking-for-group line for %s in chat. You send it.",
 }
@@ -373,7 +376,10 @@ local function FindGroupOnEnter(self)
 	local entry = self:GetParent().entry
 	local instance = entry and entry.instance
 	if not instance then return end
-	local how = Compat.PlanFindGroup(instance)
+	local how, ids = Compat.PlanFindGroup(instance)
+	if how == "module" then
+		how = (type(ids) == "table" and #ids > 0) and "moduleSearch" or "moduleWindow"
+	end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	GameTooltip:SetText(FIND_GROUP_LABEL)
 	local line = FIND_GROUP_TOOLTIP[how]

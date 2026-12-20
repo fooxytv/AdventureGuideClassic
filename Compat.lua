@@ -662,9 +662,8 @@ end
 	  cannot be told from the others;
 	- GetActivityInfoTable exists on Forever with those field names, and
 	  GetAvailableActivities() with no category lists every activity;
-	- Search takes the Classic arguments. The mainline family's takes a filter
-	  second, which would reject our table; that is an ordinary Lua error, caught
-	  below, and the window is left open unfiltered;
+	- Search's arguments: see LFGSearch below. A shape the client rejects is an
+	  ordinary Lua error, caught, and the window is left open unfiltered;
 	- the browse list shows the results of a search it did not start itself, because
 	  it listens for the results arriving rather than for its own button.
 	Its category and activity dropdowns are not touched: setting their selection
@@ -672,7 +671,13 @@ end
 	the least certain part of all this. So they may still read what they did while
 	the list shows our search. /run AGC_ProbeLFG() prints what a client really has.
 
-	The chain, each step feature-detected: a filtered search -> the window on Browse,
+	Ahead of all of it, the Group Finder module (the "Adventure Guide: Group Finder"
+	addon shipped alongside, Forever only, possibly disabled): when its global
+	AdventureGuideClassic_GroupFinder is there with apiVersion 1, it is asked first,
+	and its own window searches. Read at the click, never cached, since either addon
+	can load first. If it refuses or errors, the stock chain runs as if it were absent.
+
+	The stock chain, each step feature-detected: a filtered search -> the window on Browse,
 	unfiltered (no activity matched, or no way to search) -> the window as it opens
 	(no Browse tab reached) -> a line in chat (no window) -> nothing.
 
@@ -849,21 +854,55 @@ local function ChatOpener()
 	return nil
 end
 
--- Whether a Find group button would do anything here, cheaply: no activity list read.
-function Compat.CanFindGroup()
-	return CanOpenLFGWindow() or ChatOpener() ~= nil
+--[[
+	The Group Finder module's export, or nil: a table with apiVersion exactly 1 and a
+	FindGroup function. Exactly 1, since a later version may change what FindGroup
+	takes or returns and nothing here could know how. Read through _G each time.
+]]
+local function GroupFinderModule()
+	local module = _G.AdventureGuideClassic_GroupFinder
+	if type(module) == "table" and module.apiVersion == 1
+			and type(module.FindGroup) == "function" then
+		return module
+	end
+	return nil
 end
 
 --[[
-	What Compat.FindGroup would do for this instance, without doing it, for the
-	button's tooltip: "search", ids, categoryID | "window" | "chat" | nil. Combat is
-	not considered; FindGroup refuses then. A search can still come out as "window"
-	at the click, when the Browse tab cannot be identified (none is clicked then) or
-	Search rejects its arguments.
+	Whether this client's C_LFGList.Search takes the mainline argument list,
+	Search(categoryID, filters, preferredFilters, languageFilter, crossFaction,
+	advancedFilter, activityIDs), rather than the Classic Search(categoryID,
+	activityIDs).
+
+	Known: the Group Finder module, written for Forever only, calls the mainline form
+	with 0, 0, nil, false, nil for the filters (its services/Model.lua, Model.Search).
+	So Forever is taken to want it; how far that addon was tested in game is not
+	recorded here. Assumed: retail wants it too, being the family that form comes
+	from. Kept: the Classic form on Era, SoD and TBC, the documented Classic API.
 ]]
-function Compat.PlanFindGroup(instance)
-	local name = FindGroupName(instance)
-	if not name then return nil end
+local LFG_SEARCH_TAKES_FILTERS = Compat.isForever or Compat.isRetail
+
+-- Starts a search for these activities in the client's own shape. May raise.
+local function LFGSearch(categoryID, ids)
+	local search = _G.C_LFGList.Search
+	if LFG_SEARCH_TAKES_FILTERS then
+		search(categoryID, 0, 0, nil, false, nil, ids)
+	else
+		search(categoryID, ids)
+	end
+end
+
+--[[
+	Whether a Find group button would do anything here, cheaply: no activity list read.
+	The module counts, though it can still refuse at the click (premade groups not
+	allowed, say), and the stock chain then decides.
+]]
+function Compat.CanFindGroup()
+	return GroupFinderModule() ~= nil or CanOpenLFGWindow() or ChatOpener() ~= nil
+end
+
+-- The stock chain's part of the plan, for a name already checked.
+local function PlanStockFindGroup(name)
 	if CanOpenLFGWindow() then
 		if CanSearchLFG() then
 			local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
@@ -873,6 +912,26 @@ function Compat.PlanFindGroup(instance)
 	end
 	if ChatOpener() then return "chat" end
 	return nil
+end
+
+--[[
+	What Compat.FindGroup would do for this instance, without doing it, for the
+	button's tooltip: "module", ids, categoryID | "search", ids, categoryID |
+	"window" | "chat" | nil. "module" is the Group Finder module, with the matched
+	activities (empty ids and a nil category when none matched: it is then asked
+	just to open). Combat is not considered; FindGroup refuses then. A search can
+	still come out as "window" at the click, when the Browse tab cannot be
+	identified (none is clicked then) or Search rejects its arguments, and "module"
+	as the stock chain's result when the module refuses.
+]]
+function Compat.PlanFindGroup(instance)
+	local name = FindGroupName(instance)
+	if not name then return nil end
+	if GroupFinderModule() then
+		local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+		return "module", ids, categoryID
+	end
+	return PlanStockFindGroup(name)
 end
 
 --[[
@@ -926,15 +985,28 @@ local function ShowLFGBrowseTab(parent)
 end
 
 --[[
-	Find a group for an instance (a table with a name, or the name): "search",
-	"window", "chat", or nil when refused -- in combat, or with nothing to do it with.
-	Called from a button's click.
+	Find a group for an instance (a table with a name, or the name): "module" (the
+	Group Finder module took it), "search", "window", "chat", or nil when refused --
+	in combat, or with nothing to do it with. Called from a button's click, which the
+	module's FindGroup and the mainline Search both need.
 ]]
 function Compat.FindGroup(instance)
 	if InCombatLockdown() then return nil end
 	local name = FindGroupName(instance)
 	if not name then return nil end
-	local how, ids, categoryID = Compat.PlanFindGroup(name)
+
+	local module = GroupFinderModule()
+	if module then
+		local matched, matchedCategory = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+		if #matched == 0 or matchedCategory == nil then
+			matched, matchedCategory = nil, nil
+		end
+		-- It sends nothing when it answers false; an error is treated the same.
+		local ok, done = pcall(module.FindGroup, matchedCategory, matched)
+		if ok and done == true then return "module" end
+	end
+
+	local how, ids, categoryID = PlanStockFindGroup(name)
 
 	if how == "search" or how == "window" then
 		local parent = _G.LFGParentFrame
@@ -948,7 +1020,7 @@ function Compat.FindGroup(instance)
 		if parent:IsShown() then
 			local onBrowse = ShowLFGBrowseTab(parent)
 			if how == "search" and onBrowse
-					and pcall(_G.C_LFGList.Search, categoryID, ids) then
+					and pcall(LFGSearch, categoryID, ids) then
 				return "search"
 			end
 			return "window"

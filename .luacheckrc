@@ -188,6 +188,9 @@ read_globals = {
     "C_LFGList", "LFGParentFrame", "LFGBrowseFrame", "ToggleLFGParentFrame",
     "ChatFrameUtil", "ChatEdit_ActivateChat", "ChatEdit_ChooseBoxForSend",
     "DEFAULT_CHAT_FRAME",
+    -- The Group Finder module's export, a sister addon's, read through _G at the
+    -- click by Compat.FindGroup and absent unless that addon is loaded.
+    "AdventureGuideClassic_GroupFinder",
     -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
     -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
     -- on every client.
