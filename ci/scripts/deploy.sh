@@ -20,7 +20,7 @@ else
 fi
 
 # Locate .toc file
-toc_file=$(find "$(pwd)" -name "*.toc" | head -n 1)
+toc_file=$(find "$(pwd)" -maxdepth 1 -name "*.toc" | head -n 1)
 if [ -z "$toc_file" ]; then
     echo "Error: No .toc file found."
     exit 1

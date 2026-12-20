@@ -1,9 +1,9 @@
 #!/bin/bash
 
-toc_file=$(find "$(pwd)" -name "*.toc" | head -n 1)
+toc_file=$(find "$(pwd)" -maxdepth 1 -name "*.toc" | head -n 1)
 
 if [ -z "$toc_file" ]; then
-    echo -e "\033[31mError: Could not find a .toc file in the current directory or any of its subdirectories.\033[0m"
+    echo -e "\033[31mError: Could not find a .toc file in the current directory.\033[0m"
     exit 1
 fi
 
