@@ -1,0 +1,12 @@
+## Interface: 16001
+## Title: Adventure Guide: Group Finder
+## Notes: Gives the Looking For Group window the layout of retail's Premade Groups.
+## Version: 1.12.0-alpha.795ff4c
+## Author: FooxyTV
+## IconTexture: Interface\Icons\INV_Misc_GroupLooking
+## Group: AdventureGuideClassic
+## X-TocFlavor: camelot
+## DefaultState: enabled
+## SavedVariables: LFGModernDB
+
+GroupFinder.xml

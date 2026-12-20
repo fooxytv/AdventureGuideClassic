@@ -1,0 +1,27 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
+..\FrameXML\UI.xsd">
+
+    <!-- Adventure Guide's load list for this module: upstream's Main.xml with our
+         two files added. ci/tests/agc_test.lua fails if the two drift apart. -->
+
+    <!-- Client detection. Must load before anything that branches on the client. -->
+    <Script file="Compat.lua" />
+
+    <!-- Ours: stands down when a standalone LFGModern is enabled. Must run before
+         Core.lua takes its copy of Compat.IsForever. -->
+    <Script file="agc\Guard.lua" />
+
+    <!-- Logic with no frames in it. -->
+    <Include file="services/Services.xml" />
+
+    <!-- Shared state, and taking over the game's "open the group finder" calls. -->
+    <Script file="Core.lua" />
+
+    <Include file="ui/UI.xml" />
+
+    <Script file="SlashCommands.lua" />
+
+    <!-- Ours: /agcgroup, and what Adventure Guide calls. Last, so everything it
+         needs exists. -->
+    <Script file="agc\Export.lua" />
+</Ui>
