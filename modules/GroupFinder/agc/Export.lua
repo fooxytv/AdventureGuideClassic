@@ -23,6 +23,7 @@ end
 -- activities. It sends a search, so call it from a click.
 --   categoryID   number, or nil for the category of activityIDs[1]
 --   activityIDs  array of activity IDs, or nil or empty for the whole category
+-- Both nil: just opens the window on its search panel and sends no search.
 -- Returns true when the window opened on its search panel; otherwise false and
 -- "bad-arguments", "unknown-activity" or "unavailable".
 -- IDs rather than an instance name: Adventure Guide already matches its instances
@@ -34,6 +35,19 @@ local function FindGroup(categoryID, activityIDs)
 	if activityIDs ~= nil and (type(activityIDs) ~= "table" or not IsNumberList(activityIDs)) then
 		return false, "bad-arguments"
 	end
+
+	-- Both nil: Adventure Guide could not match a dungeon to an activity. Open on
+	-- the search tab as it stands and send nothing.
+	if categoryID == nil and activityIDs == nil then
+		if not (ns.Compat.IsForever() and C_LFGInfo.CanPlayerUsePremadeGroup()) then
+			return false, "unavailable"
+		end
+		if not ns.Open("search") then
+			return false, "unavailable"
+		end
+		return true
+	end
+
 	activityIDs = activityIDs or {}
 
 	if categoryID == nil then

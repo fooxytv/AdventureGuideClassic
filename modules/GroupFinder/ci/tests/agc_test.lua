@@ -480,7 +480,8 @@ end
 
 local bad = {
 	{ "FindGroup(\"Deadmines\")", { "Deadmines" } },
-	{ "FindGroup()", {} },
+	{ "FindGroup(nil, 101)", { nil, 101 }, 2 },
+	{ "FindGroup(nil, {\"x\"})", { nil, { "x" } }, 2 },
 	{ "FindGroup(2, {\"x\"})", { 2, { "x" } } },
 	{ "FindGroup(2, 101)", { 2, 101 } },
 	{ "FindGroup(nil, {})", { nil, {} }, 2 },
@@ -491,6 +492,23 @@ for _, case in ipairs(bad) do
 	check(result == false and reason == "bad-arguments", case[1] .. " is refused as bad-arguments")
 	check(count("Search") == 0 and #opened == 0, case[1] .. " sends nothing")
 end
+
+-- Both nil: Adventure Guide could not match a dungeon, so just open the finder.
+reset()
+result, reason = FindGroup(nil, nil)
+check(result == true and reason == nil, "FindGroup(nil, nil) returns true")
+check(SameList(opened, { "search" }), "FindGroup(nil, nil) opens the window on the search tab")
+check(count("Search") == 0, "FindGroup(nil, nil) sends no search")
+
+reset()
+result, reason = FindGroup()
+check(result == true and count("Search") == 0 and SameList(opened, { "search" }), "FindGroup() behaves as (nil, nil)")
+
+reset()
+openResult = false
+result, reason = FindGroup(nil, nil)
+check(result == false and reason == "unavailable", "FindGroup(nil, nil) is unavailable when the window will not open")
+check(count("Search") == 0, "FindGroup(nil, nil) sends no search when the window will not open")
 
 reset()
 result, reason = FindGroup(nil, { 999 })
