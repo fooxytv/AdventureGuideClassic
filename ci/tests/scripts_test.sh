@@ -87,5 +87,15 @@ out=$(cd "$fx" && bash ci/scripts/deploy.sh forever 2>&1); status=$?
 check "deploy.sh ignores a TOC in a subfolder" \
     eval '[[ $status -ne 0 ]] && contains "$out" "No .toc file found" && absent "$fx/AddOns"'
 
+# 4. modules/ is a separate addon: it never ships inside the main folder.
+fixture package.sh
+toc "$fx/Root.toc" Root 1.2.3
+mkdir -p "$fx/modules/Sub"
+echo "-- sub" > "$fx/modules/Sub/x.lua"
+out=$(cd "$fx" && bash ci/scripts/package.sh 2>&1); status=$?
+in_zip=$(unzip -Z1 "$fx/ci/dist/Root-1.2.3.zip" 2>/dev/null | grep -c '^modules/')
+check "package.sh leaves modules/ out of the zip" \
+    eval '[[ $status -eq 0 ]] && equals "$in_zip" 0'
+
 echo "$checks checks, $failed failed"
 [[ $failed -eq 0 ]]

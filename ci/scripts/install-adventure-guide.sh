@@ -41,7 +41,7 @@ ADDON_NAME='AdventureGuideClassic'   # must match the .toc basename
 # Mirrors the exclusion list in Install-AdventureGuide.ps1 and ci/scripts/package.sh.
 # Deny rather than allow: a new folder of addon content then ships by default,
 # where an allow-list would silently leave it out.
-EXCLUDE_DIRS='.git .github ci tools docs code dist .vscode .claude'
+EXCLUDE_DIRS='.git .github ci tools docs code dist .vscode .claude modules'
 EXCLUDE_FILES='README.md CLAUDE.md CLAUDE.local.md todo.md .luacheckrc .gitignore .gitattributes'
 # .env is gitignored so it should never reach a GitHub archive, but package.sh drops
 # it too, and an installer that copies a stray one straight into AddOns is not worth

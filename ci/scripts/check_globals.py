@@ -119,7 +119,7 @@ def main() -> int:
     # on with IsADirectoryError -- green locally, red in CI. lint.sh excludes
     # the same two for the same reason. The is_file() guard makes any other
     # directory named *.lua harmless too.
-    skip = {".git", "ci", "lib", "tools", ".lua", ".luarocks"}
+    skip = {".git", "ci", "lib", "tools", "modules", ".lua", ".luarocks"}
     sources = sorted(
         path for path in ROOT.rglob("*.lua")
         if path.is_file() and not skip.intersection(path.relative_to(ROOT).parts)

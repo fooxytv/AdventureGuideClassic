@@ -96,7 +96,7 @@ $AddonName  = 'AdventureGuideClassic'   # must match the .toc basename
 # tools/ is the Python generator scripts and their .tsv sources; todo.md is
 # developer notes. Neither is addon content. (package.sh does not exclude them
 # yet -- see the ticket that added this script.)
-$ExcludeDirs = @('.git', '.github', 'ci', 'tools', 'docs', 'code', 'dist', '.vscode', '.claude')
+$ExcludeDirs = @('.git', '.github', 'ci', 'tools', 'docs', 'code', 'dist', '.vscode', '.claude', 'modules')
 $ExcludeFiles = @('README.md', 'CLAUDE.md', 'todo.md', '.luacheckrc', '.gitignore', '.gitattributes')
 
 function Get-SettingsPath {
