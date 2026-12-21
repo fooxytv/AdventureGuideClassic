@@ -4,7 +4,7 @@ This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy o
 LFGModern, which is developed in its own repository and copied in here.
 
 - Upstream: `fooxytv/LFGModern`, branch `role-filter`
-- Imported commit: `91e3a1f874a936648175408e96ecfd1a9e069e6d`
+- Imported commit: `a2ef0017299d302e3bf3061d0b77b2a40a58ad46`
 
 ## Upstream files (copied unchanged; never edit them here)
 
@@ -22,9 +22,9 @@ Neither is shipped.
 ## Ours
 
 - `AdventureGuideClassic_GroupFinder_Mainline.toc`, `AdventureGuideClassic_GroupFinder_Camelot.toc`
-  -- the TOCs the game reads. Their `## IconTexture:` is a placeholder
-  (`Interface\Icons\INV_Misc_GroupLooking`) until `agc/Icon.png` is cut from the
-  game's LFG eye.
+  -- the TOCs the game reads. Their `## IconAtlas:` copies `LFGModern.toc`'s
+  (the game's LFG eye); `agc_test.lua` fails if upstream changes it and ours
+  is not updated.
 - `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
 - `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled, found by
   folder name or, for a renamed folder such as a GitHub zip's `LFGModern-role-filter`,

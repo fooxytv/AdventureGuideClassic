@@ -513,6 +513,32 @@ eq(Requests.Add("Dana", nil, "hi", 43), "new", "a sender whose class is unknown 
 eq(Requests.Get("Dana").classFile, nil, "with no class")
 eq(Requests.Get("dana").message, "hi", "and is found whatever the capitals")
 
+-- The client may not know a sender's class when the whisper arrives.
+eq(Requests.Add("Eve", "guid-eve", "hey", 44), "new", "a sender the client has not seen yet")
+eq(Requests.List()[1].classFile, nil, "has no class at first")
+classes["guid-eve"] = "ROGUE"
+eq(Requests.Get("Eve").classFile, "ROGUE", "and gets one once the client knows it")
+Requests.Remove("Eve")
+
+-- Looking requesters up with a who search.
+eq(Requests.NextToLookUp().name, "Dana", "the newest request is the first to look up")
+eq(Requests.MarkAsked("Dana"), true, "asking about someone is noted")
+eq(Requests.NextToLookUp().name, "Anna", "so the next lookup moves on, answer or not")
+eq(Requests.Learn({ { name = "Stranger", level = 5 } }), false, "a who result for nobody on the list changes nothing")
+eq(Requests.Learn({
+	{ name = "Stranger", level = 5 },
+	{ name = "dana", level = 22, race = "Gnome", class = "Mage", classFile = "MAGE", area = "Westfall", guild = "" },
+}), true, "one for a requester is kept")
+local dana = Requests.Details(Requests.Get("Dana"))
+eq({ dana.level, dana.race, dana.class, dana.classFile, dana.area }, { 22, "Gnome", "Mage", "MAGE", "Westfall" }, "giving level, race, class and zone")
+eq(dana.guild, nil, "and no guild when they have none")
+local anna = Requests.Details(Requests.Get("Anna"))
+eq({ anna.classFile, anna.class }, { "MAGE", "Class" }, "someone not looked up has what their whisper gave: class")
+eq(anna.level, nil, "and no level")
+Requests.MarkAsked("Anna")
+Requests.MarkAsked("Bob-OtherRealm")
+eq(Requests.NextToLookUp(), nil, "nobody is asked about twice")
+
 eq(Requests.MarkInvited("dana"), true, "an invite is noted on the request")
 eq(Requests.Get("Dana").invited, true, "which stays, as invited")
 eq(Requests.MarkInvited("Nobody"), false, "there is nothing to note for someone who never asked")
@@ -596,6 +622,9 @@ Who.SetListening(true)
 eq(whoToUi, true, "results are asked for in the window")
 Who.SetListening(nil)
 eq(whoToUi, false, "and handed back to chat")
+Who.Lookup("Zed")
+eq(world.calls[#world.calls].args[1], "n-\"Zed\"", "one player is looked up by exact name")
+eq(whoToUi, true, "with the answer kept out of chat")
 
 local found, matched = Who.Results()
 eq(#found, 0, "no search yet, no results")

@@ -21,6 +21,13 @@ function Who.SetListening(listening)
 	C_FriendList.SetWhoToUi(listening and true or false)
 end
 
+-- Looks one player up by exact name. The answer comes to the window, not chat,
+-- so the caller should stop listening once WHO_LIST_UPDATE has arrived.
+function Who.Lookup(name)
+	Who.SetListening(true)
+	Who.Search(("n-\"%s\""):format(name))
+end
+
 -- The results of the last search, in the server's order, and how many players
 -- matched in all (which can be more than were sent).
 function Who.Results()
