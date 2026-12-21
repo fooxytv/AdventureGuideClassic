@@ -12,7 +12,7 @@ local L = ns.L
 local Model = ns.Model
 local Requests = ns.Requests
 
-local ROW_HEIGHT = 28
+local ROW_HEIGHT = 32
 local ROLE_ATLAS = {
 	TANK = "groupfinder-icon-role-micro-tank",
 	HEALER = "groupfinder-icon-role-micro-heal",
@@ -52,13 +52,47 @@ end
 -- A whisper says who, not what level or where. A who search for that one player
 -- fills those in. Has to run from a click, and the server answers one at a time.
 local lookingUp = false
+local lookupSentAt = 0
+local lookupAnsweredAt = -10
+
+-- Whether who results arriving now are the answer to one of these lookups and
+-- not something the player asked to see. The game opens the Who list when
+-- results come in; Core keeps it shut while this is true. The second after an
+-- answer counts too, as the game may ask for the list just after the event.
+function UI.IsLookingUp()
+	return lookingUp or GetTime() - lookupAnsweredAt < 1
+end
+-- The server ignores who searches sent too close together.
+local LOOKUP_GAP = 6
 
 local function LookUp(name)
-	if not name or not Requests.MarkAsked(name) then
+	if not name or not Requests.MarkAsked(name, GetTime()) then
 		return
 	end
 	lookingUp = true
+	lookupSentAt = GetTime()
 	ns.Who.Lookup(Ambiguate(name, "none"))
+end
+
+-- Looks up whoever on the list still needs it, without being asked. A who
+-- search is only allowed during a click, so this rides on the player's own
+-- clicks in the game world: the next one after a whisper arrives does it.
+local function LookUpNext()
+	if not ns.Compat.IsForever() or Requests.Count() == 0 then
+		return
+	end
+	local now = GetTime()
+	if now - lookupSentAt < LOOKUP_GAP then
+		return
+	end
+	local unknown = Requests.NextToLookUp(now)
+	if unknown then
+		LookUp(unknown.name)
+	end
+end
+
+if WorldFrame and WorldFrame.HookScript then
+	WorldFrame:HookScript("OnMouseDown", LookUpNext)
 end
 
 -- The right-click menu on a request: reply, invite, decline.
@@ -83,18 +117,10 @@ local function ShowRequestMenu(row)
 end
 
 -- The tick and the cross on a row.
-local function CreateIconButton(row, texture, tooltip)
-	local button = CreateFrame("Button", nil, row)
-	button:SetSize(20, 20)
-	button:SetNormalTexture(texture)
-	button:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
-	button:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(tooltip)
-		GameTooltip:Show()
-	end)
-	button:SetScript("OnLeave", GameTooltip_Hide)
-	return button
+local function CreateIconButton(row, atlas, texture, tooltip)
+	-- The same square button as Refresh, smaller, with the group finder's tick
+	-- or cross on it.
+	return UI.CreateSquareIconButton(row, 24, atlas, texture, tooltip)
 end
 
 -- "Level 21 Dwarf Priest", from whichever of the three are known.
@@ -127,64 +153,85 @@ local function ShowRequestTooltip(row)
 	end
 	local details = Requests.Details(request, row.panel.resultIDs)
 	local color = ClassColor(details.classFile)
+	local gold, white, grey, green = NORMAL_FONT_COLOR, HIGHLIGHT_FONT_COLOR, GRAY_FONT_COLOR, GREEN_FONT_COLOR
 	GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
 	GameTooltip:SetText(request.name, color.r, color.g, color.b)
-	local guild = details.guild and ("<" .. details.guild .. ">") or ""
-	for _, line in ipairs({ SummaryText(details), details.area or "", guild, RolesText(details) }) do
-		if line ~= "" then
-			GameTooltip:AddLine(line, 1, 1, 1, true)
+	local summary = SummaryText(details)
+	if summary ~= "" then
+		GameTooltip:AddLine(summary, white.r, white.g, white.b)
+	end
+
+	-- What is known about them, one labelled line each.
+	for _, fact in ipairs({
+		{ L("ZONE", "Zone"), details.area },
+		{ L("GUILD", "Guild"), details.guild },
+		{ L("ROLE", "Role"), RolesText(details) },
+	}) do
+		if fact[2] and fact[2] ~= "" then
+			GameTooltip:AddDoubleLine(fact[1], fact[2], gold.r, gold.g, gold.b, white.r, white.g, white.b)
 		end
 	end
+
+	-- What they said, and when.
 	if request.message ~= "" then
-		GameTooltip:AddLine("\"" .. request.message .. "\"", NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b, true)
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine("\"" .. request.message .. "\"", gold.r, gold.g, gold.b, true)
+		local age = AgeText(request)
+		if age ~= "" then
+			GameTooltip:AddLine(age, grey.r, grey.g, grey.b)
+		end
 	end
-	local age = AgeText(request)
-	if age ~= "" then
-		GameTooltip:AddLine(age, GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b)
-	end
+
+	GameTooltip:AddLine(" ")
 	if not request.who then
-		GameTooltip:AddLine(L("LFGMODERN_CLICK_TO_LOOK_UP", "Click to look up their level and location."), GREEN_FONT_COLOR.r, GREEN_FONT_COLOR.g, GREEN_FONT_COLOR.b, true)
+		GameTooltip:AddLine(L("LFGMODERN_CLICK_TO_LOOK_UP", "<Click to look up level and location>"), green.r, green.g, green.b)
 	end
+	GameTooltip:AddLine(L("LFGMODERN_RIGHT_CLICK_OPTIONS", "<Right click for options>"), green.r, green.g, green.b)
 	GameTooltip:Show()
 end
 
 local function CreateRowWidgets(row, panel)
 	-- One line per player, as in retail's applicant list: name, roles, level,
 	-- status, then a tick to invite and a cross to decline.
+	-- The card the stock finder draws its own rows on.
+	row.Background = row:CreateTexture(nil, "BACKGROUND")
+	row.Background:SetAtlas("common-button-list-large")
+	row.Background:SetPoint("TOPLEFT", 0, -1)
+	row.Background:SetPoint("BOTTOMRIGHT", 0, 1)
+
 	row.Name = row:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-	row.Name:SetPoint("LEFT", 8, 0)
-	row.Name:SetWidth(140)
+	row.Name:SetPoint("LEFT", 5, 0)
+	row.Name:SetWidth(150)
 	row.Name:SetJustifyH("LEFT")
 	row.Name:SetWordWrap(false)
 
 	row.Roles = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	row.Roles:SetPoint("LEFT", 154, 0)
+	-- Each column starts under its heading's text: the heading's left edge,
+	-- less the 3 the rows are inset, plus the 8 its text is.
+	row.Roles:SetPoint("LEFT", 162, -1)
 	row.Roles:SetJustifyH("LEFT")
 
 	row.Level = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	row.Level:SetPoint("LEFT", 214, 0)
+	row.Level:SetPoint("LEFT", 222, 0)
 	row.Level:SetJustifyH("LEFT")
 
 	row.Status = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-	row.Status:SetPoint("LEFT", 250, 0)
+	row.Status:SetPoint("LEFT", 258, 0)
 	row.Status:SetJustifyH("LEFT")
 
-	row.Divider = row:CreateTexture(nil, "BACKGROUND")
-	row.Divider:SetColorTexture(1, 1, 1, 0.08)
-	row.Divider:SetHeight(1)
-	row.Divider:SetPoint("BOTTOMLEFT", 4, 0)
-	row.Divider:SetPoint("BOTTOMRIGHT", -4, 0)
+	row.Highlight = row:CreateTexture(nil, "HIGHLIGHT")
+	row.Highlight:SetAtlas("common-button-list-large-hover")
+	row.Highlight:SetBlendMode("ADD")
+	row.Highlight:SetAllPoints(row.Background)
 
-	row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-
-	row.DeclineButton = CreateIconButton(row, "Interface\\RaidFrame\\ReadyCheck-NotReady", L("DECLINE", "Decline"))
-	row.DeclineButton:SetPoint("RIGHT", -6, 0)
+	row.DeclineButton = CreateIconButton(row, "groupfinder-icon-redx", "Interface\\RaidFrame\\ReadyCheck-NotReady", L("DECLINE", "Decline"))
+	row.DeclineButton:SetPoint("RIGHT", -8, 0)
 	row.DeclineButton:SetScript("OnClick", function()
 		Decline(row.requestName)
 	end)
 
-	row.InviteButton = CreateIconButton(row, "Interface\\RaidFrame\\ReadyCheck-Ready", L("INVITE", "Invite"))
-	row.InviteButton:SetPoint("RIGHT", row.DeclineButton, "LEFT", -6, 0)
+	row.InviteButton = CreateIconButton(row, "groupfinder-icon-greencheckmark", "Interface\\RaidFrame\\ReadyCheck-Ready", L("INVITE", "Invite"))
+	row.InviteButton:SetPoint("RIGHT", row.DeclineButton, "LEFT", -4, 0)
 	row.InviteButton:SetScript("OnClick", function()
 		Invite(row.requestName)
 	end)
@@ -222,7 +269,7 @@ local function UpdateRow(row)
 	local roles = ""
 	for _, entry in ipairs(Model.ROLES) do
 		if details.roles and details.roles[entry.key] then
-			roles = roles .. CreateAtlasMarkup(ROLE_ATLAS[entry.role], 16, 16) .. " "
+			roles = roles .. CreateAtlasMarkup(ROLE_ATLAS[entry.role], 18, 18)
 		end
 	end
 	row.Roles:SetText(roles)
@@ -329,6 +376,13 @@ function UI.BuildRequests()
 		end
 		panel.RoleCounts[index] = holder
 	end
+	-- A party is drawn member by member instead, as groups are in the search
+	-- results: a disc in each one's class colour with their role on it, and an
+	-- empty disc for each place still open.
+	panel.ClassRoles = CreateFrame("Frame", nil, panel)
+	panel.ClassRoles:SetPoint("BOTTOMRIGHT", panel.InfoBackground, "BOTTOMRIGHT", -8, 7)
+	panel.ClassRoles:Hide()
+
 	-- How many are in the group in all: members with no role set are in no
 	-- role's count.
 	panel.Total = panel:CreateFontString(nil, "ARTWORK", "GameFontNormal")
@@ -353,18 +407,21 @@ function UI.BuildRequests()
 		panel.Columns[index] = header
 	end
 
-	-- Refresh: search again, so requesters who are listed themselves show their
-	-- role, and look up the next one whose level and location are not known.
+	-- Refresh: look up the next requester whose level and location are not
+	-- known or, when there is none, search again so requesters who are listed
+	-- themselves show their role.
 	panel.RefreshButton = UI.CreateRefreshButton(panel, L("LFG_LIST_REFRESH", "Refresh"))
 	panel.RefreshButton:SetPoint("BOTTOMRIGHT", panel.Inset, "TOPRIGHT", 1, -1)
 	panel.RefreshButton:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		if state.categoryID then
-			UI.StartSearch()
-		end
+		-- The game allows one such request per click: a second in the same
+		-- click is blocked. So a click looks up a requester while any is
+		-- waiting, and searches again once none is.
 		local unknown = Requests.NextToLookUp()
 		if unknown then
 			LookUp(unknown.name)
+		elseif state.categoryID then
+			UI.StartSearch()
 		end
 		Requests.Prune()
 		panel:Refresh()
@@ -427,27 +484,33 @@ function UI.BuildRequests()
 		self.Playstyle:SetText(entry and entry.playstyle or "")
 		self.Comment:SetText(entry and entry.comment or "")
 
-		if IsInGroup() then
-			-- A group: how many of each role it has so far.
+		-- Drawn with the class-coloured role discs of the search results:
+		--  * on your own, one disc for each role you are listed as, so you can
+		--    see what other players see;
+		--  * in a party, one per member and an empty one per open place;
+		--  * a raid is too big for that and shows a count per role.
+		local members, slots
+		if not IsInGroup() then
+			members = Model.MySoloMembers()
+			slots = #members
+		else
+			members = Model.MyGroupMembers()
+			slots = 5
+		end
+		local asMembers = #members > 0
+		self.ClassRoles:SetShown(asMembers)
+		for _, holder in ipairs(self.RoleCounts) do
+			holder:SetShown(not asMembers)
+		end
+		if asMembers then
+			UI.ShowClassRoles(self.ClassRoles, members, slots, false)
+			self.Total:SetText("")
+		else
 			local counts = Model.MyGroupCounts()
 			for _, holder in ipairs(self.RoleCounts) do
 				holder.Count:SetText(counts[holder.role])
-				holder.Icon:SetDesaturated(false)
-				holder.Icon:SetAlpha(1)
 			end
 			self.Total:SetText(L("LFGMODERN_MEMBER_COUNT", "%d in group"):format(counts.total))
-		else
-			-- On your own: the roles you are listed as able to fill, lit up, so
-			-- you can see what other players see.
-			local roles = C_LFGListRoles.GetRoles() or {}
-			for index, holder in ipairs(self.RoleCounts) do
-				local listed = roles[Model.ROLES[index].key] == true
-				holder.listed = listed
-				holder.Count:SetText("")
-				holder.Icon:SetDesaturated(not listed)
-				holder.Icon:SetAlpha(listed and 1 or 0.3)
-			end
-			self.Total:SetText("")
 		end
 
 		-- Only the leader of a group may change or remove its listing.
@@ -510,6 +573,7 @@ end
 ---------------------------------------------------------------------------
 -- Runs from login, not from the window being opened: a whisper that arrives
 -- while the window is closed is still a request.
+local roleAssumed = false
 local listener = CreateFrame("Frame")
 listener:RegisterEvent("CHAT_MSG_WHISPER")
 listener:RegisterEvent("GROUP_ROSTER_UPDATE")
@@ -525,6 +589,7 @@ listener:SetScript("OnEvent", function(_, event, ...)
 		changed = Requests.Learn(ns.Who.Results())
 		if lookingUp then
 			lookingUp = false
+			lookupAnsweredAt = GetTime()
 			-- Hand who results back to chat, unless the Who screen wants them.
 			local who = UI.panels and UI.panels.who
 			if not (who and who:IsVisible()) then
@@ -542,6 +607,17 @@ listener:SetScript("OnEvent", function(_, event, ...)
 		end
 	else
 		changed = Requests.Prune()
+		-- Listed as one role on your own, then a group forms: take that role
+		-- up, once, so the group shows you as what you said you would play.
+		if not IsInGroup() then
+			roleAssumed = false
+		elseif not roleAssumed and not InCombatLockdown() then
+			local role = Model.RoleToAssume()
+			if role then
+				roleAssumed = true
+				UnitSetRole("player", role)
+			end
+		end
 	end
 	if changed then
 		UI.RequestsChanged()

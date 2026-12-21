@@ -43,7 +43,7 @@ read_globals = {
     "Ambiguate", "CreateFrame", "GetNumGroupMembers", "GetPlayerInfoByGUID",
     "GetRealZoneText", "GetTime", "InCombatLockdown",
     "InitiateRolePoll", "IsInGroup", "IsInRaid", "PlaySound", "UnitExists",
-    "UnitGroupRolesAssigned",
+    "UnitClass", "UnitGroupRolesAssigned",
     "UnitInParty", "UnitInRaid", "UnitIsGroupAssistant", "UnitIsGroupLeader",
     "UnitLevel", "UnitName", "UnitSetRole",
     "hooksecurefunc", "print", "strcmputf8i",
@@ -52,13 +52,13 @@ read_globals = {
     "ChatFrameUtil", "CreateAtlasMarkup", "FriendsFrame_ShowDropdown", "CreateDataProvider",
     "CreateScrollBoxListLinearView", "GameTooltip", "GameTooltip_Hide",
     "GetTexCoordsForRole", "HideUIPanel", "Menu", "MenuUtil", "ScrollBoxConstants",
-    "ScrollUtil", "ShowUIPanel", "UIParent",
+    "ScrollUtil", "ShowUIPanel", "UIParent", "WorldFrame",
 
     -- Blizzard's own group finder and quest tracker, which the addon leans on
     "LFGBrowseGroupDataDisplay_Update",
     "LFGBrowseUtil_GetBestDisplayTypeForActivityIDs",
     "LFGBrowseUtil_ReportAdvertisement", "LFGBrowseUtil_ReportListing",
-    "LFGBrowseUtil_SortSearchResults", "LFGListingComment", "LFGParentFrame",
+    "LFGBrowseUtil_SortSearchResults", "LFGListingComment", "LFGParentFrame", "LFGWhoListFrame",
     "QuestObjectiveTracker",
 
     -- Constants, colours and strings

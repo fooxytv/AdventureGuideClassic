@@ -98,7 +98,7 @@ end
 -- is tinted with the class colour instead.
 local function ShowMember(icon, member, faded)
 	local circle = icon.ClassCircle
-	local classAtlas = "groupfinder-icon-class-color-" .. member.classFilename:lower()
+	local classAtlas = "groupfinder-icon-class-color-" .. (member.classFilename or ""):lower()
 	circle:SetSize(ICON_SIZE - 2, ICON_SIZE - 2)
 	if AtlasExists(classAtlas) then
 		circle:SetAtlas(classAtlas)
@@ -137,10 +137,12 @@ local function ShowEmptySlot(icon)
 	end
 end
 
-local function UpdateClassRoles(row, slots, faded)
-	local holder = row.ClassRoles
+-- Draws `members` ({ classFilename, role } each) into a holder frame as a strip
+-- of `slots` discs, empty ones for the places not yet filled. Also used for the
+-- player's own party on the "your group" screen.
+function UI.ShowClassRoles(holder, members, slots, faded)
+	holder.Icons = holder.Icons or {}
 	holder:SetSize(slots * ICON_STEP, ICON_SIZE)
-	local members = Model.GetResultMembers(row.resultID)
 	for index = 1, slots do
 		local icon = holder.Icons[index]
 		if not icon then
@@ -157,6 +159,10 @@ local function UpdateClassRoles(row, slots, faded)
 	for index = slots + 1, #holder.Icons do
 		holder.Icons[index]:Hide()
 	end
+end
+
+local function UpdateClassRoles(row, slots, faded)
+	UI.ShowClassRoles(row.ClassRoles, Model.GetResultMembers(row.resultID), slots, faded)
 end
 
 ---------------------------------------------------------------------------
@@ -547,22 +553,13 @@ function UI.BuildSearch()
 	panel.FilterDropdown:SetWidth(270)
 	panel.FilterDropdown:SetDefaultText(L("ALL", "All"))
 
-	panel.RefreshButton = CreateFrame("Button", nil, panel)
-	panel.RefreshButton:SetSize(24, 24)
-	panel.RefreshButton:SetPoint("LEFT", panel.FilterDropdown, "RIGHT", 8, 0)
-	panel.RefreshButton:SetNormalTexture("Interface\\Buttons\\UI-RefreshButton")
-	panel.RefreshButton:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+	panel.RefreshButton = UI.CreateRefreshButton(panel, L("LFG_LIST_REFRESH", "Refresh"))
+	panel.RefreshButton:SetPoint("LEFT", panel.FilterDropdown, "RIGHT", 4, 0)
 	panel.RefreshButton:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		UI.StartSearch()
 		panel:UpdateResults()
 	end)
-	panel.RefreshButton:SetScript("OnEnter", function(self)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(L("REFRESH", "Refresh"))
-		GameTooltip:Show()
-	end)
-	panel.RefreshButton:SetScript("OnLeave", GameTooltip_Hide)
 
 	-- Role filter, out in the open because it is the one that gets flipped most:
 	-- tick a role to see players who can fill it and groups that still need it.

@@ -513,6 +513,22 @@ eq(Requests.Add("Dana", nil, "hi", 43), "new", "a sender whose class is unknown 
 eq(Requests.Get("Dana").classFile, nil, "with no class")
 eq(Requests.Get("dana").message, "hi", "and is found whatever the capitals")
 
+-- A role named in the whisper is taken as the role they are offering.
+eq(Requests.RolesIn("inv"), nil, "a bare 'inv' names no role")
+eq(Requests.RolesIn("inv tank"), { tank = true }, "'inv tank' offers a tank")
+eq(Requests.RolesIn("Invite please, TANK here"), { tank = true }, "whatever the capitals or punctuation")
+eq(Requests.RolesIn("healer or dps, whichever"), { healer = true, dps = true }, "more than one role can be offered")
+eq(Requests.RolesIn("can heal"), { healer = true }, "'heal' counts")
+eq(Requests.RolesIn("dd lf group"), { dps = true }, "so does 'dd'")
+eq(Requests.RolesIn("thanks, on my way"), nil, "a role inside another word does not count")
+eq(Requests.RolesIn(nil), nil, "no message, no role")
+eq(Requests.Get("Dana").roles, nil, "a request that named no role has none")
+Requests.Add("Dana", nil, "tank btw", 44)
+eq(Requests.Details(Requests.Get("Dana")).roles, { tank = true }, "a role named in a later whisper is added")
+Requests.Add("Dana", nil, "hi", 43)
+eq(Requests.Get("Dana").roles, { tank = true }, "and is not taken back by a message that names none")
+eq(Requests.Get("Dana").message, "hi", "(Dana's last message is still 'hi')")
+
 -- The client may not know a sender's class when the whisper arrives.
 eq(Requests.Add("Eve", "guid-eve", "hey", 44), "new", "a sender the client has not seen yet")
 eq(Requests.List()[1].classFile, nil, "has no class at first")
@@ -538,6 +554,12 @@ eq(anna.level, nil, "and no level")
 Requests.MarkAsked("Anna")
 Requests.MarkAsked("Bob-OtherRealm")
 eq(Requests.NextToLookUp(), nil, "nobody is asked about twice")
+Requests.MarkAsked("Anna", 100)
+eq(Requests.NextToLookUp(110), nil, "a search that has only just gone is given time to answer")
+Requests.Get("Anna").asked = 1
+eq(Requests.NextToLookUp(125).name, "Anna", "one that went unanswered gets one more go")
+Requests.MarkAsked("Anna", 125)
+eq(Requests.NextToLookUp(500), nil, "and then is left alone")
 
 eq(Requests.MarkInvited("dana"), true, "an invite is noted on the request")
 eq(Requests.Get("Dana").invited, true, "which stays, as invited")
@@ -595,9 +617,41 @@ IsInRaid = function() return world.inRaid == true end
 eq(Model.MyGroupCounts(), { TANK = 0, HEALER = 0, DAMAGER = 1, total = 1 }, "alone, the group is you")
 units = { player = "TANK", party1 = "HEALER", party2 = "NONE" }
 eq(Model.MyGroupCounts(), { TANK = 1, HEALER = 1, DAMAGER = 0, total = 3 }, "a party is counted by role, with unassigned players in the total")
+
+local unitClasses = { player = "WARRIOR", party1 = "PRIEST", party2 = "MAGE", party3 = "DRUID" }
+UnitClass = function(unit) return "Class", unitClasses[unit] end
+units = { player = "DAMAGER", party1 = "NONE", party2 = "HEALER", party3 = "TANK" }
+local mine = Model.MyGroupMembers()
+eq(ids(mine, "classFilename"), { "DRUID", "MAGE", "WARRIOR", "PRIEST" }, "a party is listed member by member: tank, healer, damage, then no role")
+eq(ids(mine, "role"), { "TANK", "HEALER", "DAMAGER", "NONE" }, "each with their role")
+C_LFGListRoles = { GetRoles = function() return { tank = true, healer = false, dps = true } end }
+eq(ids(Model.MySoloMembers(), "role"), { "TANK", "DAMAGER" }, "on your own, one entry for each role you are listed as")
+eq(Model.MySoloMembers()[1].classFilename, "WARRIOR", "in your own class")
+C_LFGListRoles.GetRoles = function() return {} end
+eq(#Model.MySoloMembers(), 1, "with no role ticked there is still you")
+eq(Model.MySoloMembers()[1].role, nil, "with no role")
+
+-- Taking up the role you listed as, once a group forms.
+local savedRoles, nowGrouped, wasInGroup = { tank = true }, false, IsInGroup
+C_LFGListRoles.GetSavedRoles = function() return savedRoles end
+IsInGroup = function() return nowGrouped end
+units = { player = "NONE" }
+eq(Model.RoleToAssume(), nil, "on your own there is no group role to take up")
+nowGrouped = true
+eq(Model.RoleToAssume(), "TANK", "in a group with no role set, the one role you listed as is yours")
+savedRoles = { tank = true, healer = true }
+eq(Model.RoleToAssume(), nil, "listed as several, there is no telling which")
+savedRoles = {}
+eq(Model.RoleToAssume(), nil, "nor if you listed as none")
+savedRoles = { dps = true }
+units = { player = "HEALER" }
+eq(Model.RoleToAssume(), nil, "a role you already have is left alone")
+IsInGroup = wasInGroup
+units = { player = "TANK", party1 = "HEALER", party2 = "NONE" }
 world.inRaid, world.groupSize = true, 2
 units = { raid1 = "TANK", raid2 = "DAMAGER", player = "TANK" }
 eq(Model.MyGroupCounts(), { TANK = 1, HEALER = 0, DAMAGER = 1, total = 2 }, "a raid is counted by its own slots, not twice")
+eq(#Model.MyGroupMembers(), 0, "and is too big to list member by member")
 
 ---------------------------------------------------------------------------
 -- Who list
