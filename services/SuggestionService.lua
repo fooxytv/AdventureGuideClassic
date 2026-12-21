@@ -272,7 +272,7 @@ function SuggestionService.GetRanked()
 			-- field nor the penalty exists there.
 			local lockout = raids[instance.name] and LockoutService
 				and LockoutService.Get(instance.name)
-			if lockout and lockout.saved and not ((lockout.bossesLeft or 0) > 0) then
+			if lockout and lockout.saved and (lockout.bossesLeft or 0) <= 0 then
 				score = score + SAVED_PENALTY
 			end
 			table.insert(ranked, {
