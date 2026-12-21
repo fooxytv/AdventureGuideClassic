@@ -46,6 +46,10 @@ local function NewFrame(frameType, name, parent, template)
 	if template == "PortraitFrameTemplate" then
 		frame.TitleContainer = NewFrame("Frame", nil, frame)
 		frame.TitleContainer.TitleText = NewFrame("FontString", nil, frame)
+	elseif template == "EyeTemplate" then
+		frame.StartSearchingAnimation = function(self) self.anim = "searching" end
+		frame.StartHoverAnimation = function(self) self.anim = "hover" end
+		frame.StopAnimating = function(self) self.anim = nil end
 	elseif template == "LargeSideTabButtonTemplate" then
 		frame.Icon = NewFrame("Texture", nil, frame)
 	end
@@ -85,6 +89,12 @@ function Frame:AddLine(text)
 	self.plainLines = self.plainLines or {}
 	table.insert(self.plainLines, text)
 end
+-- Animations: a group remembers whether it is playing.
+function Frame:CreateAnimationGroup() return NewFrame("AnimationGroup", nil, self) end
+function Frame:CreateAnimation(kind) return NewFrame(kind, nil, self) end
+function Frame:Play() self.playing = true end
+function Frame:Stop() self.playing = false end
+function Frame:IsPlaying() return self.playing == true end
 function Frame:CreateTexture() return NewFrame("Texture", nil, self) end
 function Frame:CreateFontString() return NewFrame("FontString", nil, self) end
 function Frame:GetNormalTexture() self.normal = self.normal or NewFrame("Texture", nil, self) return self.normal end
@@ -184,6 +194,7 @@ local timers = {}
 unpack = unpack or table.unpack
 CreateFrame = NewFrame
 UIParent = NewFrame("Frame")
+WorldFrame = NewFrame("Frame")
 GameTooltip = NewFrame("GameTooltip")
 GameTooltip_Hide = noop
 UIPanelWindows = {}
@@ -242,6 +253,7 @@ hooksecurefunc = function(object, method, hook)
 	end
 end
 UnitGroupRolesAssigned = function() return assignedRole end
+UnitClass = function() return "Warrior", "WARRIOR" end
 UnitSetRole = record("UnitSetRole")
 InitiateRolePoll = record("InitiateRolePoll")
 C_QuestLog = {
@@ -393,6 +405,11 @@ C_LFGList = {
 }
 
 -- The pieces of Blizzard's finder the addon leans on.
+-- Blizzard's Who list, which opens its window whenever it hears who results.
+LFGWhoListFrame = NewFrame("Frame")
+LFGWhoListFrame.listening = true
+LFGWhoListFrame.RegisterEvent = function(self) self.listening = true end
+LFGWhoListFrame.UnregisterEvent = function(self) self.listening = false end
 LFGParentFrame = NewFrame("Frame")
 LFGParentFrame.shown = false
 local commentHome = NewFrame("Frame")
@@ -469,7 +486,10 @@ LFGVanilla_ToggleFrame(1)
 check(not LFGModernFrame:IsShown(), "the same call closes it again")
 
 LFGVanilla_ToggleFrame(3)
-check(count("BlizzardToggle") == 1, "the Who tab still goes to Blizzard's window")
+check(count("BlizzardToggle") == 0 and LFGModernFrame:IsShown() and UI.panels.who:IsVisible(), "a call for the Who tab opens our Who screen, not Blizzard's window")
+LFGVanilla_ToggleFrame(3)
+check(not LFGModernFrame:IsShown(), "and the same call closes it")
+UI.ShowPanel("category")
 
 LFGVanilla_ShowFrame()
 check(LFGModernFrame:IsShown(), "show call opens ours")
@@ -675,10 +695,19 @@ check(listing.generalPlaystyle == 3, "and the playstyle")
 activeEntry = { activityIDs = { 101, 102 }, newPlayerFriendly = true }
 FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
 check(requests:IsVisible(), "once listed, shows your group")
+check(UI.eye:IsShown() and UI.eye.anim == "searching", "and the eye in the corner starts looking around")
+Fire(UI.eye.Hover, "OnEnter")
+check(UI.eye.anim == "hover", "it reacts to the mouse over it")
+Fire(UI.eye.Hover, "OnLeave")
+check(UI.eye.anim == "searching", "and goes back to looking around")
 check(LFGListingComment:GetParent() == commentHome, "and the note box goes back to Blizzard")
 check(state.filter[101] and state.filter[102], "with the search filtered to what was listed")
 check(requests.Heading.text == "2 activities", "your group is headed by what it is listed for")
-check(requests.RoleCounts[1].listed and not requests.RoleCounts[2].listed and requests.RoleCounts[1].Count.text == "", "on your own it lights up the roles you are listed as: tank")
+local shownDiscs = 0
+for _, icon in ipairs(requests.ClassRoles.Icons) do
+	shownDiscs = shownDiscs + (icon:IsShown() and 1 or 0)
+end
+check(requests.ClassRoles:IsShown() and shownDiscs == 1 and not requests.RoleCounts[1]:IsShown(), "on your own it shows a class-coloured disc for each role you are listed as: tank")
 check(requests.Status.text ~= "" and #requests.ScrollBox.rows == 0, "with nobody asking yet")
 check(requests.UnlistButton:IsEnabled() and requests.EditButton:IsEnabled(), "Unlist and Edit are on offer")
 
@@ -847,7 +876,7 @@ Click(search.RequestsButton)
 check(requests:IsVisible() and #requests.ScrollBox.rows == 2, "which opens the list, one row each")
 local bobRow, annaRow = requests.ScrollBox.rows[1], requests.ScrollBox.rows[2]
 check(bobRow.Name.text == "Bob-OtherRealm" and annaRow.Name.text == "Anna", "newest first")
-check(annaRow.Message == nil and annaRow.Roles.text == "" and annaRow.Level.text == "", "a row is one line: no message, and no role or level when those are not known")
+check(annaRow.Message == nil and annaRow.Level.text == "", "a row is one line: no message, and no level when that is not known")
 GameTooltip.plainLines = nil
 Fire(annaRow, "OnEnter")
 local function tooltipHas(text)
@@ -859,33 +888,60 @@ local function tooltipHas(text)
 	return false
 end
 check(tooltipHas("\"inv pls, warrior tank\""), "what they said is in the tooltip")
-check(tooltipHas("Click to look up their level and location."), "which offers to look them up")
+check(annaRow.Roles.text:find("tank", 1, true) ~= nil and bobRow.Roles.text:find("heal", 1, true) ~= nil, "a role named in the whisper shows on the row straight away")
+local function tooltipFact(label)
+	for _, line in ipairs(GameTooltip.lines or {}) do
+		if line.left == label then
+			return line.right
+		end
+	end
+	return nil
+end
+check(tooltipHas("<Click to look up level and location>") and tooltipHas("<Right click for options>"), "which says what clicking does")
 check(requests.Columns[1].Label.text == "Name" and requests.Columns[3].Label.text == "Level", "the list has column headings")
 
--- A click on the row looks that player up; the answer fills in the rest.
+-- Nobody has to ask: the player's next click in the game world looks up the
+-- newest request, since a who search is only allowed during a click.
+local whoBefore = count("SendWho")
+Fire(WorldFrame, "OnMouseDown", "LeftButton")
+check(count("SendWho") == whoBefore + 1 and last("SendWho").args[1] == "n-\"Bob\"", "the next click in the world looks up the newest request")
+Fire(WorldFrame, "OnMouseDown", "LeftButton")
+check(count("SendWho") == whoBefore + 1, "one search at a time: a second click straight after sends nothing")
+whoResults, whoTotal = {}, 0
+FireEvent("WHO_LIST_UPDATE")
+
+-- A click on the row looks that player up there and then.
 Fire(annaRow, "OnClick", "LeftButton")
 check(last("SendWho").args[1] == "n-\"Anna\"" and last("SetWhoToUi").args[1] == true, "clicking a request looks that player up by name")
+-- The game asks for the Who list when results arrive. For a lookup of ours
+-- that must not pop anything up or move the window off this screen.
+local stockShows = count("BlizzardShow")
+LFGVanilla_ShowFrame(3)
+check(requests:IsVisible() and count("BlizzardShow") == stockShows, "the answer to a lookup opens no Who list: it updates in the background")
 whoResults = { { fullName = "Anna", fullGuildName = "Night Shift", level = 21, raceStr = "Human", classStr = "Warrior", area = "Westfall", filename = "WARRIOR" } }
 whoTotal = 1
 FireEvent("WHO_LIST_UPDATE")
 check(last("SetWhoToUi").args[1] == false, "and who results go back to chat afterwards")
 annaRow = requests.ScrollBox.rows[2]
 check(annaRow.Level.text == 21, "the row then shows their level")
-GameTooltip.plainLines = nil
+GameTooltip.plainLines, GameTooltip.lines = nil, {}
 Fire(annaRow, "OnEnter")
-check(tooltipHas("Level 21 Human Warrior") and tooltipHas("Westfall") and tooltipHas("<Night Shift>"), "and the tooltip their level, race, class, zone and guild")
-check(not tooltipHas("Click to look up their level and location."), "with no more offer to look them up")
+check(tooltipHas("Level 21 Human Warrior"), "and the tooltip their level, race and class")
+check(tooltipFact("Zone") == "Westfall" and tooltipFact("Guild") == "Night Shift" and tooltipFact("Role") ~= nil, "with a labelled line for each thing known: zone, guild and the role they named")
+check(not tooltipHas("<Click to look up level and location>"), "and no more offer to look them up")
 
--- Refresh searches again and looks up the next unknown requester.
-local refreshSearches = count("Search")
+-- Refresh does one thing per click, as the game blocks a second request made
+-- in the same click: a lookup while someone needs one, otherwise a new search.
+local refreshSearches, whoSearches = count("Search"), count("SendWho")
 Click(requests.RefreshButton)
-check(count("Search") == refreshSearches + 1, "Refresh searches again")
-check(last("SendWho").args[1] == "n-\"Bob\"", "and looks up the next request it knows nothing about, without the realm")
+check(count("Search") == refreshSearches + 1 and count("SendWho") == whoSearches, "with everyone asked about, Refresh searches again and looks nobody up twice")
+Whisper("Cara", "room?", nil)
+Click(requests.RefreshButton)
+check(last("SendWho").args[1] == "n-\"Cara\"" and count("Search") == refreshSearches + 1, "with someone new, Refresh looks them up and sends no search in the same click")
 whoResults, whoTotal = {}, 0
 FireEvent("WHO_LIST_UPDATE")
-local whoSearches = count("SendWho")
-Click(requests.RefreshButton)
-check(count("SendWho") == whoSearches, "nobody is looked up twice")
+ns.Requests.Remove("Cara")
+requests:Refresh()
 check(requests.Status.text == "", "and no empty-list message")
 
 -- Anna whispers again while the list is open.
@@ -922,6 +978,10 @@ inGroup, isLeader = true, true
 groupMembers.Anna = true
 FireEvent("GROUP_ROSTER_UPDATE")
 check(#requests.ScrollBox.rows == 1 and requests.ScrollBox.rows[1].Name.text == "Bob-OtherRealm", "a player who joins leaves the list")
+check(last("UnitSetRole") ~= nil and last("UnitSetRole").args[2] == "TANK", "and you take up the role you listed as: tank")
+local setRoles = count("UnitSetRole")
+FireEvent("GROUP_ROSTER_UPDATE")
+check(count("UnitSetRole") == setRoles, "once only")
 
 -- In a group you do not lead, you cannot invite.
 isLeader = false
@@ -934,7 +994,7 @@ check(requests.ScrollBox.rows[1].InviteButton:IsEnabled(), "and back on when you
 Click(requests.ScrollBox.rows[1].DeclineButton)
 check(ns.Requests.Count() == 0 and #requests.ScrollBox.rows == 0, "the cross clears the request")
 check(requests.Status.text:find("No requests yet", 1, true) == 1, "and the list says it is empty")
-check(requests.Total.text == "2 in group", "the header counts the player who joined")
+check(requests.ClassRoles:IsShown() and #requests.ClassRoles.Icons == 5 and not requests.RoleCounts[1]:IsShown(), "in a party the header draws the group member by member, as search results do")
 Click(requests.FindPlayersButton)
 check(search:IsVisible() and not search.RequestsButton:IsShown(), "Find Players goes to search, with no Requests button left")
 
@@ -952,6 +1012,8 @@ check(search.RequestsButton:IsShown() and search.RequestsButton.text == "Request
 activeEntry = nil
 FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE")
 check(ns.Requests.Count() == 0 and not search.RequestsButton:IsShown(), "unlisting clears the requests")
+check(not UI.eye:IsShown() and UI.eye.anim == nil, "and the eye goes still")
+check(LFGWhoListFrame.listening == false, "Blizzard's Who list is not listening, so who results cannot pop its window up")
 inGroup, isLeader = false, false
 
 ---------------------------------------------------------------------------

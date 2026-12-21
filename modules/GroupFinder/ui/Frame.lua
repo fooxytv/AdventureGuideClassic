@@ -216,8 +216,156 @@ function UI.ExpectResults()
 	end)
 end
 
+-- The eye in the window's corner is Blizzard's own animated eye (the minimap
+-- queue button's), laid over the still portrait: it looks around while you are
+-- listed and reacts when the mouse is over it, and is hidden otherwise so the
+-- still portrait shows. Drawn at the size its art was made for and scaled as a
+-- whole, which is how it stays sharp.
+local EYE_NATIVE_SIZE = 45
+
+-- The same eye built by hand, for a client without Blizzard's template: the
+-- sheet of frames it plays while searching, at the size the art was made for.
+local function CreateFlipbookEye(container)
+	local eye = CreateFrame("Frame", nil, container)
+	eye:SetSize(EYE_NATIVE_SIZE, EYE_NATIVE_SIZE)
+	eye.Texture = eye:CreateTexture(nil, "OVERLAY")
+	eye.Texture:SetAtlas("groupfinder-eye-flipbook-searching")
+	eye.Texture:SetSize(44, 44)
+	eye.Texture:SetPoint("CENTER")
+	-- 80 frames in 8 rows of 11, over two seconds: Blizzard's own numbers.
+	eye.Anim = eye:CreateAnimationGroup()
+	eye.Anim:SetLooping("REPEAT")
+	local flip = eye.Anim:CreateAnimation("FlipBook")
+	flip:SetTarget(eye.Texture)
+	flip:SetDuration(2)
+	flip:SetOrder(1)
+	flip:SetFlipBookRows(8)
+	flip:SetFlipBookColumns(11)
+	flip:SetFlipBookFrames(80)
+	flip:SetFlipBookFrameWidth(0)
+	flip:SetFlipBookFrameHeight(0)
+	local function play(self)
+		if not self.Anim:IsPlaying() then
+			self.Anim:Play()
+		end
+	end
+	eye.StartSearchingAnimation = play
+	eye.StartHoverAnimation = play
+	eye.StopAnimating = function(self)
+		self.Anim:Stop()
+	end
+	return eye
+end
+
+-- Blizzard's eye is made of several small frames, one per animation, each fixed
+-- to the game's middle layer. Left like that they sit behind our window, where
+-- they play unseen, so they are brought up to just above the portrait.
+local function RaiseEye(eye)
+	local container = eye:GetParent()
+	if not container then
+		return
+	end
+	local strata = container:GetFrameStrata()
+	local level = (container:GetFrameLevel() or 0) + 10
+	for _, part in ipairs({ eye, eye:GetChildren() }) do
+		if strata then
+			part:SetFrameStrata(strata)
+		end
+		part:SetFrameLevel(level)
+	end
+end
+
+local function CreateEye(frame)
+	local container = frame.PortraitContainer or frame
+	local ok, eye = pcall(CreateFrame, "Frame", nil, container, "EyeTemplate")
+	if not ok or not eye or not eye.StartSearchingAnimation then
+		eye = CreateFlipbookEye(container)
+	end
+	local portrait = container.portrait
+	local width = portrait and portrait:GetWidth() or 0
+	if not width or width < 20 then
+		width = 62
+	end
+	eye:SetScale(width / EYE_NATIVE_SIZE)
+	eye:SetPoint("CENTER", portrait or container, "CENTER", 0, 0)
+	eye:Hide()
+
+	-- The mouse over the corner, whether or not the eye is showing.
+	eye.Hover = CreateFrame("Frame", nil, container)
+	eye.Hover:SetAllPoints(portrait or eye)
+	eye.Hover:EnableMouse(true)
+	eye.Hover:SetScript("OnEnter", function()
+		eye.hovered = true
+		UI.UpdateEye()
+	end)
+	eye.Hover:SetScript("OnLeave", function()
+		eye.hovered = false
+		UI.UpdateEye()
+	end)
+	return eye
+end
+
+function UI.UpdateEye()
+	local eye = UI.eye
+	if not eye then
+		return
+	end
+	-- Each time, as a window that is brought to the front moves up a layer.
+	RaiseEye(eye)
+	local mode = eye.hovered and "hover" or (C_LFGList.HasActiveEntryInfo() and "searching") or nil
+	if mode == eye.mode then
+		return
+	end
+	eye.mode = mode
+	eye:SetShown(mode ~= nil)
+	if mode == "hover" then
+		eye:StartHoverAnimation()
+	elseif mode == "searching" then
+		eye:StartSearchingAnimation()
+	else
+		eye:StopAnimating()
+	end
+end
+
+-- A small square button with an icon on it, in the same art as the refresh
+-- button: the tick and the cross on a request.
+function UI.CreateSquareIconButton(parent, size, atlas, texture, tooltip)
+	local button = CreateFrame("Button", nil, parent)
+	button:SetSize(size, size)
+	button:SetNormalTexture("Interface\\Buttons\\UI-SquareButton-Up")
+	button:SetPushedTexture("Interface\\Buttons\\UI-SquareButton-Down")
+	button:SetDisabledTexture("Interface\\Buttons\\UI-SquareButton-Disabled")
+	button:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+	button.Icon = button:CreateTexture(nil, "ARTWORK", nil, 5)
+	button.Icon:SetSize(size / 2, size / 2)
+	button.Icon:SetPoint("CENTER", -1, 0)
+	-- An atlas this client does not have leaves the plain texture.
+	if not button.Icon:SetAtlas(atlas) then
+		button.Icon:SetTexture(texture)
+	end
+	button:SetScript("OnMouseDown", function(self)
+		if self:IsEnabled() then
+			self.Icon:SetPoint("CENTER", -2, -1)
+		end
+	end)
+	button:SetScript("OnMouseUp", function(self)
+		self.Icon:SetPoint("CENTER", -1, 0)
+	end)
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(tooltip, HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", GameTooltip_Hide)
+	return button
+end
+
 local function OnEvent(_, event, ...)
 	local state = ns.state
+
+	if event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" then
+		UI.UpdateEye()
+	end
 
 	if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then
 		state.searching, state.searchFailed = false, false
@@ -382,6 +530,7 @@ function UI.Build()
 	frame:Hide()
 
 	frame:SetPortraitAtlasRaw("groupfinder-eye-frame")
+	UI.eye = CreateEye(frame)
 	frame.TitleContainer.TitleText:SetText(L("LFG_TITLE", "Looking For Group"))
 
 	-- Docked like a game panel, or wherever it was last dragged to.
@@ -415,6 +564,7 @@ function UI.Build()
 		if UI.current == "category" and C_LFGList.HasActiveEntryInfo() then
 			UI.current = "requests"
 		end
+		UI.UpdateEye()
 		UI.ShowPanel(UI.current)
 	end)
 	frame:SetScript("OnHide", function()

@@ -55,6 +55,43 @@ local function Identify(request)
 	request.race = classFile and race or nil
 end
 
+-- The words people use for each role when they ask to join: "inv tank",
+-- "healer here", "dps lfg". Keyed as the group finder keys a player's roles.
+local ROLE_WORDS = {
+	tank = { "tank", "tanks", "tanking" },
+	healer = { "heal", "heals", "healer", "healing", "hlr" },
+	dps = { "dps", "dd", "dmg", "damage" },
+}
+-- The game's own names for the roles, for clients in other languages.
+local ROLE_GLOBALS = { tank = "TANK", healer = "HEALER", dps = "DAMAGER" }
+
+-- Which roles a message offers, as { tank = true, ... }, or nil if it names
+-- none. A guess from the wording: "do you have a healer?" also counts.
+function Requests.RolesIn(message)
+	if type(message) ~= "string" then
+		return nil
+	end
+	local text = message:lower()
+	local said = {}
+	for word in text:gmatch("%a+") do
+		said[word] = true
+	end
+	local roles
+	for key, words in pairs(ROLE_WORDS) do
+		local localName = _G[ROLE_GLOBALS[key]]
+		local found = type(localName) == "string" and localName ~= ""
+			and text:find(localName:lower(), 1, true) ~= nil
+		for _, word in ipairs(words) do
+			found = found or said[word] == true
+		end
+		if found then
+			roles = roles or {}
+			roles[key] = true
+		end
+	end
+	return roles
+end
+
 -- A whisper has arrived. Returns "new" for a first request from that player,
 -- "updated" for another message from someone already on the list, and nil when
 -- the whisper is not a request: the player has no listing up, or it came from
@@ -69,6 +106,8 @@ function Requests.Add(name, guid, message, now)
 	request.guid = guid or request.guid
 	Identify(request)
 	request.message = message or ""
+	-- A later message that names no role does not take back an earlier one.
+	request.roles = Requests.RolesIn(message) or request.roles
 	request.time = now
 	table.insert(list, 1, request)
 	return index and "updated" or "new"
@@ -145,18 +184,25 @@ function Requests.Learn(whoResults)
 end
 
 -- The player has been looked up with a who search, whatever it finds.
-function Requests.MarkAsked(name)
+function Requests.MarkAsked(name, now)
 	local index = IndexOf(name)
 	if index then
-		list[index].asked = true
+		list[index].asked = (list[index].asked or 0) + 1
+		list[index].askedAt = now
 	end
 	return index ~= nil
 end
 
--- The newest request nobody has looked up yet, or nil.
-function Requests.NextToLookUp()
+-- A search the server dropped gets one more go, after this long.
+local RETRY_AFTER, MAX_ASKS = 20, 2
+
+-- The newest request still to be looked up, or nil. Without `now`, only those
+-- never asked about; with it, also one whose only search went unanswered.
+function Requests.NextToLookUp(now)
 	for _, request in ipairs(list) do
-		if not request.who and not request.asked then
+		local asked = request.asked or 0
+		local retry = now and asked < MAX_ASKS and now - (request.askedAt or now) >= RETRY_AFTER
+		if not request.who and (asked == 0 or retry) then
 			return request
 		end
 	end
@@ -165,6 +211,7 @@ end
 
 -- Everything known about a requester, from wherever it is known: a who search
 -- first, then their own listing among these search results, then their GUID.
+-- Roles come from their listing or, failing that, from what their whisper said.
 -- Fields: level, race, class, classFile, area, guild, roles; any may be nil.
 function Requests.Details(request, resultIDs)
 	Identify(request)
@@ -180,7 +227,8 @@ function Requests.Details(request, resultIDs)
 		classFile = who.classFile or request.classFile or listing.classFile,
 		area = known(who.area) or listing.area,
 		guild = known(who.guild),
-		roles = listing.roles,
+		-- Their own listing says for certain; failing that, what they wrote.
+		roles = listing.roles or request.roles,
 	}
 end
 

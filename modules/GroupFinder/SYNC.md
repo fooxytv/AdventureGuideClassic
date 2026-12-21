@@ -4,7 +4,7 @@ This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy o
 LFGModern, which is developed in its own repository and copied in here.
 
 - Upstream: `fooxytv/LFGModern`, branch `role-filter`
-- Imported commit: `a2ef0017299d302e3bf3061d0b77b2a40a58ad46`
+- Imported commit: `32f3c8f0b006eb229cf375a20c207b447f6e4003`
 
 ## Upstream files (copied unchanged; never edit them here)
 

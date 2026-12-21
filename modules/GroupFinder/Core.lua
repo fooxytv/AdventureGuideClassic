@@ -133,15 +133,48 @@ end
 -- Everything in the game that opens the finder goes through these two globals, so
 -- wrapping them is the one place that catches the micro button, the keybind and
 -- the minimap eye. The Who list lives in the same Blizzard window on Forever; a
--- request for that tab is passed through untouched.
+-- request for that tab opens our own Who screen.
 local installed = false
 
-local function WantsBlizzardWindow(tab)
-	if ns.useBlizzardWindow then
+local function WantsBlizzardWindow()
+	return ns.useBlizzardWindow == true
+end
+
+-- Tab 3 is the Who list. The game asks for it by itself whenever who results
+-- arrive for the window, which includes the answer to one of our own lookups of
+-- a requester: that one must not pop anything up. Any other request for it gets
+-- our Who screen. True if the request was dealt with here.
+local WHO_TAB = 3
+
+-- Blizzard's Who list opens its window itself each time who results arrive.
+-- With our own Who screen and our own lookups of requesters, that would pop the
+-- stock window up over ours, so its Who list only listens while the stock
+-- window is the one in use.
+local function SetStockWhoListening(listening)
+	local whoList = LFGWhoListFrame
+	if not whoList then
+		return
+	end
+	if listening then
+		whoList:RegisterEvent("WHO_LIST_UPDATE")
+	else
+		whoList:UnregisterEvent("WHO_LIST_UPDATE")
+	end
+end
+
+local function HandleWhoTab(tab, toggle)
+	if tab ~= WHO_TAB then
+		return false
+	end
+	if ns.UI.IsLookingUp() then
 		return true
 	end
-	-- nil is "whatever was open last"; 1 and 2 are listing and browsing.
-	return tab ~= nil and tab ~= 1 and tab ~= 2
+	if toggle and ns.UI.frame and ns.UI.frame:IsShown() and ns.UI.current == "who" then
+		ns.Close()
+	else
+		ns.Open("who")
+	end
+	return true
 end
 
 local function InstallOpeners()
@@ -154,23 +187,29 @@ local function InstallOpeners()
 	ns.blizzardShow = blizzardShow
 
 	LFGVanilla_ToggleFrame = function(tab)
-		if WantsBlizzardWindow(tab) or not CanOpen() then
+		if WantsBlizzardWindow() or not CanOpen() then
 			return blizzardToggle(tab)
 		end
-		ns.Toggle()
+		if not HandleWhoTab(tab, true) then
+			ns.Toggle()
+		end
 	end
 
 	LFGVanilla_ShowFrame = function(tab)
-		if WantsBlizzardWindow(tab) or not CanOpen() then
+		if WantsBlizzardWindow() or not CanOpen() then
 			return blizzardShow(tab)
 		end
-		ns.Open()
+		if not HandleWhoTab(tab, false) then
+			ns.Open()
+		end
 	end
 
 	-- Once the stock window has been asked for and then closed, go back to ours.
 	LFGParentFrame:HookScript("OnHide", function()
 		ns.useBlizzardWindow = false
+		SetStockWhoListening(false)
 	end)
+	SetStockWhoListening(false)
 end
 
 -- The stock window, for the one thing ours does not have: the Who list.
@@ -181,6 +220,7 @@ function ns.OpenBlizzardWindow()
 	InstallOpeners()
 	ns.Close()
 	ns.useBlizzardWindow = true
+	SetStockWhoListening(true)
 	ns.blizzardShow(1)
 end
 

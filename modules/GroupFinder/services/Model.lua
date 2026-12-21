@@ -502,6 +502,70 @@ function Model.MyGroupCounts()
 	return counts
 end
 
+-- The player's own party, one entry each ({ classFilename, role }), tanks first,
+-- then healers, damage and anyone with no role: what a search result's member
+-- list looks like, for drawing your group the same way. Empty in a raid.
+function Model.MyGroupMembers()
+	local members = {}
+	if IsInRaid() then
+		return members
+	end
+	local order = { TANK = 1, HEALER = 2, DAMAGER = 3 }
+	local units = { "player", "party1", "party2", "party3", "party4" }
+	for index, unit in ipairs(units) do
+		if UnitExists(unit) then
+			local _, classFilename = UnitClass(unit)
+			local role = UnitGroupRolesAssigned(unit)
+			members[#members + 1] = {
+				classFilename = classFilename or "",
+				role = role,
+				rank = (order[role] or 4) * 10 + index,
+			}
+		end
+	end
+	table.sort(members, function(a, b) return a.rank < b.rank end)
+	return members
+end
+
+-- The player listed on their own, in the same shape: one entry for each role
+-- they are listed as able to fill, all in their own class, or a single entry
+-- with no role if they ticked none.
+function Model.MySoloMembers()
+	local _, classFilename = UnitClass("player")
+	local roles = C_LFGListRoles.GetRoles() or {}
+	local members = {}
+	for _, entry in ipairs(Model.ROLES) do
+		if roles[entry.key] == true then
+			members[#members + 1] = { classFilename = classFilename or "", role = entry.role }
+		end
+	end
+	if #members == 0 then
+		members[1] = { classFilename = classFilename or "" }
+	end
+	return members
+end
+
+-- The role to take up on joining or forming a group: the one role the player
+-- ticked when listing on their own, if they are now in a group with no role
+-- set. Nil when they have a role already, or ticked none or several (then
+-- there is no telling which they mean to play).
+function Model.RoleToAssume()
+	if not IsInGroup() or UnitGroupRolesAssigned("player") ~= "NONE" then
+		return nil
+	end
+	local saved = C_LFGListRoles.GetSavedRoles() or {}
+	local only
+	for _, entry in ipairs(Model.ROLES) do
+		if saved[entry.key] == true then
+			if only then
+				return nil
+			end
+			only = entry.role
+		end
+	end
+	return only
+end
+
 ---------------------------------------------------------------------------
 -- Searching
 ---------------------------------------------------------------------------
