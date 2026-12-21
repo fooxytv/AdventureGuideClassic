@@ -348,8 +348,7 @@ local FIND_GROUP_LABEL = "Find group"
 	quarter down. A file path, not an atlas name (CLAUDE.md, "Artwork"). It carries
 	tex coords, so it is never masked -- a masked texture refuses them -- and it does
 	not need to be: the eye is drawn on a transparent ground and the ring covers its
-	edge. FIND_GROUP_COORDS is nil for a plain square icon, which is then inset the
-	way an unmasked portrait is.
+	edge. A plain square fallback icon is inset the way an unmasked portrait is.
 
 	If the eye ever comes up blank, the alternatives, most to least eye-like:
 	  "Interface\\LFGFrame\\BattlenetWorking0"  -- one eye frame, coords nil
@@ -357,7 +356,46 @@ local FIND_GROUP_LABEL = "Find group"
 	  "Interface\\Icons\\INV_Misc_GroupNeedMore"
 ]]
 local FIND_GROUP_ICON = "Interface\\LFGFrame\\LFG-Eye"
-local FIND_GROUP_COORDS = { 0, 0.125, 0, 0.25 }
+
+--[[
+	Size and place, all tunable from one in-game look.
+
+	First cut drew the badge at the reward ring's full 48 with the whole 64pt eye
+	cell at 30. Measured off a screenshot (1.34px per pt: the big pane's 335pt is
+	450px), that was a 55px ring beside a ~90px portrait ring, and the eye itself
+	about 18px. The cell is mostly transparent padding -- the eye fills roughly its
+	middle half -- so 30pt of cell is ~15pt of eye in a hole of ~20pt (the reward
+	ring's hole is ~0.42 of its box, where a masked 30 icon rounds to 21 and fills).
+
+	Now:
+	  portrait ring  94pt box, visible band at radius 29-34 (64pt portrait)
+	  badge          30pt box = 0.625 of 48, ring art scaled with it (48 texels
+	                 drawn ~40px, a plain downscale)
+	  hole           0.42 * 30 = ~12.5pt
+	  eye crop       inset 0.24 of a cell each side -> 0.52 of a cell shown, eye
+	                 0.5 / 0.52 = 96% of the texture
+	  eye texture    14pt -> eye ~13.5pt, just over the hole so the band covers
+	                 its rim; the square's corners (radius 9.9) sit under the band
+	                 (radius 6.25-15)
+	  position       centre (-23, -23) from the portrait ring's centre: radius 32.5
+	                 at 7:30, on the visible band. It covers radius 17.5-47.5 of
+	                 the portrait, never its middle.
+	Small pane: centre at (-1, -57) from the pane's corner, box x -16..14, clear of
+	the text at 70; the quest badge's 48 box is centred (21, -26) from the ring, 44
+	away against the 39 the two radii need. Big pane: box bottom 72 down, above the
+	title at 118.
+]]
+local FIND_GROUP_SIZE = 30            -- badge box, ring art and click area
+local FIND_GROUP_EYE = 14             -- eye texture, sized to the ring's hole
+local FIND_GROUP_HIGHLIGHT = 25       -- hover glow, 40 of 48 scaled
+local FIND_GROUP_CELL_INSET = 0.24    -- fraction of one 64pt cell cropped per side
+local FIND_GROUP_X, FIND_GROUP_Y = -23, -23  -- from the portrait ring's centre
+
+-- The first cell (an eighth across, a quarter down), cropped inward to the eye.
+local FIND_GROUP_COORDS = {
+	FIND_GROUP_CELL_INSET * 0.125, (1 - FIND_GROUP_CELL_INSET) * 0.125,
+	FIND_GROUP_CELL_INSET * 0.25, (1 - FIND_GROUP_CELL_INSET) * 0.25,
+}
 -- Where a client says outright that the eye is missing, this is drawn instead.
 local FIND_GROUP_FALLBACK = "Interface\\Icons\\INV_Misc_GroupLooking"
 -- The round hover glow the minimap buttons use, on every client in the line.
@@ -495,15 +533,15 @@ local function BuildReward(pane)
 end
 
 --[[
-	The Find group icon: the badge's own ring and size, carrying the eye instead of an
-	item. Built once per pane and only shown or hidden after that.
+	The Find group icon: the badge's own ring, scaled down to a corner badge, carrying
+	the eye instead of an item. Built once per pane and only shown or hidden after that.
 ]]
 local function BuildFindGroup(pane)
 	local button = CreateFrame("Button", nil, pane)
-	button:SetSize(REWARD.width, REWARD.height)
+	button:SetSize(FIND_GROUP_SIZE, FIND_GROUP_SIZE)
 	button:EnableMouse(true)
 	button.icon = button:CreateTexture(nil, "ARTWORK")
-	button.icon:SetSize(REWARD_ICON, REWARD_ICON)
+	button.icon:SetSize(FIND_GROUP_EYE, FIND_GROUP_EYE)
 	button.icon:SetPoint("CENTER")
 	local found = button.icon:SetTexture(FIND_GROUP_ICON)
 	local coords = FIND_GROUP_COORDS
@@ -518,13 +556,13 @@ local function BuildFindGroup(pane)
 		button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	end
 	button.ring = button:CreateTexture(nil, "OVERLAY")
-	ApplyPiece(button.ring, REWARD)
+	ApplyPiece(button.ring, REWARD, FIND_GROUP_SIZE)
 	button.ring:SetPoint("CENTER")
 	-- The HIGHLIGHT layer draws only under the cursor; no SetHighlightTexture, which
-	-- may stretch the glow over the whole 48pt box.
+	-- may stretch the glow over the whole box.
 	local highlight = button:CreateTexture(nil, "HIGHLIGHT")
 	highlight:SetTexture(ROUND_HIGHLIGHT)
-	highlight:SetSize(REWARD.width - 8, REWARD.height - 8)
+	highlight:SetSize(FIND_GROUP_HIGHLIGHT, FIND_GROUP_HIGHLIGHT)
 	highlight:SetPoint("CENTER")
 	highlight:SetBlendMode("ADD")
 	button:SetScript("OnClick", FindGroupOnClick)
@@ -628,16 +666,9 @@ local function BuildPane(parent, large)
 		]]
 		pane.reward:SetPoint("CENTER", pane.ring, "BOTTOMRIGHT", -26, 21)
 	end
-	--[[
-		The Find group icon, at the ring's lower left on both panes: the small pane's
-		badge mirrored, then 6 further out, since mirrored exactly the two 48pt boxes
-		would share 6 points. Centres 48 apart, so a card with both shows two rings
-		side by side. On the small pane it overhangs the parchment's left edge as the
-		ring does -- its box ends 29 out, inside the 30 gap to the big pane -- and is
-		well left of the text at 70. On the big pane it hangs on the ring's shoulder,
-		its box ending 84 down, above the title at 118.
-	]]
-	pane.findGroup:SetPoint("CENTER", pane.ring, "BOTTOMLEFT", 20, 21)
+	-- The Find group badge, on the portrait ring's lower-left edge on both panes.
+	-- The arithmetic is with FIND_GROUP_SIZE.
+	pane.findGroup:SetPoint("CENTER", pane.ring, "CENTER", FIND_GROUP_X, FIND_GROUP_Y)
 	return pane
 end
 

@@ -460,7 +460,7 @@ it to be read.
 |---|---|
 | `AGC_Probe()` | what the addon thinks it is running on |
 | `AGC_ProbeEvents()` | which events this client refuses to register (`/agcprobeevents`); raises one real error per restricted event |
-| `AGC_ProbeLFG()` | the group finder as Find group sees it: which LFG frames, tabs, members and `C_LFGList` functions exist, the categories, and the first 15 activities with their ids; opens nothing |
+| `AGC_ProbeLFG("Wailing Caverns")` | the group finder as Find group sees it: which LFG frames, tabs, members and `C_LFGList` functions exist, the two frames' table and function keys, the Group Finder module and addons, the Browse strings, the categories, the first 15 activities, the Dungeons category's first 30, and Find group's match and plan for the named instance (no argument: the one you are in); opens nothing |
 | `AGC_Layer()` | which layer/shard the character is on (`/agc layer`), read off a nearby creature's GUID; no client exposes a layer API |
 | `AGC_PreviewQuests("active")` | draw every quest row in that state (`available`, `active`, `completed`; no argument to clear) |
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |

@@ -412,11 +412,9 @@ _G.GameTooltip = NewWidget("GameTooltip", "GameTooltip")
 	The group finder as Compat.FindGroup expects to find it: Blizzard's Classic
 	"LFGBrowse" UI -- LFGParentFrame with numbered tabs, the second of which shows
 	LFGBrowseFrame -- and C_LFGList with the Classic Search(categoryID, activityIDs).
-	That shape is the documented Classic one, not a recording of any client. Forever
-	is known only to have LFGParentFrame, LFGBrowseFrame, C_LFGList.Search and
-	GetAvailableActivities and to lack ToggleLFGParentFrame, which is one client
-	difference modelled here (__SetClient); the other is Search's argument shape,
-	below. A test takes the rest away a piece at a
+	On Forever (__SetClient's retailShaped) the window is the one AGC_ProbeLFG
+	recorded in game, below; it lacks ToggleLFGParentFrame, and Search takes the
+	mainline argument shape. A test takes the rest away a piece at a
 	time to walk the degradation chain, then calls __ResetLFG to put it back.
 
 	AGC_TEST_LFG records what was done: each search as { categoryID, ids }, which
@@ -427,43 +425,82 @@ _G.AGC_TEST_LFG = {}
 _G.AGC_TEST_IN_COMBAT = false
 _G.InCombatLockdown = function() return _G.AGC_TEST_IN_COMBAT == true end
 
+--[[
+	Wailing Caverns twice, as a zone (category 116, "Quests & Zones", where Forever
+	keeps its zones) listed first and as the dungeon: the instance must find the
+	dungeon. The zone entry is made up; the categories are Forever's, from
+	AGC_ProbeLFG.
+]]
 local LFG_ACTIVITIES = {
 	[1] = { fullName = "The Deadmines", shortName = "Deadmines", categoryID = 2 },
 	[2] = { fullName = "Hellfire Ramparts (Normal)", categoryID = 2 },
 	[3] = { fullName = "Hellfire Ramparts (Heroic)", categoryID = 2 },
 	[4] = { fullName = "Molten Core", shortName = "MC", categoryID = 114 },
+	[5] = { fullName = "Wailing Caverns", shortName = "Wailing Caverns", categoryID = 116 },
+	[6] = { fullName = "Wailing Caverns", shortName = "Wailing Caverns", categoryID = 2 },
 }
 
+--[[
+	Two shapes of window. retailShaped is Forever as AGC_ProbeLFG recorded it on the
+	real client (16001), stock UI: tabs "Create Listing" and "Group Browser",
+	numTabs 2 although a third global, "Who List", exists; a Tabs array (its contents
+	were not printed, so it holds all three here, the harder case); selectedTab 1
+	while closed; and LFGBrowseFrame answering IsShown() true while the window is
+	hidden, because a child keeps its own shown flag. BROWSE = "Browse" is assumed
+	(a long-standing global string; the probe now prints it) and is what made an
+	exact-label match miss "Group Browser". The other shape is the documented
+	Classic one, not a recording: "Listing" and "Browse", no Tabs array, no label
+	globals.
+
+	Opening the window shows its selected tab, the FrameXML convention; hiding it
+	leaves the children's flags alone, as the real client does. IsVisible is shown
+	and parent shown, as in the game.
+]]
 function _G.__ResetLFG(retailShaped)
 	local record = { searches = {}, opener = nil, chatText = nil, sent = 0, tabClicks = 0 }
-	_G.LFG_LIST_BROWSE, _G.BROWSE, _G.LFG_BROWSE = nil, nil, nil
+	_G.LFG_LIST_BROWSE, _G.LFG_BROWSE = nil, nil
+	_G.BROWSE = retailShaped and "Browse" or nil
 	_G.AGC_TEST_LFG = record
 
 	local parent = NewWidget("Frame", "LFGParentFrame")
 	local listing = NewWidget("Frame", "LFGListingFrame", parent)
 	local browse = NewWidget("Frame", "LFGBrowseFrame", parent)
+	local function visible(self)
+		return self.__shown == true and parent.__shown == true
+	end
+	listing.IsVisible, browse.IsVisible = visible, visible
 	local function showTab(index)
 		listing.__shown = index == 1
 		browse.__shown = index == 2
 	end
 	parent.numTabs = 2
-	for index = 1, 2 do
+	parent.selectedTab = 1
+	local labels = retailShaped and { "Create Listing", "Group Browser", "Who List" }
+		or { "Listing", "Browse", "Who List" }
+	local tabs = {}
+	for index = 1, 3 do
 		local tab = NewWidget("Button", "LFGParentFrameTab" .. index, parent)
-		tab.__text = index == 1 and "Listing" or "Browse"
+		tab.__text = labels[index]
 		tab.GetText = function(self) return self.__text end
 		tab.Click = function()
 			record.tabClicks = record.tabClicks + 1
-			if parent.__shown then showTab(index) end
+			if parent.__shown then
+				parent.selectedTab = index
+				showTab(index)
+			end
 		end
+		tabs[index] = tab
 	end
-	-- Opens on its first tab, the listing, so reaching Browse takes a tab click.
+	if retailShaped then
+		parent.Tabs = tabs
+		browse.__shown = true
+	end
 	parent.Show = function(self)
 		self.__shown = true
-		showTab(1)
+		showTab(self.selectedTab)
 	end
 	parent.Hide = function(self)
 		self.__shown = false
-		showTab(0)
 	end
 
 	if retailShaped then
@@ -480,7 +517,7 @@ function _G.__ResetLFG(retailShaped)
 	end
 
 	_G.C_LFGList = {
-		GetAvailableCategories = function() return { 2, 114 } end,
+		GetAvailableCategories = function() return { 2, 114, 116 } end,
 		GetAvailableActivities = function(categoryID)
 			local ids = {}
 			for id, info in pairs(LFG_ACTIVITIES) do
