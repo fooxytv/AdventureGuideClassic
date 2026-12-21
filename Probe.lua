@@ -523,17 +523,101 @@ SlashCmdList["AGCPROBEEVENTS"] = function(msg)
 end
 
 --[[
-	The group finder, /run AGC_ProbeLFG().
+	The group finder, /run AGC_ProbeLFG() or AGC_ProbeLFG("Wailing Caverns").
 
-	Compat.FindGroup is built on the documented Classic "LFGBrowse" UI, and on Forever
-	only four of its pieces are confirmed. This prints every frame, function and
-	member that code reads, then the categories and the first activities with their
-	ids, so one paste settles which of its assumptions hold. Raw reads, as for the
-	rest of this file; nothing is opened, searched or clicked.
+	Compat.FindGroup is built on the documented Classic "LFGBrowse" UI; its comment
+	says what an earlier paste of this settled on Forever. This prints every frame,
+	function and member that code reads; the two frames' own table and function
+	keys (where a list refresh would live); the Group Finder module and addons and
+	the Browse strings; the categories, the first activities and the Dungeons
+	category's; and Find group's match and plan for the instance named, or the one
+	you are in. Raw reads, as for the rest of this file; nothing is opened, searched
+	or clicked.
 ]]
 local LFG_SAMPLE = 15
+local LFG_MEMBER_CAP = 60
+local LFG_DUNGEON_SAMPLE = 30
+-- Forever's Dungeons category, as an earlier AGC_ProbeLFG printed it.
+local LFG_DUNGEONS = 2
 
-local function ProbeLFG()
+-- Items several to a line, indented, so a long list stays a short paste.
+local function Rows(items, perLine)
+	for first = 1, #items, perLine do
+		print("    " .. table.concat(items, "  ", first, math.min(first + perLine - 1, #items)))
+	end
+end
+
+--[[
+	A frame's own keys that hold a table or a function, sorted, each with f or t: its
+	child frames and the members Blizzard hung on it, which is where a refresh call
+	would be. Methods from the widget metatable are not keys and do not show.
+]]
+local function ProbeFrameMembers(label, frame)
+	if type(frame) ~= "table" then return end
+	local keys = { }
+	for key, value in pairs(frame) do
+		local kind = type(value)
+		if type(key) == "string" and (kind == "table" or kind == "function") then
+			keys[#keys + 1] = key .. (kind == "function" and "(f)" or "(t)")
+		end
+	end
+	table.sort(keys)
+	Line(label .. " members", #keys .. (#keys > LFG_MEMBER_CAP
+		and (", first " .. LFG_MEMBER_CAP) or ""))
+	for index = #keys, LFG_MEMBER_CAP + 1, -1 do keys[index] = nil end
+	Rows(keys, 6)
+end
+
+-- The Dungeons category's activities: how many, and the first ones as "id name".
+local function ProbeLFGDungeons(api)
+	if type(api.GetAvailableActivities) ~= "function" then return end
+	local ok, ids = Try(api.GetAvailableActivities, LFG_DUNGEONS)
+	if not ok or type(ids) ~= "table" then
+		Line("dungeon activities", "error: " .. tostring(ids))
+		return
+	end
+	Line("dungeon activities (category " .. LFG_DUNGEONS .. ")", #ids)
+	local items = { }
+	for index = 1, math.min(#ids, LFG_DUNGEON_SAMPLE) do
+		local name
+		if type(api.GetActivityInfoTable) == "function" then
+			local gotInfo, info = Try(api.GetActivityInfoTable, ids[index])
+			name = gotInfo and type(info) == "table" and info.fullName or nil
+		end
+		items[#items + 1] = tostring(ids[index]) .. " " .. tostring(name)
+	end
+	Rows(items, 5)
+end
+
+-- The Group Finder module and the addons it may come as, and the Browse strings.
+local function ProbeGroupFinderAddons()
+	local module = _G.AdventureGuideClassic_GroupFinder
+	Line("AdventureGuideClassic_GroupFinder", type(module) == "table"
+		and ("present, apiVersion " .. tostring(module.apiVersion)) or Presence(module))
+	local addons = _G.C_AddOns
+	local info = type(addons) == "table" and addons.GetAddOnInfo or _G.GetAddOnInfo
+	local loaded = type(addons) == "table" and addons.IsAddOnLoaded or _G.IsAddOnLoaded
+	for _, name in ipairs({ "AdventureGuideClassic_GroupFinder", "LFGModern" }) do
+		local text = "no GetAddOnInfo"
+		if type(info) == "function" then
+			-- ok, then name, title, notes, loadable, reason; or false and the error.
+			local got = { Try(info, name) }
+			text = got[1] and ("title %s, loadable %s, reason %s"):format(tostring(got[3]),
+				tostring(got[5]), tostring(got[6])) or ("error: " .. tostring(got[2]))
+		end
+		if type(loaded) == "function" then
+			local ok, isLoaded = Try(loaded, name)
+			text = text .. ", loaded " .. (ok and tostring(isLoaded) or "error")
+		end
+		Line("addon " .. name, text)
+	end
+	for _, name in ipairs({ "LFG_LIST_BROWSE", "BROWSE", "LFG_BROWSE" }) do
+		local value = _G[name]
+		Line(name, type(value) == "string" and ("\"" .. value .. "\"") or Presence(value))
+	end
+end
+
+local function ProbeLFG(instanceName)
 	Header("Looking For Group")
 	local parent, browse, api = _G.LFGParentFrame, _G.LFGBrowseFrame, _G.C_LFGList
 	Line("LFGParentFrame", Presence(parent))
@@ -573,6 +657,9 @@ local function ProbeLFG()
 			"PanelTemplates_SetTab" }) do
 		Line(name, Presence(_G[name]))
 	end
+	ProbeFrameMembers("LFGParentFrame", parent)
+	ProbeFrameMembers("LFGBrowseFrame", browse)
+	ProbeGroupFinderAddons()
 
 	Line("C_LFGList", Presence(api))
 	if type(api) ~= "table" then return end
@@ -614,12 +701,24 @@ local function ProbeLFG()
 		print(("    %s  %s (%s) category %s"):format(tostring(row.id), tostring(row.fullName),
 			tostring(row.shortName), tostring(row.categoryID)))
 	end
-	-- What FindGroup would do for the dungeon you are standing in, as a worked example.
-	local here = GetInstanceInfo and GetInstanceInfo() or nil
-	if here then
-		local how, ids = Compat.PlanFindGroup(here)
-		Line("Find group for " .. tostring(here), tostring(how)
-			.. (ids and (" " .. table.concat(ids, "+")) or ""))
+	ProbeLFGDungeons(api)
+
+	-- What FindGroup would do for the instance named, or else the one you are in.
+	local name = instanceName
+	if type(name) ~= "string" or name == "" then
+		name = GetInstanceInfo and GetInstanceInfo() or nil
+	end
+	if name then
+		local names = { }
+		for _, row in ipairs(activities) do names[row.id] = row.fullName end
+		local ids, categoryID, kind = Compat.MatchLFGInstance(name)
+		local matched = { }
+		for _, id in ipairs(ids) do matched[#matched + 1] = id .. " " .. tostring(names[id]) end
+		Line("Find group match for " .. name, ("%s, category %s: %s"):format(tostring(kind),
+			tostring(categoryID), #matched > 0 and table.concat(matched, ", ") or "none"))
+		local how, planIDs, planCategory = Compat.PlanFindGroup(name)
+		Line("Find group plan", tostring(how) .. (planIDs and (" " .. table.concat(planIDs, "+")
+			.. " @" .. tostring(planCategory)) or ""))
 	end
 end
 

@@ -650,26 +650,38 @@ end
 	C_LFGList.GetAvailableActivities and GetActivityInfoTable (fullName, shortName,
 	categoryID). That much is the documented Classic API.
 
-	Confirmed in game on Forever (16001): LFGParentFrame and LFGBrowseFrame are
-	tables, ToggleLFGParentFrame is nil, and C_LFGList.Search and
-	GetAvailableActivities are functions. Nothing else.
+	Known from AGC_ProbeLFG in game on Forever (16001), stock UI:
+	- ToggleLFGParentFrame is nil; ShowUIPanel and PanelTemplates_SetTab exist,
+	  LFGParentFrame_SelectTab does not.
+	- LFGParentFrame has numTabs 2, a Tabs array and selectedTab (1 while closed).
+	  Its tabs read "Create Listing" and "Group Browser"; a third global,
+	  LFGParentFrameTab3 "Who List", exists beyond numTabs. Each has Click.
+	- LFGBrowseFrame:IsShown() is true while the window is closed: a child keeps its
+	  own flag. Only IsVisible says it is on screen.
+	- LFGBrowseFrame has RefreshButton, UpdateResultList and ScrollBox and no
+	  CategoryDropDown, ActivityDropDown, SearchButton or DoSearch; the global
+	  LFGBrowse_DoSearch exists.
+	- C_LFGList has Search, GetAvailableCategories, GetAvailableActivities,
+	  GetActivityInfoTable, GetLfgCategoryInfo and GetSearchResults, not
+	  GetCategoryInfo. Categories 2 Dungeons, 114 Raids, 116 Quests & Zones,
+	  118 Battlegrounds, 120 Custom; zones are activities in 116.
+	- Clicking Find group for Wailing Caverns opened the window on Create Listing
+	  and searched nothing: no tab matched the Browse globals exactly, so none was
+	  clicked. FindBrowseTab below now finds "Group Browser".
 
-	Assumed, on every client, and each one a reason the chain below steps down rather
-	than fails:
-	- one of LFGParentFrame's tabs (its Tabs array, or LFGParentFrameTab1 to numTabs,
-	  the FrameXML convention) is labelled with the client's Browse string and shows
-	  LFGBrowseFrame when clicked; only that one tab is ever clicked, and none if it
-	  cannot be told from the others;
-	- GetActivityInfoTable exists on Forever with those field names, and
-	  GetAvailableActivities() with no category lists every activity;
+	Still assumed, each one a reason the chain below steps down rather than fails:
+	- clicking the Browse tab shows LFGBrowseFrame;
 	- Search's arguments: see LFGSearch below. A shape the client rejects is an
 	  ordinary Lua error, caught, and the window is left open unfiltered;
-	- the browse list shows the results of a search it did not start itself, because
-	  it listens for the results arriving rather than for its own button.
-	Its category and activity dropdowns are not touched: setting their selection
-	would mean writing fields on Blizzard's frame, which taints it, and their API is
-	the least certain part of all this. So they may still read what they did while
-	the list shows our search. /run AGC_ProbeLFG() prints what a client really has.
+	- open question: whether the browse list redraws for a search it did not start.
+	  UpdateResultList and LFGBrowse_DoSearch exist, but their arguments, and whether
+	  the frame refreshes on the search-results event by itself, are not known, so
+	  neither is called from our click: calling Blizzard's frame code on a guess
+	  taints it. AGC_ProbeLFG now lists the frame's members to settle this.
+	The Classic Era and TBC shapes are the documented ones, not recordings.
+	The frame has no category or activity dropdowns on Forever, so there is nothing
+	there to set; on any client they would not be touched, since writing fields on
+	Blizzard's frame taints it. /run AGC_ProbeLFG() prints what a client really has.
 
 	Ahead of all of it, the Group Finder module (the "Adventure Guide: Group Finder"
 	addon shipped alongside, Forever only, possibly disabled): when its global
@@ -709,7 +721,7 @@ end
 --[[
 	Where our name for an instance is not the group finder's, keyed by our name as
 	normalised above. From Blizzard's own names on the Classic line; not checked
-	against Forever's list, which AGC_ProbeLFG prints.
+	against Forever's list, which AGC_ProbeLFG prints (its Dungeons category).
 ]]
 local LFG_ALIASES = {
 	["stormwind stockade"] = { "The Stockade" },
@@ -723,27 +735,39 @@ local LFG_ALIASES = {
 }
 
 --[[
+	The group finder's categories for instances, by our kind of instance. The ids are
+	Forever's, as AGC_ProbeLFG printed them in game (2 Dungeons, 114 Raids, 116
+	Quests & Zones, 118 Battlegrounds, 120 Custom), and are the same numbers the
+	Classic line's LFG tool is documented with. Zones are activities too, in 116, so
+	a dungeon's name can also be a zone's.
+]]
+local LFG_INSTANCE_CATEGORIES = {
+	dungeon = { [2] = true },
+	raid = { [114] = true },
+	any = { [2] = true, [114] = true },
+}
+
+--[[
 	The activities that are this instance, from a list of
-	{ id, fullName, shortName, categoryID }: ids, categoryID.
+	{ id, fullName, shortName, categoryID }: ids, categoryID. kind is "dungeon",
+	"raid" or nil for not known.
 
 	A match is either name, normalised, equal to ours or an alias of ours, so normal
 	and heroic come back together. Failing any, an activity whose full name starts
 	with ours as whole words: the wings, "Dire Maul - East" for Dire Maul. The prefix
 	is only a fallback so that Karazhan does not pull in Karazhan Crypts. Search takes
-	one category, so the ids are those in the first match's category. Empty and nil
-	for no match. Pure.
+	one category, so the ids are those in the first match's category. Only the
+	instance categories above are looked in first -- the kind's, or both where the
+	kind is not known -- and every category only when they have no match. Empty and
+	nil for no match. Pure.
 ]]
-function Compat.MatchLFGActivities(instanceName, activities)
-	local wanted = NormalizeActivityName(instanceName)
-	if not wanted or type(activities) ~= "table" then return { }, nil end
-	local names = { [wanted] = true }
-	for _, alias in ipairs(LFG_ALIASES[wanted] or { }) do
-		names[NormalizeActivityName(alias)] = true
-	end
 
+-- The matching itself, among activities in these categories (a set; nil for any).
+local function MatchIn(names, activities, categories)
 	local exact, prefixed = { }, { }
 	for _, activity in ipairs(activities) do
-		if type(activity) == "table" and activity.id ~= nil then
+		if type(activity) == "table" and activity.id ~= nil
+				and (categories == nil or categories[activity.categoryID]) then
 			local full = NormalizeActivityName(activity.fullName)
 			local short = NormalizeActivityName(activity.shortName)
 			if (full and names[full]) or (short and names[short]) then
@@ -769,10 +793,25 @@ function Compat.MatchLFGActivities(instanceName, activities)
 	return ids, categoryID
 end
 
+function Compat.MatchLFGActivities(instanceName, activities, kind)
+	local wanted = NormalizeActivityName(instanceName)
+	if not wanted or type(activities) ~= "table" then return { }, nil end
+	local names = { [wanted] = true }
+	for _, alias in ipairs(LFG_ALIASES[wanted] or { }) do
+		names[NormalizeActivityName(alias)] = true
+	end
+	local ids, categoryID = MatchIn(names, activities, LFG_INSTANCE_CATEGORIES[kind]
+		or LFG_INSTANCE_CATEGORIES.any)
+	if #ids == 0 then ids, categoryID = MatchIn(names, activities, nil) end
+	return ids, categoryID
+end
+
 --[[
 	The client's activities as { id, fullName, shortName, categoryID }, or nil without
 	the API. Every activity at once where GetAvailableActivities() answers with no
-	category, else category by category. Read fresh each time: it is only read on a
+	category, else category by category (on Forever, by either path, 80 activities,
+	zones among them).
+	Read fresh each time: it is only read on a
 	hover or a click. The pcalls are for a call this client shapes differently -- an
 	ordinary error -- not for anything forbidden.
 ]]
@@ -812,6 +851,33 @@ local function FindGroupName(instance)
 	if type(name) ~= "string" or name == "" then return nil end
 	return name
 end
+
+--[[
+	"dungeon", "raid" or nil, by which of our lists has an instance of this name.
+	Instance tables carry no kind of their own. InstanceService loads after this
+	file, so it is read at the call, through the facade; nil until it exists.
+]]
+local function FindGroupKind(name)
+	local service = InstanceService
+	if type(service) ~= "table" or type(service.ResolveInstance) ~= "function" then
+		return nil
+	end
+	local found, isRaid = service.ResolveInstance(name)
+	if not found then return nil end
+	return isRaid and "raid" or "dungeon"
+end
+
+--[[
+	MatchLFGActivities on the client's own list, for an instance name, as Find group
+	matches it: ids, categoryID, and the kind it looked for. Public for AGC_ProbeLFG.
+]]
+function Compat.MatchLFGInstance(name)
+	local kind = FindGroupKind(name)
+	local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities(), kind)
+	return ids, categoryID, kind
+end
+
+local MatchInstance = Compat.MatchLFGInstance
 
 -- The window can be opened: the frame, and Blizzard's toggle or the panel manager.
 local function CanOpenLFGWindow()
@@ -905,7 +971,7 @@ end
 local function PlanStockFindGroup(name)
 	if CanOpenLFGWindow() then
 		if CanSearchLFG() then
-			local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+			local ids, categoryID = MatchInstance(name)
 			if #ids > 0 and categoryID ~= nil then return "search", ids, categoryID end
 		end
 		return "window"
@@ -928,60 +994,93 @@ function Compat.PlanFindGroup(instance)
 	local name = FindGroupName(instance)
 	if not name then return nil end
 	if GroupFinderModule() then
-		local ids, categoryID = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+		local ids, categoryID = MatchInstance(name)
 		return "module", ids, categoryID
 	end
 	return PlanStockFindGroup(name)
 end
 
 --[[
-	The client's own word for Browse, from whichever of these global strings exists;
-	read through _G so a missing one is nil, not a lint error. Which, if any, the group
-	finder's tab uses is not known, hence the list.
+	Global strings that may hold the client's word for Browse; read through _G so a
+	missing one is nil, not a lint error. Which, if any, the tab uses is not known:
+	on Forever the tab reads "Group Browser", which none of them is likely to be.
 ]]
 local BROWSE_LABEL_GLOBALS = { "LFG_LIST_BROWSE", "BROWSE", "LFG_BROWSE" }
 
-local function IsBrowseLabel(text)
-	if type(text) ~= "string" then return false end
-	local known = false
-	for _, name in ipairs(BROWSE_LABEL_GLOBALS) do
-		local label = _G[name]
-		if type(label) == "string" and label ~= "" then
-			known = true
-			if text == label then return true end
+-- The one tab in the list that passes, or nil for none or several.
+local function OnlyTab(tabs, passes)
+	local found
+	for index, tab in ipairs(tabs) do
+		if passes(tab.text) then
+			if found then return nil end
+			found = index
 		end
 	end
-	-- No global to compare with: the English label.
-	return not known and text:lower():find("browse", 1, true) ~= nil
+	return found
+end
+
+--[[
+	The window's Browse tab: its index and button, or nil. Only tabs 1 to numTabs
+	count: Forever has numTabs 2 and a third global, LFGParentFrameTab3 "Who List",
+	which is not one of them. Its text matched exactly against a defined Browse
+	global first; failing that, the tab whose text has "brows" in it, any case, which
+	covers "Browse" and Forever's "Group Browser". None, or more than one, is nil.
+]]
+local function FindBrowseTab(parent)
+	local list = type(parent.Tabs) == "table" and parent.Tabs or nil
+	local count = tonumber(parent.numTabs) or (list and #list) or 0
+	local tabs = { }
+	for index = 1, count do
+		local tab = (list and list[index]) or _G["LFGParentFrameTab" .. index]
+		local text = type(tab) == "table" and type(tab.Click) == "function"
+			and type(tab.GetText) == "function" and tab:GetText()
+		tabs[index] = { tab = tab, text = type(text) == "string" and text or nil }
+	end
+
+	local labels = { }
+	for _, name in ipairs(BROWSE_LABEL_GLOBALS) do
+		local label = _G[name]
+		if type(label) == "string" and label ~= "" then labels[label] = true end
+	end
+	local index = OnlyTab(tabs, function(text) return text ~= nil and labels[text] == true end)
+		or OnlyTab(tabs, function(text)
+			return text ~= nil and text:lower():find("brows", 1, true) ~= nil
+		end)
+	if not index then return nil end
+	return index, tabs[index].tab
+end
+
+--[[
+	The Browse frame is on screen: IsVisible, which needs its parent shown too. On
+	Forever LFGBrowseFrame:IsShown() is true while the window is closed, since a child
+	keeps its own flag, so IsShown alone says nothing.
+]]
+local function BrowseVisible(parent, browse)
+	if type(browse.IsVisible) == "function" then return browse:IsVisible() == true end
+	return parent:IsShown() == true and browse:IsShown() == true
 end
 
 --[[
 	Brings LFGBrowseFrame up inside the open window. Nothing is done if it is already
-	showing. Otherwise at most one tab is clicked, the one whose text is the Browse
-	label; each programmatic click runs Blizzard's handlers from addon code and can
-	taint the frame, so there is no trying tabs in turn. A tab that cannot be told
-	from the rest is left alone and the window stays as it opened.
+	on screen and, where the window keeps a selectedTab (Forever does), the selected
+	tab is Browse's: a Browse frame whose flag was left set does not count while
+	another tab is selected. Otherwise at most one tab is clicked, the one
+	FindBrowseTab names; each programmatic click runs Blizzard's handlers from addon
+	code and can taint the frame, so there is no trying tabs in turn. With no tab
+	identified, nothing is clicked and the window stays as it opened.
 ]]
 local function ShowLFGBrowseTab(parent)
 	local browse = _G.LFGBrowseFrame
 	if type(browse) ~= "table" or type(browse.IsShown) ~= "function" then return false end
-	if browse:IsShown() then return true end
-	local tabs = { }
-	if type(parent.Tabs) == "table" then
-		for _, tab in ipairs(parent.Tabs) do tabs[#tabs + 1] = tab end
-	else
-		for index = 1, tonumber(parent.numTabs) or 0 do
-			tabs[#tabs + 1] = _G["LFGParentFrameTab" .. index]
-		end
+	local index, tab = FindBrowseTab(parent)
+	local selected = tonumber(parent.selectedTab)
+	if BrowseVisible(parent, browse)
+			and (selected == nil or index == nil or selected == index) then
+		return true
 	end
-	for _, tab in ipairs(tabs) do
-		if type(tab) == "table" and type(tab.Click) == "function"
-				and type(tab.GetText) == "function" and IsBrowseLabel(tab:GetText()) then
-			tab:Click()
-			return browse:IsShown()
-		end
-	end
-	return false
+	if not tab then return false end
+	tab:Click()
+	return BrowseVisible(parent, browse)
 end
 
 --[[
@@ -997,7 +1096,7 @@ function Compat.FindGroup(instance)
 
 	local module = GroupFinderModule()
 	if module then
-		local matched, matchedCategory = Compat.MatchLFGActivities(name, Compat.GetLFGActivities())
+		local matched, matchedCategory = MatchInstance(name)
 		if #matched == 0 or matchedCategory == nil then
 			matched, matchedCategory = nil, nil
 		end

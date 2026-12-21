@@ -4427,16 +4427,25 @@ PROBE = """
             { id = 12, fullName = "Lower Blackrock Spire", categoryID = 2 },
             { id = 13, fullName = "Upper Blackrock Spire", categoryID = 114 },
             { id = 14, fullName = "Tempest Keep", shortName = "The Eye", categoryID = 114 },
+            -- Forever's zones are activities too, in category 116.
+            { id = 15, fullName = "Wailing Caverns", categoryID = 116 },
+            { id = 16, fullName = "Wailing Caverns", categoryID = 2 },
+            { id = 17, fullName = "Hillsbrad Foothills", categoryID = 116 },
         }
         local results = {}
-        for _, name in ipairs({
+        -- "name|kind" passes the instance's kind, dungeon or raid.
+        for _, query in ipairs({
             "Deadmines", "The Deadmines", "hellfire ramparts", "Dire Maul",
             "Stormwind Stockade", "The Temple of Atal'hakkar", "Karazhan",
             "Karazhan Crypts", "Magister's Terrace", "Molten Core", "Blackrock Spire",
-            "The Eye", "Gnomeregan",
+            "The Eye", "Gnomeregan", "Wailing Caverns", "Wailing Caverns|dungeon",
+            "Karazhan|raid", "Karazhan Crypts|raid", "Molten Core|dungeon",
+            "Hillsbrad Foothills|dungeon",
         }) do
-            local ids, categoryID = Compat.MatchLFGActivities(name, activities)
-            results[#results + 1] = name .. "=" .. table.concat(ids, "+") .. "@"
+            local name, kind = query:match("^([^|]+)|?(.*)$")
+            local ids, categoryID = Compat.MatchLFGActivities(name, activities,
+                kind ~= "" and kind or nil)
+            results[#results + 1] = query .. "=" .. table.concat(ids, "+") .. "@"
                 .. tostring(categoryID)
         end
         local okNil, none = pcall(Compat.MatchLFGActivities, "Deadmines", nil)
@@ -4451,7 +4460,11 @@ PROBE = """
         button's tooltip would promise (Compat.PlanFindGroup) and what was done is the
         search made, Browse showing, which opener ran and the chat edit box's text.
 
-        A filtered search; a pair of difficulties; no match, no activity info, a
+        A filtered search; the Browse tab found by "Group Browser" (Forever's label,
+        beside a BROWSE global that differs), not when two tabs could be it, and not
+        among tab globals beyond numTabs; a Browse frame whose flag is set while
+        another tab is selected still gets its tab clicked; a dungeon that shares a
+        zone's name searches the dungeon; a pair of difficulties; no match, no activity info, a
         Search that rejects its arguments and no Search at all each leave the window
         open on Browse unfiltered; no Browse tab leaves just the window; no window is
         a line in chat; combat refuses outright; without ChatFrame_OpenChat the edit
@@ -4474,8 +4487,10 @@ PROBE = """
                 did[#did + 1] = tostring(search.categoryID) .. "/"
                     .. table.concat(search.ids or {}, "+")
             end
+            -- Visible, not IsShown: on Forever the Browse frame reports shown while
+            -- the window is closed.
             local browse = _G.LFGBrowseFrame
-            if browse and browse:IsShown() then did[#did + 1] = "browse" end
+            if browse and browse:IsVisible() then did[#did + 1] = "browse" end
             if lfg.opener then did[#did + 1] = lfg.opener end
             if lfg.chatText then
                 did[#did + 1] = "chat=" .. lfg.chatText .. "/" .. tostring(lfg.chatVia)
@@ -4500,6 +4515,29 @@ PROBE = """
             _G.LFG_LIST_BROWSE = "Durchsuchen"
             _G.LFGParentFrameTab2.__text = "Durchsuchen"
         end)
+        -- Forever's label, with a BROWSE global that says something else.
+        step("groupbrowser", deadmines, function()
+            _G.BROWSE = "Browse"
+            _G.LFGParentFrameTab2.__text = "Group Browser"
+        end)
+        -- Two tabs that could be Browse: neither is clicked.
+        step("twobrowse", deadmines, function()
+            _G.LFGParentFrameTab1.__text = "Browse Listings"
+            _G.LFGParentFrameTab2.__text = "Group Browser"
+        end)
+        -- A tab global beyond numTabs is not one of the window's tabs.
+        step("beyondtabs", deadmines, function()
+            _G.LFGParentFrameTab3.__text = "Browse"
+        end)
+        -- The Browse frame's own flag left set while the window opens on another
+        -- tab: still not on Browse, so its tab is clicked.
+        step("staleflag", deadmines, function()
+            local parent = _G.LFGParentFrame
+            _G.LFGBrowseFrame.__shown = true
+            parent.Show = function(self) self.__shown = true end
+        end)
+        -- A dungeon that is also a zone's name: the dungeon's category, not the zone's.
+        step("dungeonnotzone", { name = "Wailing Caverns" })
         step("pair", { name = "Hellfire Ramparts" })
         step("nomatch", { name = "Gnomeregan" })
         _G.C_LFGList.GetActivityInfoTable = nil
@@ -4630,6 +4668,23 @@ PROBE = """
             has("114") and "categories" or "nocategories",
             has("1", "The Deadmines", "Deadmines") and "activity" or "noactivity",
         }, ",")
+        -- With an instance named: the frames' members, the module and addons, the
+        -- Browse strings, the Dungeons category, and the match and plan for it.
+        lines = {}
+        local okNamed = pcall(_G.AGC_ProbeLFG, "Wailing Caverns")
+        local named = table.concat({
+            okNamed and "ok" or "error",
+            (has("LFGBrowseFrame members:") and has("IsVisible(f)")) and "members" or "nomembers",
+            has("AdventureGuideClassic_GroupFinder:", "absent") and "module" or "nomodule",
+            has("addon LFGModern:", "loadable true") and "addons" or "noaddons",
+            has("LFG_BROWSE:", "absent") and "strings" or "nostrings",
+            has("dungeon activities (category 2):", "4") and "dungeons" or "nodungeons",
+            has("6 Wailing Caverns", "1 The Deadmines") and "dungeonrows" or "nodungeonrows",
+            has("match for Wailing Caverns:", "dungeon, category 2: 6 Wailing Caverns")
+                and "match" or "nomatch",
+            has("Find group plan:", "search 6 @2") and "plan" or "noplan",
+        }, ",")
+        withLines = withLines .. "|" .. named
         lines = {}
         _G.C_LFGList, _G.LFGParentFrame, _G.LFGBrowseFrame = nil, nil, nil
         local okWithout = pcall(_G.AGC_ProbeLFG)
@@ -5791,7 +5846,13 @@ LFG_MATCH = ";".join((
     "Dire Maul=4+5@2", "Stormwind Stockade=6@2", "The Temple of Atal'hakkar=7@2",
     "Karazhan=8@114", "Karazhan Crypts=9@2", "Magister's Terrace=10@2",
     "Molten Core=11@114", "Blackrock Spire=12@2", "The Eye=14@114",
-    "Gnomeregan=@nil", "nolist",
+    "Gnomeregan=@nil",
+    # The dungeons and raids categories first, by the instance's kind where it is
+    # known, both where it is not; any category only when they have nothing.
+    "Wailing Caverns=16@2", "Wailing Caverns|dungeon=16@2", "Karazhan|raid=8@114",
+    "Karazhan Crypts|raid=9@2", "Molten Core|dungeon=11@114",
+    "Hillsbrad Foothills|dungeon=17@116",
+    "nolist",
 ))
 
 
@@ -5803,6 +5864,11 @@ def _lfg_steps(opener):
         "onbrowse=search/search:2/1,browse,tabs=0",
         f"unlabelled=window/search:{opener},tabs=0",
         f"localised=search/search:2/1,browse,{opener},tabs=1",
+        f"groupbrowser=search/search:2/1,browse,{opener},tabs=1",
+        f"twobrowse=window/search:{opener},tabs=0",
+        f"beyondtabs=search/search:2/1,browse,{opener},tabs=1",
+        f"staleflag=search/search:2/1,browse,{opener},tabs=1",
+        f"dungeonnotzone=search/search:2/6,browse,{opener},tabs=1",
         f"pair=search/search:2/2+3,browse,{opener},tabs=1",
         f"nomatch=window/window:browse,{opener},tabs=1",
         f"noinfo=window/window:browse,{opener},tabs=1",
@@ -5842,7 +5908,8 @@ def _lfg_expected(opener):
         "lfgCanFindGroup": 1,
         "lfgModule": LFG_MODULE_STEPS,
         "lfgModuleCanFindGroup": "1/0",
-        "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|ok,absent",
+        "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|"
+                    "ok,members,module,addons,strings,dungeons,dungeonrows,match,plan|ok,absent",
         # Wishlist and unsaved lockout only, and nothing where no finder exists.
         "findGroupIcon": "11000000/agrees|00000000/agrees",
     }
