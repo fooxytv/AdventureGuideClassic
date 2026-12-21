@@ -3,6 +3,7 @@
 ## Notes: Gives the Looking For Group window the layout of retail's Premade Groups.
 ## Version: 0.1.0
 ## Author: FooxyTV
+## IconAtlas: groupfinder-eye-frame
 ## X-TocFlavor: camelot
 ## DefaultState: enabled
 ## SavedVariables: LFGModernDB

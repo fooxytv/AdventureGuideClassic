@@ -678,12 +678,19 @@ check(requests:IsVisible(), "once listed, shows your group")
 check(LFGListingComment:GetParent() == commentHome, "and the note box goes back to Blizzard")
 check(state.filter[101] and state.filter[102], "with the search filtered to what was listed")
 check(requests.Heading.text == "2 activities", "your group is headed by what it is listed for")
-check(requests.RoleCounts[1].listed and not requests.RoleCounts[2].listed and requests.Total.text == "", "on your own it lights up the roles you are listed as: tank")
+check(requests.RoleCounts[1].listed and not requests.RoleCounts[2].listed and requests.RoleCounts[1].Count.text == "", "on your own it lights up the roles you are listed as: tank")
 check(requests.Status.text ~= "" and #requests.ScrollBox.rows == 0, "with nobody asking yet")
 check(requests.UnlistButton:IsEnabled() and requests.EditButton:IsEnabled(), "Unlist and Edit are on offer")
 
+-- An edited listing is confirmed by the server, not by a click: no search may
+-- be sent from there (the game blocks it).
+local searchesWhenListed = count("Search")
+state.submitted = true
+FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+check(requests:IsVisible() and count("Search") == searchesWhenListed, "a confirmed edit sends no search of its own")
+
 Click(requests.FindPlayersButton)
-check(search:IsVisible(), "Find Players shows who else is looking")
+check(search:IsVisible() and count("Search") == searchesWhenListed + 1, "Find Players searches for who else is looking")
 Click(search.BackButton)
 check(requests:IsVisible(), "and Back returns to your group, not the categories")
 
@@ -843,7 +850,42 @@ check(bobRow.Name.text == "Bob-OtherRealm" and annaRow.Name.text == "Anna", "new
 check(annaRow.Message == nil and annaRow.Roles.text == "" and annaRow.Level.text == "", "a row is one line: no message, and no role or level when those are not known")
 GameTooltip.plainLines = nil
 Fire(annaRow, "OnEnter")
-check(GameTooltip.plainLines and GameTooltip.plainLines[1] == "\"inv pls, warrior tank\"", "what they said is in the tooltip")
+local function tooltipHas(text)
+	for _, line in ipairs(GameTooltip.plainLines or {}) do
+		if line == text then
+			return true
+		end
+	end
+	return false
+end
+check(tooltipHas("\"inv pls, warrior tank\""), "what they said is in the tooltip")
+check(tooltipHas("Click to look up their level and location."), "which offers to look them up")
+check(requests.Columns[1].Label.text == "Name" and requests.Columns[3].Label.text == "Level", "the list has column headings")
+
+-- A click on the row looks that player up; the answer fills in the rest.
+Fire(annaRow, "OnClick", "LeftButton")
+check(last("SendWho").args[1] == "n-\"Anna\"" and last("SetWhoToUi").args[1] == true, "clicking a request looks that player up by name")
+whoResults = { { fullName = "Anna", fullGuildName = "Night Shift", level = 21, raceStr = "Human", classStr = "Warrior", area = "Westfall", filename = "WARRIOR" } }
+whoTotal = 1
+FireEvent("WHO_LIST_UPDATE")
+check(last("SetWhoToUi").args[1] == false, "and who results go back to chat afterwards")
+annaRow = requests.ScrollBox.rows[2]
+check(annaRow.Level.text == 21, "the row then shows their level")
+GameTooltip.plainLines = nil
+Fire(annaRow, "OnEnter")
+check(tooltipHas("Level 21 Human Warrior") and tooltipHas("Westfall") and tooltipHas("<Night Shift>"), "and the tooltip their level, race, class, zone and guild")
+check(not tooltipHas("Click to look up their level and location."), "with no more offer to look them up")
+
+-- Refresh searches again and looks up the next unknown requester.
+local refreshSearches = count("Search")
+Click(requests.RefreshButton)
+check(count("Search") == refreshSearches + 1, "Refresh searches again")
+check(last("SendWho").args[1] == "n-\"Bob\"", "and looks up the next request it knows nothing about, without the realm")
+whoResults, whoTotal = {}, 0
+FireEvent("WHO_LIST_UPDATE")
+local whoSearches = count("SendWho")
+Click(requests.RefreshButton)
+check(count("SendWho") == whoSearches, "nobody is looked up twice")
 check(requests.Status.text == "", "and no empty-list message")
 
 -- Anna whispers again while the list is open.
@@ -857,7 +899,8 @@ check(bobRow.Status.text == "2 min ago" and annaRow.Status.text == "", "an older
 RESULTS[1].leaderName = "Anna"
 requests:Refresh()
 annaRow, bobRow = requests.ScrollBox.rows[1], requests.ScrollBox.rows[2]
-check(annaRow.Level.text == 19 and annaRow.Roles.text:find("tank", 1, true) ~= nil, "a requester with their own listing shows level and role")
+check(annaRow.Roles.text:find("tank", 1, true) ~= nil, "a requester with their own listing shows their role")
+check(bobRow.Level.text == "", "one with no listing who could not be looked up shows no level")
 RESULTS[1].leaderName = "Tanky"
 
 Click(annaRow.InviteButton)
@@ -891,7 +934,7 @@ check(requests.ScrollBox.rows[1].InviteButton:IsEnabled(), "and back on when you
 Click(requests.ScrollBox.rows[1].DeclineButton)
 check(ns.Requests.Count() == 0 and #requests.ScrollBox.rows == 0, "the cross clears the request")
 check(requests.Status.text:find("No requests yet", 1, true) == 1, "and the list says it is empty")
-check(requests.Total.text == 2, "the header counts the player who joined")
+check(requests.Total.text == "2 in group", "the header counts the player who joined")
 Click(requests.FindPlayersButton)
 check(search:IsVisible() and not search.RequestsButton:IsShown(), "Find Players goes to search, with no Requests button left")
 

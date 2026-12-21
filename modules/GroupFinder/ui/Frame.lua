@@ -86,8 +86,10 @@ local function CreateTab(frame, info, previous)
 	tab.key = info.key
 	tab.tooltipText = L(info.tooltip[1], info.tooltip[2])
 	tab.Icon:SetTexture(info.icon)
-	tab.Icon:SetSize(30, 30)
 	tab.Icon:SetTexCoord(0.03125, 0.96875, 0.03125, 0.96875)
+	-- As the stock finder's tabs: the icon fills the tab and is cut to its shape
+	-- by the template's mask. The template sizes it whenever the tab is (un)lit.
+	tab.fillToInterior = true
 	if previous then
 		tab:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, -2)
 	else
@@ -128,6 +130,33 @@ function UI.CreateButton(panel, text, width)
 	local button = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
 	button:SetSize(width or 135, 22)
 	button:SetText(text)
+	return button
+end
+
+-- The square refresh button from retail's group finder: a real button that
+-- presses in, with the refresh arrow on it.
+function UI.CreateRefreshButton(panel, tooltip)
+	local button = CreateFrame("Button", nil, panel)
+	button:SetSize(32, 32)
+	button:SetNormalTexture("Interface\\Buttons\\UI-SquareButton-Up")
+	button:SetPushedTexture("Interface\\Buttons\\UI-SquareButton-Down")
+	button:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+	button.Icon = button:CreateTexture(nil, "ARTWORK", nil, 5)
+	button.Icon:SetTexture("Interface\\Buttons\\UI-RefreshButton")
+	button.Icon:SetSize(16, 16)
+	button.Icon:SetPoint("CENTER", -1, 0)
+	button:SetScript("OnMouseDown", function(self)
+		self.Icon:SetPoint("CENTER", -2, -1)
+	end)
+	button:SetScript("OnMouseUp", function(self)
+		self.Icon:SetPoint("CENTER", -1, 0)
+	end)
+	button:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText(tooltip, HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", GameTooltip_Hide)
 	return button
 end
 
@@ -198,22 +227,19 @@ local function OnEvent(_, event, ...)
 		-- The answer to a listing we posted, changed or removed.
 		state.submitted = false
 		if C_LFGList.HasActiveEntryInfo() then
-			-- Listed: show "your group", as retail does. The search for who else
-			-- is after the same thing is still sent, as the stock finder does,
-			-- so Find Players has lone players to invite straight away.
+			-- Listed: show "your group", as retail does. The filter is set to what
+			-- was listed, so Find Players searches for who else is after the same
+			-- thing. That search cannot be sent from here: the game only allows
+			-- one from a click, and this is the server's answer arriving.
 			local createdNew = ...
 			local entry = C_LFGList.GetActiveEntryInfo()
 			state.categoryID = Model.GetActiveCategory() or state.categoryID
 			state.filter = {}
 			Model.SetMany(state.filter, entry.activityIDs, true)
-			if createdNew then
+			if not createdNew then
 				-- For a brand new listing Blizzard's finder, still loaded behind
-				-- ours, plays the sound and sends this same search itself. Doing
-				-- either again would double the sound and trip the search throttle.
-				UI.ExpectResults()
-			else
+				-- ours, plays this sound itself.
 				PlaySound(SOUNDKIT.PVP_ENTER_QUEUE)
-				UI.StartSearch()
 			end
 			UI.ShowPanel("requests")
 		else

@@ -41,12 +41,18 @@ local function IsInMyGroup(name)
 	return (UnitInParty(short) or UnitInRaid(short)) and true or false
 end
 
-local function ClassOf(guid)
-	if type(guid) ~= "string" or guid == "" then
-		return nil
+-- What the client knows about a whisper's sender from their GUID: class and
+-- race. It may know nothing yet when the whisper arrives, so this is asked
+-- again each time the request is read until it answers.
+local function Identify(request)
+	local guid = request.guid
+	if request.classFile or type(guid) ~= "string" or guid == "" then
+		return
 	end
-	local _, classFile = GetPlayerInfoByGUID(guid)
-	return classFile
+	local className, classFile, race = GetPlayerInfoByGUID(guid)
+	request.classFile = classFile
+	request.className = classFile and className or nil
+	request.race = classFile and race or nil
 end
 
 -- A whisper has arrived. Returns "new" for a first request from that player,
@@ -61,7 +67,7 @@ function Requests.Add(name, guid, message, now)
 	local index = IndexOf(name)
 	local request = index and table.remove(list, index) or { name = name }
 	request.guid = guid or request.guid
-	request.classFile = ClassOf(guid) or request.classFile
+	Identify(request)
 	request.message = message or ""
 	request.time = now
 	table.insert(list, 1, request)
@@ -118,7 +124,64 @@ end
 
 function Requests.Get(name)
 	local index = IndexOf(name)
+	if index then
+		Identify(list[index])
+	end
 	return index and list[index] or nil
+end
+
+-- A who search has come back: keep what it says about anyone on the list
+-- (level, race, class, zone, guild). True if it told us about someone.
+function Requests.Learn(whoResults)
+	local changed = false
+	for _, found in ipairs(whoResults or {}) do
+		local index = IndexOf(found.name)
+		if index then
+			list[index].who = found
+			changed = true
+		end
+	end
+	return changed
+end
+
+-- The player has been looked up with a who search, whatever it finds.
+function Requests.MarkAsked(name)
+	local index = IndexOf(name)
+	if index then
+		list[index].asked = true
+	end
+	return index ~= nil
+end
+
+-- The newest request nobody has looked up yet, or nil.
+function Requests.NextToLookUp()
+	for _, request in ipairs(list) do
+		if not request.who and not request.asked then
+			return request
+		end
+	end
+	return nil
+end
+
+-- Everything known about a requester, from wherever it is known: a who search
+-- first, then their own listing among these search results, then their GUID.
+-- Fields: level, race, class, classFile, area, guild, roles; any may be nil.
+function Requests.Details(request, resultIDs)
+	Identify(request)
+	local who = request.who or {}
+	local listing = Requests.Describe(request, resultIDs) or {}
+	local function known(value)
+		return value ~= nil and value ~= "" and value or nil
+	end
+	return {
+		level = known(who.level) or listing.level,
+		race = known(who.race) or request.race,
+		class = known(who.class) or request.className,
+		classFile = who.classFile or request.classFile or listing.classFile,
+		area = known(who.area) or listing.area,
+		guild = known(who.guild),
+		roles = listing.roles,
+	}
 end
 
 -- A whisper says who and what class, not level or role. If the same player also
