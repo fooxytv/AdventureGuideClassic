@@ -125,6 +125,9 @@ for _, path in ipairs(TOCS) do
 	check(toc.header.Dependencies == nil and toc.header.RequiredDeps == nil, path .. ": no Dependencies line")
 	check(SameList(toc.files, { "GroupFinder.xml" }), path .. ": loads GroupFinder.xml only")
 
+	-- The addon list icon is upstream's choice, so a change there is mirrored.
+	check(toc.header.IconAtlas == upstream.header.IconAtlas, path .. ": IconAtlas matches LFGModern.toc")
+
 	-- A path the game cannot find is a silently blank icon, not an error.
 	local icon = toc.header.IconTexture or ""
 	local prefix = "Interface\\AddOns\\" .. ADDON .. "\\"

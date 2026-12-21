@@ -3,7 +3,7 @@
 ## Notes: Gives the Looking For Group window the layout of retail's Premade Groups.
 ## Version: 1.12.0-alpha.795ff4c
 ## Author: FooxyTV
-## IconTexture: Interface\Icons\INV_Misc_GroupLooking
+## IconAtlas: groupfinder-eye-frame
 ## Group: AdventureGuideClassic
 ## X-TocFlavor: camelot
 ## DefaultState: enabled

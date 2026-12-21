@@ -22,9 +22,9 @@ Neither is shipped.
 ## Ours
 
 - `AdventureGuideClassic_GroupFinder_Mainline.toc`, `AdventureGuideClassic_GroupFinder_Camelot.toc`
-  -- the TOCs the game reads. Their `## IconTexture:` is a placeholder
-  (`Interface\Icons\INV_Misc_GroupLooking`) until `agc/Icon.png` is cut from the
-  game's LFG eye.
+  -- the TOCs the game reads. Their `## IconAtlas:` copies `LFGModern.toc`'s
+  (the game's LFG eye); `agc_test.lua` fails if upstream changes it and ours
+  is not updated.
 - `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
 - `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled, found by
   folder name or, for a renamed folder such as a GitHub zip's `LFGModern-role-filter`,
