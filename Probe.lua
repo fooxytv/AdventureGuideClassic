@@ -550,10 +550,12 @@ end
 --[[
 	A frame's own keys that hold a table or a function, sorted, each with f or t: its
 	child frames and the members Blizzard hung on it, which is where a refresh call
-	would be. Methods from the widget metatable are not keys and do not show.
+	would be. Methods from the widget metatable are not keys and do not show. The
+	first `cap` of them, or all with no cap.
 ]]
-local function ProbeFrameMembers(label, frame)
+local function ProbeFrameMembers(label, frame, cap)
 	if type(frame) ~= "table" then return end
+	cap = cap or math.huge
 	local keys = { }
 	for key, value in pairs(frame) do
 		local kind = type(value)
@@ -562,10 +564,53 @@ local function ProbeFrameMembers(label, frame)
 		end
 	end
 	table.sort(keys)
-	Line(label .. " members", #keys .. (#keys > LFG_MEMBER_CAP
-		and (", first " .. LFG_MEMBER_CAP) or ""))
-	for index = #keys, LFG_MEMBER_CAP + 1, -1 do keys[index] = nil end
+	Line(label .. " members", #keys .. (#keys > cap and (", first " .. cap) or ""))
+	for index = #keys, cap + 1, -1 do keys[index] = nil end
 	Rows(keys, 6)
+end
+
+-- A value as its type and, where it is short, itself: a list as its items.
+local function Described(value)
+	if type(value) ~= "table" then return type(value) .. " " .. tostring(value) end
+	local items = { }
+	for index = 1, math.min(#value, LFG_SAMPLE) do items[index] = tostring(value[index]) end
+	return ("table #%d {%s}"):format(#value, table.concat(items, ","))
+end
+
+--[[
+	What Find group drives in the stock window: the globals that switch its tabs and
+	which route Compat would take to Browse, then the Browse frame's selection state
+	-- the members SetSelectedSearchActivities and LFGBrowse_DoSearch read and write.
+]]
+local function ProbeLFGSelection(browse)
+	for _, name in ipairs({ "LFGParentFrameTab1_OnClick", "LFGParentFrameTab2_OnClick",
+			"LFGParentFrameTab3_OnClick", "LFGVanilla_ShowFrame", "LFGListingFrame",
+			"LFGWhoListFrame" }) do
+		Line(name, Presence(_G[name]))
+	end
+	Line("LFGPARENT_BROWSING_TAB_INDEX", Described(_G.LFGPARENT_BROWSING_TAB_INDEX))
+	local index, route = Compat.PlanLFGBrowseTab()
+	Line("Browse tab route", ("tab %s by %s"):format(tostring(index), tostring(route)))
+	if type(browse) ~= "table" then return end
+	for _, member in ipairs({ "SetSelectedSearchActivities", "ShowSearchForActivities",
+			"SearchActiveEntry", "RefreshDropdowns", "CategoryDropdown",
+			"ActivityDropdown" }) do
+		Line("LFGBrowseFrame." .. member, Presence(browse[member]))
+	end
+	Line("LFGBrowseFrame.searching", Described(browse.searching))
+	local category, activity = browse.CategoryDropdown, browse.ActivityDropdown
+	if type(category) == "table" then
+		Line("CategoryDropdown.selectedCategoryID", Described(category.selectedCategoryID))
+		for _, member in ipairs({ "GetValue", "SetValue" }) do
+			Line("CategoryDropdown." .. member, Presence(category[member]))
+		end
+	end
+	if type(activity) == "table" then
+		Line("ActivityDropdown.selectedValues", Described(activity.selectedValues))
+		for _, member in ipairs({ "ValueReset", "ValueSetSelected", "SetEnabled" }) do
+			Line("ActivityDropdown." .. member, Presence(activity[member]))
+		end
+	end
 end
 
 -- The Dungeons category's activities: how many, and the first ones as "id name".
@@ -657,7 +702,9 @@ local function ProbeLFG(instanceName)
 			"PanelTemplates_SetTab" }) do
 		Line(name, Presence(_G[name]))
 	end
-	ProbeFrameMembers("LFGParentFrame", parent)
+	ProbeLFGSelection(browse)
+	ProbeFrameMembers("LFGParentFrame", parent, LFG_MEMBER_CAP)
+	-- Every member: an earlier paste stopped at 60 of 71.
 	ProbeFrameMembers("LFGBrowseFrame", browse)
 	ProbeGroupFinderAddons()
 

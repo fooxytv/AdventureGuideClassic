@@ -4458,12 +4458,19 @@ PROBE = """
         Find group (Compat.FindGroup), down its degradation chain one piece at a time.
         Each step reads label=how/planned:what-was-done, where planned is what the
         button's tooltip would promise (Compat.PlanFindGroup) and what was done is the
-        search made, Browse showing, which opener ran and the chat edit box's text.
+        search made (@frame by the stock frame's own search, @direct by Compat's),
+        the stock frame's selection (sel=category/ids), Browse showing, which opener
+        ran, the chat edit box's text, how the tab was switched (via=) and how many
+        tab buttons were Clicked -- always 0: on Forever a tab's Click raises.
 
         A filtered search; the Browse tab found by "Group Browser" (Forever's label,
         beside a BROWSE global that differs), not when two tabs could be it, and not
         among tab globals beyond numTabs; a Browse frame whose flag is set while
-        another tab is selected still gets its tab clicked; a dungeon that shares a
+        another tab is selected still gets its tab selected; tabs whose Click raises
+        are never clicked; without Blizzard's tab handler the tab is set by hand, and
+        with no way to set it the window is left as it opened; a frame without the
+        select method or without its dropdowns gets Compat's own search; a search in
+        flight still gets the selection; a dungeon that shares a
         zone's name searches the dungeon; a pair of difficulties; no match, no activity info, a
         Search that rejects its arguments and no Search at all each leave the window
         open on Browse unfiltered; no Browse tab leaves just the window; no window is
@@ -4476,6 +4483,7 @@ PROBE = """
         local retailShaped = _G.ToggleLFGParentFrame == nil
         local deadmines = { name = "The Deadmines" }
         local steps, sent = {}, 0
+        local selectCallsWas = 0
         local function step(label, instance, prepare)
             if prepare then prepare() end
             local planned = Compat.PlanFindGroup(instance)
@@ -4486,15 +4494,25 @@ PROBE = """
             if search then
                 did[#did + 1] = tostring(search.categoryID) .. "/"
                     .. table.concat(search.ids or {}, "+")
+                    .. (search.byFrame and "@frame" or "@direct")
+                -- That was the last search; n is how many the step made in all.
+                did[#did + 1] = "n=" .. #lfg.searches
             end
             -- Visible, not IsShown: on Forever the Browse frame reports shown while
             -- the window is closed.
             local browse = _G.LFGBrowseFrame
+            local category = browse and browse.CategoryDropdown
+            -- A table, since the stub's widgets answer any missing key with a function.
+            if type(category) == "table" and category:GetValue() > 0 then
+                did[#did + 1] = "sel=" .. category:GetValue() .. "/"
+                    .. table.concat(browse.ActivityDropdown.selectedValues, "+")
+            end
             if browse and browse:IsVisible() then did[#did + 1] = "browse" end
             if lfg.opener then did[#did + 1] = lfg.opener end
             if lfg.chatText then
                 did[#did + 1] = "chat=" .. lfg.chatText .. "/" .. tostring(lfg.chatVia)
             end
+            if lfg.tabRoute then did[#did + 1] = "via=" .. lfg.tabRoute end
             did[#did + 1] = "tabs=" .. lfg.tabClicks
             sent = sent + lfg.sent
             steps[#steps + 1] = label .. "=" .. tostring(how) .. "/" .. tostring(planned)
@@ -4505,8 +4523,8 @@ PROBE = """
         step("search", deadmines)
         step("onbrowse", deadmines, function()
             _G.LFGParentFrame:Show()
-            _G.LFGParentFrameTab2:Click()
-            _G.AGC_TEST_LFG.tabClicks = 0
+            _G.LFGParentFrameTab2_OnClick()
+            _G.AGC_TEST_LFG.tabRoute = nil
         end)
         step("unlabelled", deadmines, function()
             _G.LFGParentFrameTab2.__text = "Tab"
@@ -4530,11 +4548,71 @@ PROBE = """
             _G.LFGParentFrameTab3.__text = "Browse"
         end)
         -- The Browse frame's own flag left set while the window opens on another
-        -- tab: still not on Browse, so its tab is clicked.
+        -- tab: still not on Browse, so its tab is selected.
         step("staleflag", deadmines, function()
             local parent = _G.LFGParentFrame
             _G.LFGBrowseFrame.__shown = true
             parent.Show = function(self) self.__shown = true end
+        end)
+        -- Every tab's Click raises, on any client, as Forever's did in game: the
+        -- search still happens and nothing was clicked.
+        step("clickraises", deadmines, function()
+            for index = 1, 3 do
+                _G["LFGParentFrameTab" .. index].Click = function()
+                    local lfg = _G.AGC_TEST_LFG
+                    lfg.tabClicks = lfg.tabClicks + 1
+                    error("Templates.lua:17: attempt to call a nil value")
+                end
+            end
+        end)
+        -- No global tab handler: PanelTemplates_SetTab and the frames by hand.
+        step("nohandler", deadmines, function()
+            _G.LFGParentFrameTab2_OnClick = nil
+        end)
+        -- A handler that raises is the same.
+        step("handlerraises", deadmines, function()
+            _G.LFGParentFrameTab2_OnClick = function() error("handler broke") end
+        end)
+        -- No way to select a tab at all: the window as it opened.
+        step("noroute", deadmines, function()
+            _G.LFGParentFrameTab2_OnClick, _G.PanelTemplates_SetTab = nil, nil
+        end)
+        -- A Browse frame without the select method, or without its dropdowns:
+        -- Compat's own search, the frame's selection untouched.
+        step("noselect", deadmines, function()
+            -- false, not nil: the stub's widgets answer a missing capitalised key
+            -- with a function, which would pass for the method. called= is how
+            -- often that stand-in ran, and must stay 0.
+            _G.LFGBrowseFrame.SetSelectedSearchActivities = false
+            selectCallsWas = _G.__CallCount("SetSelectedSearchActivities")
+        end)
+        steps[#steps] = steps[#steps] .. ",called="
+            .. (_G.__CallCount("SetSelectedSearchActivities") - selectCallsWas)
+        step("nodropdowns", deadmines, function()
+            _G.LFGBrowseFrame.CategoryDropdown = nil
+        end)
+        -- A search already in flight: the selection is made, no second search.
+        step("inflight", deadmines, function()
+            _G.LFGBrowseFrame.searching = true
+        end)
+        -- The frame searched and then raised: that one search is the search, and
+        -- Compat does not make a second.
+        step("raisedaftersearch", deadmines, function()
+            local browse = _G.LFGBrowseFrame
+            local original = browse.SetSelectedSearchActivities
+            browse.SetSelectedSearchActivities = function(...)
+                original(...)
+                error("UpdateResults broke")
+            end
+        end)
+        -- The frame searched some other category: not ours, so "window", and still
+        -- no second search on top of the one under way.
+        step("searchedother", deadmines, function()
+            local browse = _G.LFGBrowseFrame
+            browse.SetSelectedSearchActivities = function(self)
+                self.CategoryDropdown:SetValue(114)
+                _G.LFGBrowse_DoSearch()
+            end
         end)
         -- A dungeon that is also a zone's name: the dungeon's category, not the zone's.
         step("dungeonnotzone", { name = "Wailing Caverns" })
@@ -4683,6 +4761,11 @@ PROBE = """
             has("match for Wailing Caverns:", "dungeon, category 2: 6 Wailing Caverns")
                 and "match" or "nomatch",
             has("Find group plan:", "search 6 @2") and "plan" or "noplan",
+            has("Browse tab route:", "tab 2 by handler") and "route" or "noroute",
+            (has("CategoryDropdown.selectedCategoryID:", "number 0")
+                and has("ActivityDropdown.selectedValues:", "table #0 {}")
+                and has("LFGBrowseFrame.SetSelectedSearchActivities:", "present"))
+                and "state" or "nostate",
         }, ",")
         withLines = withLines .. "|" .. named
         lines = {}
@@ -5858,22 +5941,34 @@ LFG_MATCH = ";".join((
 
 def _lfg_steps(opener):
     return ";".join((
-        f"search=search/search:2/1,browse,{opener},tabs=1",
-        # Already on Browse: no tab is touched. Unidentifiable: none is. Identified
-        # by the client's own label: exactly one.
-        "onbrowse=search/search:2/1,browse,tabs=0",
+        # The stock frame selects the dungeon and searches it itself; the tab is
+        # switched by Blizzard's global handler, and no tab button is ever Clicked.
+        f"search=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        # Already on Browse: no tab is touched. Unidentifiable: none is.
+        "onbrowse=search/search:2/1@frame,n=1,sel=2/1,browse,tabs=0",
         f"unlabelled=window/search:{opener},tabs=0",
-        f"localised=search/search:2/1,browse,{opener},tabs=1",
-        f"groupbrowser=search/search:2/1,browse,{opener},tabs=1",
+        f"localised=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"groupbrowser=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
         f"twobrowse=window/search:{opener},tabs=0",
-        f"beyondtabs=search/search:2/1,browse,{opener},tabs=1",
-        f"staleflag=search/search:2/1,browse,{opener},tabs=1",
-        f"dungeonnotzone=search/search:2/6,browse,{opener},tabs=1",
-        f"pair=search/search:2/2+3,browse,{opener},tabs=1",
-        f"nomatch=window/window:browse,{opener},tabs=1",
-        f"noinfo=window/window:browse,{opener},tabs=1",
-        f"searcherror=window/search:browse,{opener},tabs=1",
-        f"nosearch=window/window:browse,{opener},tabs=1",
+        f"beyondtabs=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"staleflag=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"clickraises=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"nohandler=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=panel,tabs=0",
+        f"handlerraises=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=panel,tabs=0",
+        f"noroute=window/search:{opener},tabs=0",
+        f"noselect=search/search:2/1@direct,n=1,browse,{opener},via=handler,tabs=0,called=0",
+        f"nodropdowns=search/search:2/1@direct,n=1,browse,{opener},via=handler,tabs=0",
+        f"inflight=search/search:sel=2/1,browse,{opener},via=handler,tabs=0",
+        # One search each, the frame's: Compat adds none to a search under way.
+        f"raisedaftersearch=search/search:2/1@frame,n=1,sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"searchedother=window/search:114/@frame,n=1,sel=114/,browse,{opener},via=handler,tabs=0",
+        f"dungeonnotzone=search/search:2/6@frame,n=1,sel=2/6,browse,{opener},via=handler,tabs=0",
+        f"pair=search/search:2/2+3@frame,n=1,sel=2/2+3,browse,{opener},via=handler,tabs=0",
+        f"nomatch=window/window:browse,{opener},via=handler,tabs=0",
+        f"noinfo=window/window:browse,{opener},via=handler,tabs=0",
+        # The frame's search raised after it had selected; ours raised too.
+        f"searcherror=window/search:sel=2/1,browse,{opener},via=handler,tabs=0",
+        f"nosearch=window/window:browse,{opener},via=handler,tabs=0",
         f"notabs=window/search:{opener},tabs=0",
         "nowindow=chat/chat:chat=LFG The Deadmines/activate,tabs=0",
         "combat=nil/search:tabs=0",
@@ -5909,7 +6004,8 @@ def _lfg_expected(opener):
         "lfgModule": LFG_MODULE_STEPS,
         "lfgModuleCanFindGroup": "1/0",
         "lfgProbe": "ok,parent,toggle,search,tabs,categories,activity|"
-                    "ok,members,module,addons,strings,dungeons,dungeonrows,match,plan|ok,absent",
+                    "ok,members,module,addons,strings,dungeons,dungeonrows,match,plan,"
+                    "route,state|ok,absent",
         # Wishlist and unsaved lockout only, and nothing where no finder exists.
         "findGroupIcon": "11000000/agrees|00000000/agrees",
     }
