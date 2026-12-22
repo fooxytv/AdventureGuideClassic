@@ -3,8 +3,8 @@
 This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy of
 LFGModern, which is developed in its own repository and copied in here.
 
-- Upstream: `fooxytv/LFGModern`, branch `role-filter`
-- Imported commit: `32f3c8f0b006eb229cf375a20c207b447f6e4003`
+- Upstream: `fooxytv/LFGModern`, branch `main`
+- Imported commit: `71b24922008d8558bee822c791e4c7985cb2b29a`
 
 ## Upstream files (copied unchanged; never edit them here)
 
@@ -14,7 +14,7 @@ LFGModern, which is developed in its own repository and copied in here.
 `Create.lua`, `Requests.lua`, `Who.lua`, `QuestTracker.lua`, `UI.xml`),
 `ci/tests/model_test.lua`, `ci/tests/ui_smoke_test.lua`.
 
-Not imported: `.github/`, `ci/scripts/`, `.gitattributes`, `.gitignore`.
+Not imported: `.github/`, `ci/scripts/`, `docs/`, `.gitattributes`, `.gitignore`.
 
 `LFGModern.toc` and `Main.xml` are kept only so upstream's tests run unmodified.
 Neither is shipped.
@@ -40,7 +40,7 @@ Neither is shipped.
 2. See what changed:
 
    ```sh
-   diff -rq --strip-trailing-cr -x .git -x .github -x .gitignore -x .gitattributes -x scripts <up> modules/GroupFinder
+   diff -rq --strip-trailing-cr -x .git -x .github -x .gitignore -x .gitattributes -x scripts -x docs <up> modules/GroupFinder
    ```
 
    "Only in modules/GroupFinder" must list only our files. Anything else there was

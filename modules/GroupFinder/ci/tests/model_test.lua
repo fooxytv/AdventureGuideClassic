@@ -528,6 +528,11 @@ eq(Requests.Details(Requests.Get("Dana")).roles, { tank = true }, "a role named 
 Requests.Add("Dana", nil, "hi", 43)
 eq(Requests.Get("Dana").roles, { tank = true }, "and is not taken back by a message that names none")
 eq(Requests.Get("Dana").message, "hi", "(Dana's last message is still 'hi')")
+Requests.MarkInvited("Dana")
+eq(Requests.Get("Dana").invited, true, "an invited player is marked so")
+Requests.Add("Dana", nil, "ok inv now", 45)
+eq(Requests.Get("Dana").invited, nil, "and asking again after that offers Invite again")
+Requests.Add("Dana", nil, "hi", 43)
 
 -- The client may not know a sender's class when the whisper arrives.
 eq(Requests.Add("Eve", "guid-eve", "hey", 44), "new", "a sender the client has not seen yet")

@@ -188,6 +188,8 @@ local function InstallOpeners()
 
 	LFGVanilla_ToggleFrame = function(tab)
 		if WantsBlizzardWindow() or not CanOpen() then
+			-- The stock window is the one in use: its Who list must hear again.
+			SetStockWhoListening(true)
 			return blizzardToggle(tab)
 		end
 		if not HandleWhoTab(tab, true) then
@@ -197,6 +199,7 @@ local function InstallOpeners()
 
 	LFGVanilla_ShowFrame = function(tab)
 		if WantsBlizzardWindow() or not CanOpen() then
+			SetStockWhoListening(true)
 			return blizzardShow(tab)
 		end
 		if not HandleWhoTab(tab, false) then

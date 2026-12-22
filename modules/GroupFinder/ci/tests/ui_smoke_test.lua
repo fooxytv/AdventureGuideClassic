@@ -539,6 +539,20 @@ check(soloRow.Comment.text == "lf dm", "a listing without one just shows its not
 check(count("BlizzardDataDisplay") >= 1 and not soloRow.ClassRoles:IsShown(), "a lone player keeps Blizzard's role strip")
 check(groupRow.ClassRoles:IsShown() and not groupRow.DataDisplay:IsShown(), "a group gets class-coloured role icons instead")
 check(#groupRow.ClassRoles.Icons == 5, "one icon per group slot")
+check(not groupRow.RoleCounts:IsShown(), "and no role counts")
+
+-- A group too big for that (a ten-player dungeon, a raid) shows counts per
+-- role, drawn by the addon at the same scale and not by Blizzard's larger strip.
+local bestDisplay = LFGBrowseUtil_GetBestDisplayTypeForActivityIDs
+LFGBrowseUtil_GetBestDisplayTypeForActivityIDs = function() return 2, 10 end
+local stripDraws = count("BlizzardDataDisplay")
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+local bigRow = search.ScrollBox.rows[2]
+check(bigRow.RoleCounts:IsShown() and not bigRow.ClassRoles:IsShown() and not bigRow.DataDisplay:IsShown(), "a bigger group shows our own role counts")
+check(bigRow.RoleCounts.Slots[1].Count.text == 1 and bigRow.RoleCounts.Slots[2].Count.text == 0 and bigRow.RoleCounts.Slots[3].Count.text == 2, "one tank, no healer, two damage")
+check(not search.ScrollBox.rows[1].RoleCounts:IsShown() and count("BlizzardDataDisplay") > stripDraws, "a lone player still keeps Blizzard's strip")
+LFGBrowseUtil_GetBestDisplayTypeForActivityIDs = bestDisplay
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 check(groupRow.ClassRoles.Icons[1].RoleIcon:IsShown() and groupRow.ClassRoles.Icons[3].RoleIcon:IsShown(), "members show their role")
 check(not groupRow.ClassRoles.Icons[4].RoleIcon:IsShown(), "open slots are empty")
 
@@ -910,7 +924,12 @@ check(count("SendWho") == whoBefore + 1, "one search at a time: a second click s
 whoResults, whoTotal = {}, 0
 FireEvent("WHO_LIST_UPDATE")
 
--- A click on the row looks that player up there and then.
+-- A click on the row looks that player up there and then, unless a search has
+-- only just gone out: the server would drop a second one.
+local whoSent = count("SendWho")
+Fire(annaRow, "OnClick", "LeftButton")
+check(count("SendWho") == whoSent, "a click straight after another search sends nothing")
+now = now + 10
 Fire(annaRow, "OnClick", "LeftButton")
 check(last("SendWho").args[1] == "n-\"Anna\"" and last("SetWhoToUi").args[1] == true, "clicking a request looks that player up by name")
 -- The game asks for the Who list when results arrive. For a lookup of ours
@@ -936,6 +955,7 @@ local refreshSearches, whoSearches = count("Search"), count("SendWho")
 Click(requests.RefreshButton)
 check(count("Search") == refreshSearches + 1 and count("SendWho") == whoSearches, "with everyone asked about, Refresh searches again and looks nobody up twice")
 Whisper("Cara", "room?", nil)
+now = now + 10
 Click(requests.RefreshButton)
 check(last("SendWho").args[1] == "n-\"Cara\"" and count("Search") == refreshSearches + 1, "with someone new, Refresh looks them up and sends no search in the same click")
 whoResults, whoTotal = {}, 0
@@ -960,9 +980,10 @@ check(bobRow.Level.text == "", "one with no listing who could not be looked up s
 RESULTS[1].leaderName = "Tanky"
 
 Click(annaRow.InviteButton)
-check(count("InviteUnit") == invitesBefore + 1 and last("InviteUnit").args[1] == "Anna", "the tick invites that player")
+check(count("InviteUnit") == invitesBefore + 1 and last("InviteUnit").args[1] == "Anna", "the Invite button invites that player")
 check(ns.Requests.Count() == 2, "and keeps the request until they join")
 check(requests.ScrollBox.rows[1].Status.text == "Invited", "marked as invited")
+check(not requests.ScrollBox.rows[1].InviteButton:IsShown() and requests.ScrollBox.rows[2].InviteButton:IsShown(), "with the Invite button gone from that row only")
 bobRow = requests.ScrollBox.rows[2]
 
 -- Everything else is on the right-click menu.
@@ -1059,6 +1080,13 @@ check(search:IsVisible() and groupsTab.checked and not whoTab.checked, "the firs
 check(last("SetWhoToUi").args[1] == false, "and who results go back to chat")
 Fire(whoTab, "OnMouseUp", "LeftButton", false)
 check(search:IsVisible(), "letting go off the tab does nothing")
+
+-- Who results the player asked for some other way (a /who too long for chat)
+-- have nowhere to go now Blizzard's list is not listening: ours opens.
+whoResults = { { fullName = "Zed", level = 20, raceStr = "Human", classStr = "Mage", area = "Elwynn", filename = "MAGE" } }
+whoTotal = 1
+FireEvent("WHO_LIST_UPDATE")
+check(who:IsVisible() and #who.ScrollBox.rows == 1, "who results that are not a lookup of ours open our Who screen")
 
 print(("%d checks, %d failed"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

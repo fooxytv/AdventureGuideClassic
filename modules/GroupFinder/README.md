@@ -10,6 +10,20 @@ group quests in the quest tracker.
 `/lfgmodern` opens it. `/lfgmodern stock` opens Blizzard's own window (for the Who
 list).
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Categories](docs/screenshots/1-categories.png) | ![Search results](docs/screenshots/2-search-results.png) |
+| ![Your group](docs/screenshots/3-your-group.png) | ![A request, with its tooltip](docs/screenshots/4-request-tooltip.png) |
+
+## Releasing
+
+A pushed tag publishes to CurseForge and Wago Addons
+(`.github/workflows/release.yaml`): `v1.2.3` as a release, a tag with `beta` or
+`alpha` in it as that. The tag sets the version in the package. It needs two
+repository secrets, `CURSEFORGE_TOKEN` and `WAGO_TOKEN`.
+
 ## Layout
 
 | Path | What |

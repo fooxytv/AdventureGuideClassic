@@ -59,14 +59,35 @@ local lookupAnsweredAt = -10
 -- not something the player asked to see. The game opens the Who list when
 -- results come in; Core keeps it shut while this is true. The second after an
 -- answer counts too, as the game may ask for the list just after the event.
-function UI.IsLookingUp()
-	return lookingUp or GetTime() - lookupAnsweredAt < 1
-end
--- The server ignores who searches sent too close together.
+-- The server ignores who searches sent too close together, and one it ignores
+-- is never answered: a lookup with no answer after this long is given up on.
 local LOOKUP_GAP = 6
 
+local function WhoPanelVisible()
+	local who = UI.panels and UI.panels.who
+	return who ~= nil and who:IsVisible()
+end
+
+-- The lookup is over, answered or not: who results go back to chat, unless the
+-- Who screen is up and wants them.
+local function EndLookup()
+	lookingUp = false
+	if not WhoPanelVisible() then
+		ns.Who.SetListening(false)
+	end
+end
+
+function UI.IsLookingUp()
+	if lookingUp and GetTime() - lookupSentAt > LOOKUP_GAP then
+		EndLookup()
+	end
+	return lookingUp or GetTime() - lookupAnsweredAt < 1
+end
+
 local function LookUp(name)
-	if not name or not Requests.MarkAsked(name, GetTime()) then
+	UI.IsLookingUp() -- gives up on one that was never answered
+	-- Too soon after the last search and the server would drop this one.
+	if not name or GetTime() - lookupSentAt < LOOKUP_GAP or not Requests.MarkAsked(name, GetTime()) then
 		return
 	end
 	lookingUp = true
@@ -78,13 +99,11 @@ end
 -- search is only allowed during a click, so this rides on the player's own
 -- clicks in the game world: the next one after a whisper arrives does it.
 local function LookUpNext()
-	if not ns.Compat.IsForever() or Requests.Count() == 0 then
+	-- Not while the Who screen is up: its results are the player's own search.
+	if not ns.Compat.IsForever() or Requests.Count() == 0 or WhoPanelVisible() then
 		return
 	end
 	local now = GetTime()
-	if now - lookupSentAt < LOOKUP_GAP then
-		return
-	end
 	local unknown = Requests.NextToLookUp(now)
 	if unknown then
 		LookUp(unknown.name)
@@ -230,7 +249,12 @@ local function CreateRowWidgets(row, panel)
 		Decline(row.requestName)
 	end)
 
-	row.InviteButton = CreateIconButton(row, "groupfinder-icon-greencheckmark", "Interface\\RaidFrame\\ReadyCheck-Ready", L("INVITE", "Invite"))
+	-- Retail's applicant rows: an "Invite" button in words, and a small cross.
+	row.InviteButton = UI.CreateButton(row, L("INVITE", "Invite"), 58)
+	row.InviteButton:SetHeight(20)
+	row.InviteButton:SetNormalFontObject("GameFontNormalSmall")
+	row.InviteButton:SetHighlightFontObject("GameFontHighlightSmall")
+	row.InviteButton:SetDisabledFontObject("GameFontDisableSmall")
 	row.InviteButton:SetPoint("RIGHT", row.DeclineButton, "LEFT", -4, 0)
 	row.InviteButton:SetScript("OnClick", function()
 		Invite(row.requestName)
@@ -283,9 +307,9 @@ local function UpdateRow(row)
 		row.Status:SetTextColor(GRAY_FONT_COLOR.r, GRAY_FONT_COLOR.g, GRAY_FONT_COLOR.b)
 	end
 
-	local canInvite = Requests.CanInvite()
-	row.InviteButton:SetEnabled(canInvite)
-	row.InviteButton:SetAlpha(canInvite and 1 or 0.35)
+	-- Once invited the row says so and the button has done its job.
+	row.InviteButton:SetShown(not request.invited)
+	row.InviteButton:SetEnabled(Requests.CanInvite())
 end
 
 -- How many of one role the group has and that role's icon, for the listing
@@ -588,13 +612,12 @@ listener:SetScript("OnEvent", function(_, event, ...)
 		-- Any who search may happen to include someone on the list.
 		changed = Requests.Learn(ns.Who.Results())
 		if lookingUp then
-			lookingUp = false
 			lookupAnsweredAt = GetTime()
-			-- Hand who results back to chat, unless the Who screen wants them.
-			local who = UI.panels and UI.panels.who
-			if not (who and who:IsVisible()) then
-				ns.Who.SetListening(false)
-			end
+			EndLookup()
+		elseif not WhoPanelVisible() and not ns.useBlizzardWindow and ns.Open("who") then
+			-- Results the player asked for some other way (a /who too long
+			-- for chat): the game shows those in the Who list, so ours opens.
+			UI.panels.who:OnEvent("WHO_LIST_UPDATE")
 		end
 	elseif event == "CHAT_MSG_WHISPER" then
 		local message, sender = ...
@@ -609,12 +632,14 @@ listener:SetScript("OnEvent", function(_, event, ...)
 		changed = Requests.Prune()
 		-- Listed as one role on your own, then a group forms: take that role
 		-- up, once, so the group shows you as what you said you would play.
+		-- Decided once per group, when it forms, and only for a group that
+		-- came of a listing: never put back after the player clears it.
 		if not IsInGroup() then
 			roleAssumed = false
 		elseif not roleAssumed and not InCombatLockdown() then
-			local role = Model.RoleToAssume()
+			roleAssumed = true
+			local role = C_LFGList.HasActiveEntryInfo() and Model.RoleToAssume()
 			if role then
-				roleAssumed = true
 				UnitSetRole("player", role)
 			end
 		end

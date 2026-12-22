@@ -137,6 +137,51 @@ local function ShowEmptySlot(icon)
 	end
 end
 
+-- A group too big to draw member by member (a raid, a ten-player dungeon) shows
+-- how many of each role it has: a number beside a disc in the role's colour, at
+-- the same scale as the class discs so every row reads alike.
+local COUNT_STEP = 38
+local COUNTS_WIDTH = 3 * COUNT_STEP
+local ROLE_COUNTS = {
+	{ role = "TANK", r = 0.22, g = 0.38, b = 0.68 },
+	{ role = "HEALER", r = 0.20, g = 0.55, b = 0.30 },
+	{ role = "DAMAGER", r = 0.65, g = 0.20, b = 0.20 },
+}
+
+local function ShowRoleCounts(holder, counts, faded)
+	holder.Slots = holder.Slots or {}
+	holder:SetSize(COUNTS_WIDTH, ICON_SIZE)
+	for index, entry in ipairs(ROLE_COUNTS) do
+		local slot = holder.Slots[index]
+		if not slot then
+			slot = CreateFrame("Frame", nil, holder)
+			slot:SetSize(COUNT_STEP, ICON_SIZE)
+			slot:SetPoint("LEFT", (index - 1) * COUNT_STEP, 0)
+			slot.Disc = slot:CreateTexture(nil, "ARTWORK", nil, 1)
+			slot.Disc:SetTexture(CIRCLE_TEXTURE)
+			slot.Disc:SetSize(ICON_SIZE - 2, ICON_SIZE - 2)
+			slot.Disc:SetPoint("RIGHT", -1, 0)
+			slot.RoleIcon = slot:CreateTexture(nil, "ARTWORK", nil, 2)
+			slot.RoleIcon:SetAtlas(ROLE_ATLAS[entry.role])
+			slot.RoleIcon:SetSize(13, 13)
+			slot.RoleIcon:SetPoint("CENTER", slot.Disc, "CENTER")
+			slot.Count = slot:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+			slot.Count:SetPoint("RIGHT", slot.Disc, "LEFT", -3, 0)
+			holder.Slots[index] = slot
+		end
+		slot.Count:SetText(counts[entry.role] or 0)
+		if faded then
+			slot.Disc:SetVertexColor(0.35, 0.35, 0.35)
+			slot.Count:SetTextColor(DELISTED.r, DELISTED.g, DELISTED.b)
+		else
+			slot.Disc:SetVertexColor(entry.r, entry.g, entry.b)
+			slot.Count:SetTextColor(HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+		end
+		slot.RoleIcon:SetDesaturated(faded)
+		slot.RoleIcon:SetAlpha(faded and 0.5 or 1)
+	end
+end
+
 -- Draws `members` ({ classFilename, role } each) into a holder frame as a strip
 -- of `slots` discs, empty ones for the places not yet filled. Also used for the
 -- player's own party on the "your group" screen.
@@ -328,6 +373,11 @@ local function CreateRowWidgets(row, panel)
 	row.ClassRoles = CreateFrame("Frame", nil, row)
 	row.ClassRoles:SetPoint("RIGHT", -10, -1)
 	row.ClassRoles.Icons = {}
+
+	-- And for a bigger group, our own counts per role.
+	row.RoleCounts = CreateFrame("Frame", nil, row)
+	row.RoleCounts:SetPoint("RIGHT", -10, -1)
+	row.RoleCounts:Hide()
 	row.ClassRoles:Hide()
 
 	row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -367,6 +417,7 @@ local function UpdateRow(row)
 		row.Comment:SetText("")
 		row.Selected:Hide()
 		row.ClassRoles:Hide()
+		row.RoleCounts:Hide()
 		if row.DataDisplay then
 			row.DataDisplay:Hide()
 		end
@@ -384,6 +435,10 @@ local function UpdateRow(row)
 		and (displayType == Enum.LFGListDisplayType.RoleEnumerate or displayType == Enum.LFGListDisplayType.ClassEnumerate)
 	local useClassRoles = listsMembers and not result.isSolo
 		and maxPlayers ~= nil and maxPlayers > 0 and maxPlayers <= MAX_ICON_SLOTS
+	-- A bigger group whose strip would be about its members' roles gets counts.
+	-- Anything else (a player count, a comment, nothing) is left to Blizzard's.
+	local useRoleCounts = not useClassRoles and not result.isSolo
+		and (listsMembers or (displayType ~= nil and displayType == Enum.LFGListDisplayType.RoleCount))
 
 	-- Worked out from the window rather than the row: a row has no width yet the
 	-- first time it is filled in.
@@ -391,6 +446,8 @@ local function UpdateRow(row)
 	local rightWidth = 0
 	if useClassRoles then
 		rightWidth = maxPlayers * ICON_STEP + 12
+	elseif useRoleCounts then
+		rightWidth = COUNTS_WIDTH + 12
 	elseif row.DataDisplay then
 		rightWidth = DATA_DISPLAY_WIDTH
 	end
@@ -429,11 +486,14 @@ local function UpdateRow(row)
 	row.ActivityName:SetTextColor(activityColor.r, activityColor.g, activityColor.b)
 
 	row.ClassRoles:SetShown(useClassRoles)
+	row.RoleCounts:SetShown(useRoleCounts)
 	if row.DataDisplay then
-		row.DataDisplay:SetShown(not useClassRoles and displayType ~= nil)
+		row.DataDisplay:SetShown(not useClassRoles and not useRoleCounts and displayType ~= nil)
 	end
 	if useClassRoles then
 		UpdateClassRoles(row, maxPlayers, result.isDelisted)
+	elseif useRoleCounts then
+		ShowRoleCounts(row.RoleCounts, C_LFGList.GetSearchResultMemberCounts(row.resultID) or {}, result.isDelisted)
 	elseif row.DataDisplay and displayType ~= nil then
 		LFGBrowseGroupDataDisplay_Update(row.DataDisplay, displayType, maxPlayers,
 			C_LFGList.GetSearchResultMemberCounts(row.resultID),
@@ -695,8 +755,15 @@ function UI.BuildSearch()
 		end
 
 		local elements = {}
+		local selectedListed = false
 		for index, resultID in ipairs(results) do
 			elements[index] = { resultID = resultID }
+			selectedListed = selectedListed or resultID == state.selectedResult
+		end
+		-- A result filtered off the list is no longer selected: the buttons
+		-- must not act on something the player cannot see.
+		if not selectedListed then
+			state.selectedResult = nil
 		end
 		self.ScrollBox:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
 
