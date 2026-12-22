@@ -188,6 +188,7 @@ read_globals = {
     -- its API, and the chat edit box it falls back to. All read through _G and
     -- feature-detected, since which clients carry which is mostly not known.
     "C_LFGList", "LFGParentFrame", "LFGBrowseFrame", "ToggleLFGParentFrame",
+    "LFGListingFrame", "LFGWhoListFrame", "LFGBrowse_DoSearch",
     "ChatFrameUtil", "ChatEdit_ActivateChat", "ChatEdit_ChooseBoxForSend",
     "DEFAULT_CHAT_FRAME",
     -- The Group Finder module's export, a sister addon's, read through _G at the

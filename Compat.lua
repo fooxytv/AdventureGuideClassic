@@ -668,20 +668,41 @@ end
 	- Clicking Find group for Wailing Caverns opened the window on Create Listing
 	  and searched nothing: no tab matched the Browse globals exactly, so none was
 	  clicked. FindBrowseTab below now finds "Group Browser".
+	- LFGParentFrameTab2:Click() raised "attempt to call a nil value" at
+	  Blizzard_GroupFinder_VanillaStyle/Mainline/Templates.lua:17. A tab is never
+	  clicked from here now; see ShowLFGBrowseTab.
+	- LFGBrowseFrame has CategoryDropdown and ActivityDropdown (lower-case d),
+	  SetSelectedSearchActivities, SearchActiveEntry and RefreshDropdowns.
+
+	Read from Blizzard's source for that addon (the public Gethe/wow-ui-source
+	mirror, branch live; Forever loads its Mainline family), not recorded in game:
+	- Templates.lua:17 is the tab mixin's OnClick calling
+	  LFGParentFrame_SetActiveTab, which Blizzard_LFGVanilla_ParentFrame.lua
+	  declares local, so from another file it is nil. The numbered tabs are hidden
+	  in that style (UpdateTabs), so no player ever clicks one.
+	- The globals that do switch are LFGParentFrameTab1_OnClick, ..2.., ..3.., each
+	  calling that local: PanelTemplates_SetTab(LFGParentFrame, n), SetShown on
+	  LFGListingFrame, LFGBrowseFrame and LFGWhoListFrame, LFGParentFrame:UpdateTabs().
+	- LFGBrowseFrame:SetSelectedSearchActivities(activityIDs) takes an array of
+	  activity ids, sets the category dropdown from the first one's categoryID
+	  (CategoryDropdown:SetValue), selects each id in that category
+	  (ActivityDropdown:ValueSetSelected(id, true), kept in .selectedValues), and
+	  calls the global LFGBrowse_DoSearch() itself. That takes no arguments, reads
+	  the two dropdowns, calls C_LFGList.Search(categoryID, 0, 0, nil, false, nil,
+	  activityIDs) and marks the frame searching; it does nothing while
+	  LFGBrowseFrame.searching is already true. The frame redraws by itself on
+	  LFG_LIST_SEARCH_RESULTS_RECEIVED.
 
 	Still assumed, each one a reason the chain below steps down rather than fails:
-	- clicking the Browse tab shows LFGBrowseFrame;
-	- Search's arguments: see LFGSearch below. A shape the client rejects is an
-	  ordinary Lua error, caught, and the window is left open unfiltered;
-	- open question: whether the browse list redraws for a search it did not start.
-	  UpdateResultList and LFGBrowse_DoSearch exist, but their arguments, and whether
-	  the frame refreshes on the search-results event by itself, are not known, so
-	  neither is called from our click: calling Blizzard's frame code on a guess
-	  taints it. AGC_ProbeLFG now lists the frame's members to settle this.
+	- that Forever's copy of that addon matches the mirror where the probe did not
+	  look; every member is checked for before it is used;
+	- Search's arguments for our own call: see LFGSearch below. A shape the client
+	  rejects is an ordinary Lua error, caught, and the window is left open
+	  unfiltered;
+	- that driving the frame from addon code does not break its invite and whisper
+	  buttons: the selection it is left holding was written by us, so is tainted.
 	The Classic Era and TBC shapes are the documented ones, not recordings.
-	The frame has no category or activity dropdowns on Forever, so there is nothing
-	there to set; on any client they would not be touched, since writing fields on
-	Blizzard's frame taints it. /run AGC_ProbeLFG() prints what a client really has.
+	/run AGC_ProbeLFG() prints what a client really has.
 
 	Ahead of all of it, the Group Finder module (the "Adventure Guide: Group Finder"
 	addon shipped alongside, Forever only, possibly disabled): when its global
@@ -689,7 +710,9 @@ end
 	and its own window searches. Read at the click, never cached, since either addon
 	can load first. If it refuses or errors, the stock chain runs as if it were absent.
 
-	The stock chain, each step feature-detected: a filtered search -> the window on Browse,
+	The stock chain, each step feature-detected: the dungeon selected in the window's
+	own dropdowns and searched by the window -> our own filtered search, the
+	dropdowns untouched (the frame lacks those members) -> the window on Browse,
 	unfiltered (no activity matched, or no way to search) -> the window as it opens
 	(no Browse tab reached) -> a line in chat (no window) -> nothing.
 
@@ -987,8 +1010,8 @@ end
 	activities (empty ids and a nil category when none matched: it is then asked
 	just to open). Combat is not considered; FindGroup refuses then. A search can
 	still come out as "window" at the click, when the Browse tab cannot be
-	identified (none is clicked then) or Search rejects its arguments, and "module"
-	as the stock chain's result when the module refuses.
+	identified or reached, or Search rejects its arguments, and "module" as the
+	stock chain's result when the module refuses.
 ]]
 function Compat.PlanFindGroup(instance)
 	local name = FindGroupName(instance)
@@ -1032,7 +1055,7 @@ local function FindBrowseTab(parent)
 	local tabs = { }
 	for index = 1, count do
 		local tab = (list and list[index]) or _G["LFGParentFrameTab" .. index]
-		local text = type(tab) == "table" and type(tab.Click) == "function"
+		local text = type(tab) == "table"
 			and type(tab.GetText) == "function" and tab:GetText()
 		tabs[index] = { tab = tab, text = type(text) == "string" and text or nil }
 	end
@@ -1061,26 +1084,113 @@ local function BrowseVisible(parent, browse)
 end
 
 --[[
+	How tab `index` of the window would be selected, without selecting it: "handler"
+	for Blizzard's own global LFGParentFrameTab<index>_OnClick, "panel" for doing its
+	work by hand, or nil for no way. Never the tab button's Click: on Forever that
+	runs a mixin OnClick which calls a function local to another file, and raises.
+]]
+local function LFGTabRoute(index)
+	if type(_G["LFGParentFrameTab" .. index .. "_OnClick"]) == "function" then
+		return "handler"
+	end
+	local browse = _G.LFGBrowseFrame
+	if type(_G.PanelTemplates_SetTab) == "function"
+			and type(browse) == "table" and type(browse.Show) == "function" then
+		return "panel"
+	end
+	return nil
+end
+
+--[[
+	The "panel" route: what Blizzard's local LFGParentFrame_SetActiveTab does, for
+	the Browse tab. Each piece that is missing is skipped. May raise.
+]]
+local function SelectBrowseTabByHand(parent, browse, index)
+	_G.PanelTemplates_SetTab(parent, index)
+	local listing, who = _G.LFGListingFrame, _G.LFGWhoListFrame
+	if type(listing) == "table" and type(listing.Hide) == "function" then listing:Hide() end
+	if type(who) == "table" and type(who.Hide) == "function" then who:Hide() end
+	browse:Show()
+	if type(parent.UpdateTabs) == "function" then parent:UpdateTabs() end
+end
+
+-- The Browse tab's index and the route to it, or nil. Public for AGC_ProbeLFG.
+function Compat.PlanLFGBrowseTab()
+	local parent = _G.LFGParentFrame
+	if type(parent) ~= "table" then return nil end
+	local index = FindBrowseTab(parent)
+	if not index then return nil end
+	return index, LFGTabRoute(index)
+end
+
+--[[
 	Brings LFGBrowseFrame up inside the open window. Nothing is done if it is already
 	on screen and, where the window keeps a selectedTab (Forever does), the selected
 	tab is Browse's: a Browse frame whose flag was left set does not count while
-	another tab is selected. Otherwise at most one tab is clicked, the one
-	FindBrowseTab names; each programmatic click runs Blizzard's handlers from addon
-	code and can taint the frame, so there is no trying tabs in turn. With no tab
-	identified, nothing is clicked and the window stays as it opened.
+	another tab is selected. Otherwise the tab FindBrowseTab names is selected by
+	LFGTabRoute's routes in turn, the second only if the first is missing, raises or
+	leaves Browse off screen. With no tab identified or no route, nothing is done and
+	the window stays as it opened. The pcalls are a second defence: every function
+	called is checked for first.
 ]]
 local function ShowLFGBrowseTab(parent)
 	local browse = _G.LFGBrowseFrame
 	if type(browse) ~= "table" or type(browse.IsShown) ~= "function" then return false end
-	local index, tab = FindBrowseTab(parent)
+	local index = FindBrowseTab(parent)
 	local selected = tonumber(parent.selectedTab)
 	if BrowseVisible(parent, browse)
 			and (selected == nil or index == nil or selected == index) then
 		return true
 	end
-	if not tab then return false end
-	tab:Click()
+	if not index then return false end
+
+	local handler = _G["LFGParentFrameTab" .. index .. "_OnClick"]
+	if type(handler) == "function" and pcall(handler) and BrowseVisible(parent, browse) then
+		return true
+	end
+	if type(_G.PanelTemplates_SetTab) == "function" and type(browse.Show) == "function" then
+		pcall(SelectBrowseTabByHand, parent, browse, index)
+	end
 	return BrowseVisible(parent, browse)
+end
+
+--[[
+	Selects these activities in the stock Browse frame's own dropdowns and has the
+	frame search, so its dropdown text and its results both say the dungeon: true
+	when the frame then holds our category. False, with nothing called, unless every
+	member SetSelectedSearchActivities uses is there -- without its dropdowns that
+	method returns silently -- and false when it raises.
+
+	LFGBrowseFrame:SetSelectedSearchActivities(activityIDs) searches by itself, by
+	LFGBrowse_DoSearch(), which does nothing while a search is still in flight
+	(LFGBrowseFrame.searching); the selection is made all the same and the frame's
+	own Refresh button searches it.
+
+	A second value says whether the frame's method was called at all. Where it was,
+	the caller reads LFGBrowseFrame.searching before searching by itself: the frame
+	sets that straight after its own C_LFGList.Search, so a failure later than that
+	must not be answered with a second search. If the method raised, the search is
+	only counted as ours when it started during this call and for our category.
+]]
+local function StockBrowseSearch(categoryID, ids)
+	local browse = _G.LFGBrowseFrame
+	if type(browse) ~= "table" or type(browse.SetSelectedSearchActivities) ~= "function"
+			or type(_G.LFGBrowse_DoSearch) ~= "function" then
+		return false
+	end
+	local category, activity = browse.CategoryDropdown, browse.ActivityDropdown
+	if type(category) ~= "table" or type(category.GetValue) ~= "function"
+			or type(category.SetValue) ~= "function"
+			or type(activity) ~= "table" or type(activity.ValueReset) ~= "function"
+			or type(activity.ValueSetSelected) ~= "function"
+			or type(activity.SetEnabled) ~= "function" then
+		return false
+	end
+	local wasSearching = browse.searching == true
+	local ok = pcall(browse.SetSelectedSearchActivities, browse, ids)
+	local held = category:GetValue() == categoryID
+	if ok then return held, true end
+	return held and not wasSearching and browse.searching == true, true
 end
 
 --[[
@@ -1118,9 +1228,16 @@ function Compat.FindGroup(instance)
 		end
 		if parent:IsShown() then
 			local onBrowse = ShowLFGBrowseTab(parent)
-			if how == "search" and onBrowse
-					and pcall(LFGSearch, categoryID, ids) then
-				return "search"
+			-- The frame's own selection and search first; ours only where the frame
+			-- has no such members or did not get as far as searching, and never on
+			-- top of a search the frame has under way.
+			if how == "search" and onBrowse then
+				local searched, asked = StockBrowseSearch(categoryID, ids)
+				if searched then return "search" end
+				if not (asked and _G.LFGBrowseFrame.searching == true)
+						and pcall(LFGSearch, categoryID, ids) then
+					return "search"
+				end
 			end
 			return "window"
 		end

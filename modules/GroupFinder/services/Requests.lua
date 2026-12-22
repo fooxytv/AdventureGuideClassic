@@ -109,6 +109,8 @@ function Requests.Add(name, guid, message, now)
 	-- A later message that names no role does not take back an earlier one.
 	request.roles = Requests.RolesIn(message) or request.roles
 	request.time = now
+	-- Asking again after an invite means it did not take: offer Invite again.
+	request.invited = nil
 	table.insert(list, 1, request)
 	return index and "updated" or "new"
 end

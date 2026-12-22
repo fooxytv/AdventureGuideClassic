@@ -417,7 +417,8 @@ _G.GameTooltip = NewWidget("GameTooltip", "GameTooltip")
 	mainline argument shape. A test takes the rest away a piece at a
 	time to walk the degradation chain, then calls __ResetLFG to put it back.
 
-	AGC_TEST_LFG records what was done: each search as { categoryID, ids }, which
+	AGC_TEST_LFG records what was done: each search as { categoryID, ids, byFrame },
+	how the tab was switched (tabRoute) and how many tab buttons were Clicked, which
 	opener ran ("toggle" or "panel"), the text left in the chat edit box, and how many
 	chat messages were sent -- which must stay 0. AGC_TEST_IN_COMBAT is combat lockdown.
 ]]
@@ -465,31 +466,126 @@ function _G.__ResetLFG(retailShaped)
 	local parent = NewWidget("Frame", "LFGParentFrame")
 	local listing = NewWidget("Frame", "LFGListingFrame", parent)
 	local browse = NewWidget("Frame", "LFGBrowseFrame", parent)
+	local who = NewWidget("Frame", "LFGWhoListFrame", parent)
 	local function visible(self)
 		return self.__shown == true and parent.__shown == true
 	end
-	listing.IsVisible, browse.IsVisible = visible, visible
+	listing.IsVisible, browse.IsVisible, who.IsVisible = visible, visible, visible
 	local function showTab(index)
 		listing.__shown = index == 1
 		browse.__shown = index == 2
+		who.__shown = index == 3
 	end
 	parent.numTabs = 2
 	parent.selectedTab = 1
+	parent.UpdateTabs = function() end
+	--[[
+		Tab switching as Blizzard_GroupFinder_VanillaStyle has it (read from the
+		public wow-ui-source mirror, branch live): a function local to the parent
+		frame's file does the work, reachable only through the globals
+		LFGParentFrameTab<n>_OnClick. On Forever (the Mainline family) the tab
+		buttons' own OnClick is a mixin method in another file that calls that local
+		as if it were a global, so Click raises -- recorded in game, at
+		Templates.lua:17. On the Classic family the button's OnClick is the global
+		handler. tabClicks counts Clicks, which must stay 0; tabRoute is how the tab
+		was last switched: "handler", or "panel" for PanelTemplates_SetTab by hand.
+	]]
+	_G.PanelTemplates_SetTab = function(frame, index)
+		frame.selectedTab = index
+		record.tabRoute = "panel"
+	end
 	local labels = retailShaped and { "Create Listing", "Group Browser", "Who List" }
 		or { "Listing", "Browse", "Who List" }
 	local tabs = {}
 	for index = 1, 3 do
+		local handler = "LFGParentFrameTab" .. index .. "_OnClick"
+		_G[handler] = function()
+			_G.PanelTemplates_SetTab(parent, index)
+			showTab(index)
+			parent:UpdateTabs()
+			record.tabRoute = "handler"
+		end
 		local tab = NewWidget("Button", "LFGParentFrameTab" .. index, parent)
 		tab.__text = labels[index]
 		tab.GetText = function(self) return self.__text end
 		tab.Click = function()
 			record.tabClicks = record.tabClicks + 1
-			if parent.__shown then
-				parent.selectedTab = index
-				showTab(index)
+			if retailShaped then
+				error("Blizzard_GroupFinder_VanillaStyle/Mainline/Templates.lua:17: "
+					.. "attempt to call a nil value")
 			end
+			_G[handler]()
 		end
 		tabs[index] = tab
+	end
+
+	--[[
+		The Browse frame's selection and search, after the same source:
+		SetSelectedSearchActivities(activityIDs) sets the category dropdown from the
+		first activity, selects each id in that category and calls the global
+		LFGBrowse_DoSearch(), which reads the dropdowns, searches unless a search is
+		in flight, and marks the frame searching. Its Search is made in this stub
+		client's own shape, and recorded with byFrame so a test can tell it from one
+		Compat made itself. An empty selection searching the whole category is left out.
+	]]
+	local inFrameSearch = false
+	browse.searching = false
+	browse.CategoryDropdown = {
+		selectedCategoryID = 0,
+		GetValue = function(self) return self.selectedCategoryID end,
+		SetValue = function(self, value) self.selectedCategoryID = value end,
+	}
+	browse.ActivityDropdown = {
+		selectedValues = {},
+		ValueReset = function(self) self.selectedValues = {} end,
+		ValueSetSelected = function(self, value, selected)
+			for position, held in ipairs(self.selectedValues) do
+				if held == value then
+					if not selected then table.remove(self.selectedValues, position) end
+					return
+				end
+			end
+			if selected then self.selectedValues[#self.selectedValues + 1] = value end
+		end,
+		SetEnabled = function() end,
+	}
+	_G.LFGBrowse_DoSearch = function()
+		if browse.searching then return end
+		local categoryID = browse.CategoryDropdown:GetValue()
+		if categoryID > 0 then
+			local ids = browse.ActivityDropdown.selectedValues
+			inFrameSearch = true
+			local ok, problem
+			if retailShaped then
+				ok, problem = pcall(_G.C_LFGList.Search, categoryID, 0, 0, nil, false, nil, ids)
+			else
+				ok, problem = pcall(_G.C_LFGList.Search, categoryID, ids)
+			end
+			inFrameSearch = false
+			if not ok then error(problem, 0) end
+			browse.searching = true
+		end
+	end
+	browse.SetSelectedSearchActivities = function(self, activityIDs)
+		if not self.CategoryDropdown or not self.ActivityDropdown then return end
+		local firstCategoryID = 0
+		if activityIDs then
+			self.ActivityDropdown:ValueReset()
+			for _, activityID in ipairs(activityIDs) do
+				local info = activityID ~= 0 and _G.C_LFGList.GetActivityInfoTable(activityID)
+				if info then
+					if firstCategoryID == 0 then
+						firstCategoryID = info.categoryID
+						self.CategoryDropdown:SetValue(info.categoryID)
+					end
+					if info.categoryID == firstCategoryID then
+						self.ActivityDropdown:ValueSetSelected(activityID, true)
+					end
+				end
+			end
+		end
+		self.ActivityDropdown:SetEnabled(true)
+		_G.LFGBrowse_DoSearch()
 	end
 	if retailShaped then
 		parent.Tabs = tabs
@@ -547,7 +643,8 @@ function _G.__ResetLFG(retailShaped)
 				end
 				ids = select(5, ...)
 			end
-			record.searches[#record.searches + 1] = { categoryID = categoryID, ids = ids }
+			record.searches[#record.searches + 1] = { categoryID = categoryID, ids = ids,
+				byFrame = inFrameSearch }
 		end,
 	}
 
