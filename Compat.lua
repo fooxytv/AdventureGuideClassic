@@ -301,6 +301,98 @@ function Compat.IsMapUsable(mapID)
 end
 
 --[[
+	The game's own waypoint -- the pin a player drops on the map and the arrow that
+	follows it -- for the clients that have one.
+
+	Which clients do is not known from outside the game, so nothing here reads a client
+	flag: each call is looked for when it is needed, and every one goes through pcall,
+	so a client with half the API, or one that raises, quietly gets our own map marker
+	alone. /run AGC_ProbeWaypoint() says which of this a client has.
+
+	PlanWaypoint answers without doing anything, so a tooltip can say what a click will
+	do before it is clicked:
+
+	  "native"  the waypoint can be set on this map, and our marker is drawn too
+	  "marker"  the map is usable, but there is no waypoint to set: our marker alone
+	  nil       this client does not know the map; nothing can be marked on it
+]]
+local function CanSetNativeWaypoint(mapID)
+	if not (C_Map and C_Map.SetUserWaypoint and C_Map.CanSetUserWaypointOnMap
+		and C_Map.ClearUserWaypoint) then
+		return false
+	end
+	if not (UiMapPoint and UiMapPoint.CreateFromCoordinates) then return false end
+	local ok, can = pcall(C_Map.CanSetUserWaypointOnMap, mapID)
+	return ok and can == true
+end
+
+function Compat.PlanWaypoint(mapID)
+	if not Compat.IsMapUsable(mapID) then return nil end
+	return CanSetNativeWaypoint(mapID) and "native" or "marker"
+end
+
+-- The waypoint we set, as { mapID, x, y }, so that clearing ours never removes one the
+-- player placed afterwards. Not saved: after a reload a waypoint we set is simply the
+-- player's.
+local ourWaypoint
+
+--[[
+	Sets the waypoint at x, y (0..1) where PlanWaypoint says "native", and returns the
+	word for what happened. This replaces whatever user waypoint the player had: the
+	client holds only one.
+
+	The arrow is switched on where C_SuperTrack has the call and skipped where not; a
+	waypoint without it is still a waypoint. If setting it raises, the answer is
+	"marker" and nothing is remembered as ours.
+]]
+function Compat.SetWaypoint(mapID, x, y)
+	local plan = Compat.PlanWaypoint(mapID)
+	if plan ~= "native" then return plan end
+
+	local made, point = pcall(UiMapPoint.CreateFromCoordinates, mapID, x, y)
+	if not made or not point then return "marker" end
+	if not pcall(C_Map.SetUserWaypoint, point) then return "marker" end
+
+	ourWaypoint = { mapID = mapID, x = x, y = y }
+	if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+		pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
+	end
+	return "native"
+end
+
+-- Coordinates come back from the client as floats, so "the same place" is a tolerance.
+local WAYPOINT_TOLERANCE = 0.001
+
+local function IsStillOurWaypoint()
+	-- A client that cannot be asked: ours is assumed to be the one still there.
+	if not C_Map.GetUserWaypoint then return true end
+	local ok, point = pcall(C_Map.GetUserWaypoint)
+	if not ok or type(point) ~= "table" then return false end
+	local position = point.position
+	if type(position) ~= "table" or not position.x or not position.y then return false end
+	return point.uiMapID == ourWaypoint.mapID
+		and math.abs(position.x - ourWaypoint.x) <= WAYPOINT_TOLERANCE
+		and math.abs(position.y - ourWaypoint.y) <= WAYPOINT_TOLERANCE
+end
+
+--[[
+	Removes the waypoint SetWaypoint set, and only that one: true when it did.
+
+	false when we never set one, when the player has since removed it, or when the
+	waypoint now on the map is somewhere else -- the player placed their own after
+	ours, and it is theirs to keep. Either way ours is forgotten afterwards.
+]]
+function Compat.ClearWaypoint()
+	local ours = ourWaypoint ~= nil
+	local cleared = false
+	if ours and C_Map and C_Map.ClearUserWaypoint and IsStillOurWaypoint() then
+		cleared = pcall(C_Map.ClearUserWaypoint) and true or false
+	end
+	ourWaypoint = nil
+	return cleared
+end
+
+--[[
 What to hand a scroll box's `SetDataProvider` so the list stays where it is scrolled to
 instead of returning to the top: the client's own constant, or nil where it has none.
 

@@ -247,6 +247,129 @@ local function ProbeEvents(...)
 end
 
 --[[
+	What this client offers for marking a place, /run AGC_ProbeWaypoint().
+
+	Compat.SetWaypoint feature-detects the game's own waypoint and falls back to our map
+	marker without it. Which clients have which calls cannot be told from outside the
+	game, so this prints all of it at once: the calls, whether a waypoint may be set on
+	the map the player is standing on and in a capital, the waypoint there is now, the
+	route Compat would take, and the map canvas the marker is drawn on.
+
+	It sets and clears nothing. The last two lines arrive later: the arguments of the
+	next QUEST_ACCEPTED and the next QUEST_TURNED_IN, once each, because where the quest
+	id sits in them differs by client.
+]]
+local function Presence(namespace, name)
+	if type(namespace) ~= "table" then return "absent (no namespace)" end
+	return type(namespace[name]) == "function" and "present" or "absent"
+end
+
+-- A call that may be missing or may raise, as text either way.
+local function Ask(fn, ...)
+	if type(fn) ~= "function" then return "n/a" end
+	local ok, value = pcall(fn, ...)
+	if not ok then return "error: " .. tostring(value) end
+	return tostring(value)
+end
+
+local function DescribeWaypoint()
+	if not (C_Map and C_Map.GetUserWaypoint) then return "n/a" end
+	local ok, point = pcall(C_Map.GetUserWaypoint)
+	if not ok then return "error: " .. tostring(point) end
+	if type(point) ~= "table" then return "none" end
+	local position = point.position
+	if type(position) ~= "table" then return "map " .. tostring(point.uiMapID) .. ", no position" end
+	return ("map %s at %.4f, %.4f"):format(tostring(point.uiMapID),
+		tonumber(position.x) or -1, tonumber(position.y) or -1)
+end
+
+local function DescribeArguments(...)
+	local parts = { }
+	for index = 1, select("#", ...) do
+		local value = select(index, ...)
+		parts[index] = ("%d=%s (%s)"):format(index, tostring(value), type(value))
+	end
+	return #parts > 0 and table.concat(parts, ", ") or "no arguments"
+end
+
+-- Stormwind and Orgrimmar under the classic line's map ids, then under mainline's.
+-- Which pair this client knows is itself part of the answer.
+local WAYPOINT_PROBE_CITIES = { 1453, 1454, 84, 85 }
+local WAYPOINT_PROBE_EVENTS = { "QUEST_ACCEPTED", "QUEST_TURNED_IN" }
+
+local waypointEventFrame
+
+local function ProbeWaypointEvents()
+	waypointEventFrame = waypointEventFrame or CreateFrame("Frame")
+	waypointEventFrame:SetScript("OnEvent", function(frame, event, ...)
+		Header(event .. " arguments")
+		Line(event, DescribeArguments(...))
+		pcall(frame.UnregisterEvent, frame, event)
+	end)
+	local skipped = Compat.RegisterEvents(waypointEventFrame, unpack(WAYPOINT_PROBE_EVENTS))
+	Line("waiting for", table.concat(WAYPOINT_PROBE_EVENTS, ", ")
+		.. " -- accept a quest and hand one in")
+	if skipped then
+		Line("restricted, will not be seen", table.concat(skipped, ", "))
+	end
+end
+
+local function ProbeWaypoint()
+	Header("Waypoint API")
+	Line("C_Map.SetUserWaypoint", Presence(C_Map, "SetUserWaypoint"))
+	Line("C_Map.CanSetUserWaypointOnMap", Presence(C_Map, "CanSetUserWaypointOnMap"))
+	Line("C_Map.GetUserWaypoint", Presence(C_Map, "GetUserWaypoint"))
+	Line("C_Map.ClearUserWaypoint", Presence(C_Map, "ClearUserWaypoint"))
+	Line("C_Map.HasUserWaypoint", Presence(C_Map, "HasUserWaypoint"))
+	Line("UiMapPoint.CreateFromCoordinates", Presence(UiMapPoint, "CreateFromCoordinates"))
+	Line("C_SuperTrack.SetSuperTrackedUserWaypoint", Presence(C_SuperTrack, "SetSuperTrackedUserWaypoint"))
+	Line("C_SuperTrack.IsSuperTrackingUserWaypoint", Presence(C_SuperTrack, "IsSuperTrackingUserWaypoint"))
+	Line("C_Navigation", type(C_Navigation) == "table" and "present" or "absent")
+
+	Header("Waypoint now")
+	Line("HasUserWaypoint()", Ask(C_Map and C_Map.HasUserWaypoint))
+	Line("GetUserWaypoint()", DescribeWaypoint())
+	Line("IsSuperTrackingUserWaypoint()", Ask(C_SuperTrack and C_SuperTrack.IsSuperTrackingUserWaypoint))
+
+	Header("Waypoint by map")
+	local here = C_Map and C_Map.GetBestMapForUnit and select(2, pcall(C_Map.GetBestMapForUnit, "player"))
+	local maps = { }
+	if type(here) == "number" then maps[#maps + 1] = here end
+	for _, mapID in ipairs(WAYPOINT_PROBE_CITIES) do
+		maps[#maps + 1] = mapID
+	end
+	Line("player's map", here)
+	for index, mapID in ipairs(maps) do
+		local label = (index == 1 and mapID == here) and "here" or "city"
+		Line(("%s %d"):format(label, mapID), ("known %s, CanSetUserWaypointOnMap %s, PlanWaypoint %s"):format(
+			tostring(Compat.IsMapUsable(mapID)),
+			Ask(C_Map and C_Map.CanSetUserWaypointOnMap, mapID),
+			tostring(Compat.PlanWaypoint(mapID))))
+	end
+
+	Header("Map canvas")
+	local frame = WorldMapFrame
+	Line("WorldMapFrame", frame and "present" or "absent")
+	if frame then
+		Line("WorldMapFrame.OnMapChanged", type(frame.OnMapChanged))
+		Line("WorldMapFrame.GetCanvas", type(frame.GetCanvas))
+		local ok, canvas = false, nil
+		if type(frame.GetCanvas) == "function" then
+			ok, canvas = pcall(frame.GetCanvas, frame)
+		end
+		if ok and canvas then
+			Line("canvas size", Ask(canvas.GetWidth, canvas) .. " x " .. Ask(canvas.GetHeight, canvas))
+			Line("canvas scale", Ask(canvas.GetScale, canvas))
+		else
+			Line("canvas", ok and "nil" or ("unavailable: " .. tostring(canvas)))
+		end
+	end
+
+	Header("Quest events")
+	ProbeWaypointEvents()
+end
+
+--[[
 	Collects the ids Forever's data is missing, /agcids.
 
 	encounterID is matched against the first argument of ENCOUNTER_END and BOSS_KILL,
@@ -338,6 +461,8 @@ SlashCmdList["AGCPROBEEVENTS"] = function(msg)
 		ProbeEvents()
 	end
 end
+
+_G.AGC_ProbeWaypoint = ProbeWaypoint
 
 _G.AGC_Probe = Probe
 

@@ -411,6 +411,118 @@ function QuestService.GetDetailLines(quest)
 	return DetailLines(quest)
 end
 
+--[[
+	The mark: the one place currently pinned, { questID, role, mapID, x, y, title,
+	waypoint }.
+
+	`role` is "start" or "turnin" and says which end of the quest the place is; both it
+	and `questID` are nil for a mark made by SetMarkAt, which belongs to no quest.
+	`x` and `y` are 0..1 on `mapID`, `title` is the place's name, and `waypoint` is what
+	Compat.SetWaypoint answered: "native" when the game's own waypoint was set as well,
+	"marker" when ours is all there is.
+
+	Not saved. After a reload the mark is forgotten, and a waypoint we set stays where
+	it is until the player clears it.
+]]
+local mark
+local markListeners = { }
+
+function QuestService.RegisterMarkListener(listener)
+	table.insert(markListeners, listener)
+end
+
+local function NotifyMarkChanged()
+	for _, listener in ipairs(markListeners) do
+		listener()
+	end
+end
+
+-- The only caller of Compat.ClearWaypoint: a waypoint goes when its mark does, and at
+-- no other time. Says nothing to the listeners; the callers do, once each.
+local function DropMark()
+	if not mark then return false end
+	mark = nil
+	Compat.ClearWaypoint()
+	return true
+end
+
+-- The old mark is dropped before the new waypoint is set, so a new place that cannot
+-- take a waypoint does not leave the old one behind.
+local function PlaceMark(questID, role, mapID, x, y, title)
+	if type(x) ~= "number" or type(y) ~= "number" then return nil end
+	if not Compat.PlanWaypoint(mapID) then return nil end
+	DropMark()
+	mark = {
+		questID = questID, role = role, mapID = mapID, x = x, y = y, title = title,
+		waypoint = Compat.SetWaypoint(mapID, x, y),
+	}
+	NotifyMarkChanged()
+	return mark
+end
+
+--[[
+	Marks where a quest starts (`role` "start") or is handed in ("turnin"), replacing
+	any mark there was, and returns the new mark.
+
+	nil, with the old mark left exactly as it was, when that place has no point or is on
+	a map this client does not know: there is nothing to pin.
+]]
+function QuestService.SetMark(quest, role)
+	local place
+	if role == "start" then
+		place = QuestService.GetStart(quest)
+	elseif role == "turnin" then
+		place = QuestService.GetTurnIn(quest)
+	end
+	if not place or not place.mapID then return nil end
+	return PlaceMark(quest.id, role, place.mapID, place.x, place.y, place.name)
+end
+
+-- A mark that belongs to no quest, for the AGC_Waypoint helper. Refused on the same
+-- terms, and never cleared by a quest being accepted or handed in.
+function QuestService.SetMarkAt(mapID, x, y, title)
+	return PlaceMark(nil, nil, mapID, x, y, title)
+end
+
+function QuestService.GetMark()
+	return mark
+end
+
+-- The mark when it is on this map, else nil: what the map marker draws.
+function QuestService.GetMarkOn(mapID)
+	if mark and mapID and mark.mapID == mapID then return mark end
+	return nil
+end
+
+-- Forgets the mark and takes our waypoint with it. true when there was one.
+function QuestService.ClearMark()
+	if not DropMark() then return false end
+	NotifyMarkChanged()
+	return true
+end
+
+--[[
+	A mark has done its job once the player has done what it pointed at: accepted the
+	quest for a `start` mark, handed it in for a `turnin` mark.
+
+	The events only say "look again". Their arguments are not read, because where the
+	quest id sits differs by client (/run AGC_ProbeWaypoint() prints what this one
+	sends); the mark's own quest is asked about instead. The game is asked directly
+	rather than through GetState, so previewing quest states cannot clear a mark.
+]]
+local function ReconcileMark()
+	if not mark or not mark.questID then return end
+	local done = IsCompleted(mark.questID)
+	if mark.role == "start" then
+		done = done or IsOnQuest(mark.questID)
+	end
+	if done then QuestService.ClearMark() end
+end
+
+local markFrame = CreateFrame("Frame")
+markFrame:SetScript("OnEvent", ReconcileMark)
+Compat.RegisterEvents(markFrame, "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE")
+
 function QuestService.HasQuests(instanceName)
 	if not instanceName then return false end
 	local quests = byInstance[instanceName]

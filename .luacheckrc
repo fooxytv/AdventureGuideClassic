@@ -85,6 +85,7 @@ globals = {
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_QuestHelp", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_ProbeWaypoint",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
@@ -137,6 +138,9 @@ read_globals = {
 
     -- Encounter journal, quest log, map and lockout APIs
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",
+    -- The game's own waypoint. Not on every client, so Compat.SetWaypoint tests for
+    -- each call; C_Navigation is only reported by AGC_ProbeWaypoint.
+    "UiMapPoint", "C_SuperTrack", "C_Navigation",
     "EJ_GetInstanceByIndex", "EJ_GetNumTiers",
     "GetNumSavedInstances", "GetSavedInstanceInfo", "INSTANCE_RESET_SUCCESS",
     -- The classic-line half of Compat.GetQuestLogEntry. Both are gone on the

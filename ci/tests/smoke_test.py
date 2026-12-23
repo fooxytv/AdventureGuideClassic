@@ -3115,6 +3115,146 @@ PROBE = """
         out.retainScrollPosition = tostring(absent) .. "," .. tostring(without) .. "," .. tostring(present)
     end
 
+    -- The waypoint accessors and the mark. The stub has no waypoint API, because which
+    -- clients have one is not known; each case installs the fakes it needs and the
+    -- block removes them all on the way out.
+    do
+        local calls, current = { }, nil
+        local function log() local s = table.concat(calls, ","); calls = { }; return s end
+        local getMapInfo = C_Map.GetMapInfo
+
+        -- The stub as it stands: no waypoint API at all.
+        out.waypointPlanBare = tostring(Compat.PlanWaypoint(1456))
+        out.waypointSetBare = tostring(Compat.SetWaypoint(1456, 0.756, 0.312))
+        out.waypointClearBare = Compat.ClearWaypoint() and 1 or 0
+        C_Map.GetMapInfo = function() return nil end
+        out.waypointPlanNoMap = tostring(Compat.PlanWaypoint(1456))
+        out.waypointSetNoMap = tostring(Compat.SetWaypoint(1456, 0.5, 0.5))
+        C_Map.GetMapInfo = getMapInfo
+
+        C_Map.CanSetUserWaypointOnMap = function(mapID) return mapID ~= 999 end
+        C_Map.SetUserWaypoint = function(point)
+            current = point
+            calls[#calls + 1] = ("set %d %.3f %.3f"):format(point.uiMapID, point.position.x, point.position.y)
+        end
+        C_Map.GetUserWaypoint = function() return current end
+        C_Map.ClearUserWaypoint = function() current = nil; calls[#calls + 1] = "clear" end
+        _G.UiMapPoint = { CreateFromCoordinates = function(mapID, x, y)
+            return { uiMapID = mapID, position = { x = x, y = y } }
+        end }
+
+        -- Without C_SuperTrack the waypoint is still set.
+        out.waypointSetNoTrack = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+        Compat.ClearWaypoint(); log()
+
+        _G.C_SuperTrack = { SetSuperTrackedUserWaypoint = function(on)
+            calls[#calls + 1] = "track " .. tostring(on)
+        end }
+        out.waypointPlanNative = tostring(Compat.PlanWaypoint(1456)) .. "," .. tostring(Compat.PlanWaypoint(999))
+        out.waypointSetNative = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+        out.waypointClearOurs = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        out.waypointClearTwice = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- The player places their own after ours: ours is forgotten, theirs is left.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456, position = { x = 0.1, y = 0.9 } }
+        out.waypointLeavesForeign = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
+        current = nil
+
+        -- The player removed ours themselves: nothing is left to clear.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = nil
+        out.waypointClearGone = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- A client that cannot read the waypoint back: ours is assumed still there.
+        local getWas = C_Map.GetUserWaypoint
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        C_Map.GetUserWaypoint = nil
+        out.waypointClearUnreadable = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        C_Map.GetUserWaypoint = getWas
+
+        -- A raise inside the client call degrades rather than escaping.
+        local setWas = C_Map.SetUserWaypoint
+        C_Map.SetUserWaypoint = function() error("raised") end
+        out.waypointSetRaises = tostring(Compat.SetWaypoint(1456, 0.5, 0.5))
+        C_Map.SetUserWaypoint = setWas
+        log()
+
+        -- The mark.
+        local quest = { id = 990021, name = "Marked", startedBy = "Giver", startZone = "Zone A",
+            startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } }
+        local other = { id = 990022, name = "Other", startedBy = "Elder", startZone = "Zone C",
+            startZoneMap = 1458, startAt = { 10, 20 } }
+        local pointless = { id = 990023, name = "No point", startedBy = "Ghost", startZone = "Zone A",
+            startZoneMap = 1456 }
+        local changes = 0
+        QuestService.RegisterMarkListener(function() changes = changes + 1 end)
+
+        local mark = QuestService.SetMark(quest, "start")
+        out.markSet = ("%d|%s|%d|%.3f|%.3f|%s|%s"):format(mark.questID, mark.role, mark.mapID,
+            mark.x, mark.y, mark.title, tostring(mark.waypoint)) .. ":" .. log()
+        out.markOn = ((QuestService.GetMarkOn(1456) == QuestService.GetMark()) and 1 or 0)
+            .. "," .. (QuestService.GetMarkOn(1457) == nil and 1 or 0)
+
+        -- Previewing quest states must not clear it.
+        QuestService.SetPreviewState("completed")
+        _G.__FireEvent("QUEST_LOG_UPDATE")
+        out.markSurvivesPreview = QuestService.GetMark() ~= nil and 1 or 0
+        QuestService.SetPreviewState(nil)
+
+        -- Accepted, with Era's argument order and then the mainline family's.
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markStaysUntilAccepted = QuestService.GetMark() ~= nil and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990021] = true
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markClearedOnAccept = (QuestService.GetMark() == nil and 1 or 0) .. ":" .. log()
+        QuestService.SetMark(other, "start"); log()
+        _G.AGC_TEST_ON_QUESTS[990022] = true
+        _G.__FireEvent("QUEST_ACCEPTED", 990022)
+        out.markClearedOnAcceptMainline = QuestService.GetMark() == nil and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990022] = nil
+        log()
+
+        -- A hand-in mark outlives accepting and goes on turn-in.
+        QuestService.SetMark(quest, "turnin"); log()
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markTurnInSurvivesAccept = QuestService.GetMark() ~= nil and 1 or 0
+        _G.AGC_TEST_COMPLETED_QUESTS[990021] = true
+        _G.__FireEvent("QUEST_TURNED_IN", 990021, 0, 0)
+        out.markClearedOnTurnIn = (QuestService.GetMark() == nil and 1 or 0) .. ":" .. log()
+        _G.AGC_TEST_ON_QUESTS[990021], _G.AGC_TEST_COMPLETED_QUESTS[990021] = nil, nil
+
+        -- Picking another clears the old waypoint before setting the new one.
+        QuestService.SetMark(quest, "start"); log()
+        QuestService.SetMark(other, "start")
+        out.markReplaceCalls = log() .. "|" .. QuestService.GetMark().questID
+
+        -- A quest with no point, or on a map this client lacks, changes nothing.
+        out.markRefusesPointless = (QuestService.SetMark(pointless, "start") == nil
+            and QuestService.GetMark().questID == 990022) and 1 or 0
+        C_Map.GetMapInfo = function() return nil end
+        out.markRefusesUnusableMap = (QuestService.SetMark(quest, "start") == nil
+            and QuestService.GetMark().questID == 990022) and 1 or 0
+        C_Map.GetMapInfo = getMapInfo
+
+        local before = changes
+        out.markDismiss = (QuestService.ClearMark() and 1 or 0) .. ":" .. log()
+            .. ":" .. (QuestService.GetMark() == nil and 1 or 0) .. ":" .. (changes - before)
+        out.markDismissTwice = QuestService.ClearMark() and 1 or 0
+
+        local at = QuestService.SetMarkAt(1456, 0.25, 0.75, "Here")
+        out.markAt = ("%s|%s|%d|%s"):format(tostring(at.questID), tostring(at.role), at.mapID, at.title)
+        _G.__FireEvent("QUEST_LOG_UPDATE")
+        out.markAtSurvivesEvents = QuestService.GetMark() ~= nil and 1 or 0
+        QuestService.ClearMark()
+
+        C_Map.CanSetUserWaypointOnMap, C_Map.SetUserWaypoint = nil, nil
+        C_Map.GetUserWaypoint, C_Map.ClearUserWaypoint = nil, nil
+        _G.UiMapPoint, _G.C_SuperTrack = nil, nil
+    end
+
     return out
 
 """
@@ -3178,6 +3318,34 @@ QUEST_HELP_EXPECTED = {
     "searchQuestGiverInside": "Probe Cellar:Probe Cellarman:inside the dungeon",
     "searchQuestNoGiver": "Probe Orphan:nil:nil",
     "retainScrollPosition": "nil,nil,retain",
+    # Waypoints: the word is the route taken, and what follows the colon is every call
+    # that reached the client, in order.
+    "waypointPlanBare": "marker", "waypointSetBare": "marker", "waypointClearBare": 0,
+    "waypointPlanNoMap": "nil", "waypointSetNoMap": "nil",
+    "waypointSetNoTrack": "native:set 1456 0.756 0.312",
+    "waypointPlanNative": "native,marker",
+    "waypointSetNative": "native:set 1456 0.756 0.312,track true",
+    "waypointClearOurs": "1:clear",
+    "waypointClearTwice": "0:",
+    "waypointLeavesForeign": "0::1",
+    "waypointClearGone": "0:",
+    "waypointClearUnreadable": "1:clear",
+    "waypointSetRaises": "marker",
+    "markSet": "990021|start|1456|0.756|0.312|Giver|native:set 1456 0.756 0.312,track true",
+    "markOn": "1,1",
+    "markSurvivesPreview": 1,
+    "markStaysUntilAccepted": 1,
+    "markClearedOnAccept": "1:clear",
+    "markClearedOnAcceptMainline": 1,
+    "markTurnInSurvivesAccept": 1,
+    "markClearedOnTurnIn": "1:clear",
+    "markReplaceCalls": "clear,set 1458 0.100 0.200,track true|990022",
+    "markRefusesPointless": 1,
+    "markRefusesUnusableMap": 1,
+    "markDismiss": "1:clear:1:1",
+    "markDismissTwice": 0,
+    "markAt": "nil|nil|1456|Here",
+    "markAtSurvivesEvents": 1,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
