@@ -2746,11 +2746,19 @@ PROBE = """
     do
         local problems, seen = { }, { }
         local points, objectives, turnIns = 0, 0, 0
+        -- The largest number in any point. Percentages reach well past 1; a set that
+        -- never does was written as fractions, and every pin would land in a corner.
+        local largest = 0
         local function isPoint(value)
-            return type(value) == "table" and #value == 2
+            if not (type(value) == "table" and #value == 2
                 and type(value[1]) == "number" and type(value[2]) == "number"
-                and value[1] >= 0 and value[1] <= 100 and value[2] >= 0 and value[2] <= 100
+                and value[1] >= 0 and value[1] <= 100 and value[2] >= 0 and value[2] <= 100) then
+                return false
+            end
+            largest = math.max(largest, value[1], value[2])
+            return true
         end
+        local function isSide(value) return value == nil or value == "Alliance" or value == "Horde" end
         local function isMap(value) return type(value) == "number" and value > 0 end
         local function named(list)
             if list == nil then return true end
@@ -2774,6 +2782,25 @@ PROBE = """
             if quest.endAt ~= nil then
                 if not isPoint(quest.endAt) then bad("endAt") end
                 if not isMap(quest.endZoneMap) then bad("endAt without a map") end
+                if quest.endsInside then bad("endAt and endsInside") end
+            end
+            if quest.endsInside ~= nil and not (quest.endsInside == true and quest.endedBy) then bad("endsInside") end
+            if quest.startsInside ~= nil and quest.startsInside ~= true then bad("startsInside") end
+            if not isSide(quest.startSide) then bad("startSide") end
+            if quest.startSide and (quest.startKind or not quest.startedBy) then bad("startSide without an NPC") end
+            if quest.otherStarts ~= nil then
+                if type(quest.otherStarts) ~= "table" or #quest.otherStarts == 0 then bad("otherStarts") end
+                if quest.startKind or not quest.startedBy then bad("otherStarts without an NPC") end
+                for index, other in ipairs(type(quest.otherStarts) == "table" and quest.otherStarts or { }) do
+                    local which = "otherStarts[" .. index .. "] "
+                    if type(other.startedBy) ~= "string" or other.startedBy == "" then bad(which .. "startedBy") end
+                    if not isSide(other.startSide) then bad(which .. "startSide") end
+                    if other.startAt ~= nil then
+                        if not isPoint(other.startAt) then bad(which .. "startAt") end
+                        if not isMap(other.startZoneMap) then bad(which .. "startAt without a map") end
+                        if other.startsInside then bad(which .. "startAt and startsInside") end
+                    end
+                end
             end
             if quest.startKind ~= nil and quest.startKind ~= "object" and quest.startKind ~= "item" then bad("startKind") end
             if quest.startKind ~= nil and not quest.startedBy then bad("startKind without startedBy") end
@@ -2796,6 +2823,7 @@ PROBE = """
         table.sort(problems)
         out.questDataProblems = table.concat(problems, "; ")
         out.questDataHasPoints = points > 0 and 1 or 0
+        out.questDataPointsArePercent = largest > 1 and 1 or 0
         out.questDataHasObjectives = objectives > 0 and 1 or 0
         out.questDataHasTurnIns = turnIns > 0 and 1 or 0
     end
@@ -2809,6 +2837,7 @@ PROBE = """
 QUEST_HELP_EXPECTED = {
     "questDataProblems": "",
     "questDataHasPoints": 1,
+    "questDataPointsArePercent": 1,
     "questDataHasObjectives": 1,
     "questDataHasTurnIns": 1,
 }
