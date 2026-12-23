@@ -323,8 +323,8 @@ function UI.BuildCreate()
 	panel.BackButton:SetPoint("BOTTOMLEFT", 6, 4)
 	panel.BackButton:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
-		-- Started from a quest search, Back returns to that search.
-		UI.ShowPanel(state.questID and "search" or "category")
+		-- Started from a search, Back returns to that search.
+		UI.ShowPanel((state.questID or state.createFromSearch) and "search" or "category")
 	end)
 
 	panel.PostButton = UI.CreateButton(panel, "", 130)

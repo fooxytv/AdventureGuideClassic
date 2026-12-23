@@ -12,6 +12,8 @@ local Quest = ns.Quest
 
 local ROW_HEIGHT = 54
 local DATA_DISPLAY_WIDTH = 200
+-- Between the activity and the zone on a row's second line.
+local AREA_GAP = 8
 local DELISTED = { r = 0.3, g = 0.3, b = 0.3 }
 
 local function SendTell(name)
@@ -352,7 +354,16 @@ local function CreateRowWidgets(row, panel)
 	row.ActivityName:SetJustifyH("LEFT")
 	row.ActivityName:SetWordWrap(false)
 
-	row.Comment = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	-- Where the leader is, at the right-hand end of the activity line. A text
+	-- of its own, so it is the activity that gets cut short and never the zone.
+	row.Area = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	row.Area:SetPoint("TOPRIGHT", row.Name, "BOTTOMRIGHT")
+	row.Area:SetHeight(15)
+	row.Area:SetJustifyH("RIGHT")
+	row.Area:SetWordWrap(false)
+	row.Area:Hide()
+
+	row.Comment =row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	row.Comment:SetPoint("TOPLEFT", row.ActivityName, "BOTTOMLEFT")
 	row.Comment:SetHeight(15)
 	row.Comment:SetJustifyH("LEFT")
@@ -414,6 +425,7 @@ local function UpdateRow(row)
 	if not result then
 		row.Name:SetText("")
 		row.ActivityName:SetText("")
+		row.Area:Hide()
 		row.Comment:SetText("")
 		row.Selected:Hide()
 		row.ClassRoles:Hide()
@@ -439,6 +451,9 @@ local function UpdateRow(row)
 	-- Anything else (a player count, a comment, nothing) is left to Blizzard's.
 	local useRoleCounts = not useClassRoles and not result.isSolo
 		and (listsMembers or (displayType ~= nil and displayType == Enum.LFGListDisplayType.RoleCount))
+	-- A lone player gets the same discs as a group: one in their class colour
+	-- for each role they list, starting where a group's first disc does.
+	local useSoloRoles = result.isSolo and not result.hasSelf and result.classFilename ~= nil
 
 	-- Worked out from the window rather than the row: a row has no width yet the
 	-- first time it is filled in.
@@ -446,6 +461,8 @@ local function UpdateRow(row)
 	local rightWidth = 0
 	if useClassRoles then
 		rightWidth = maxPlayers * ICON_STEP + 12
+	elseif useSoloRoles then
+		rightWidth = MAX_ICON_SLOTS * ICON_STEP + 12
 	elseif useRoleCounts then
 		rightWidth = COUNTS_WIDTH + 12
 	elseif row.DataDisplay then
@@ -453,7 +470,6 @@ local function UpdateRow(row)
 	end
 	local textWidth = rowWidth - 20 - rightWidth
 	row.Name:SetWidth(textWidth)
-	row.ActivityName:SetWidth(textWidth)
 	row.Comment:SetWidth(textWidth)
 
 	local nameColor = result.classFilename and RAID_CLASS_COLORS[result.classFilename] or NORMAL_FONT_COLOR
@@ -472,26 +488,43 @@ local function UpdateRow(row)
 	row.Name:SetText(name)
 	row.Name:SetTextColor(nameColor.r, nameColor.g, nameColor.b)
 
-	-- Activity, then where the leader (or lone player) is: "Deadmines - Westfall".
+	-- Activity on the left, where the leader (or lone player) is on the right.
 	-- A group listed for a quest shows the quest instead of the zone it is under.
 	local activityText = result.questID and Quest.Title(result.questID) or result.activityText
 	if result.hasSelf then
 		activityText = L("LFG_SELF_LISTING", activityText)
 	end
-	if result.area and not result.hasSelf then
-		local areaText = result.isDelisted and result.area or ColorText(HIGHLIGHT_FONT_COLOR, result.area)
-		activityText = activityText .. " - " .. areaText
-	end
 	row.ActivityName:SetText(activityText)
 	row.ActivityName:SetTextColor(activityColor.r, activityColor.g, activityColor.b)
 
-	row.ClassRoles:SetShown(useClassRoles)
+	-- The zone takes the room its name needs, up to half the line, and the
+	-- activity is cut short to fit beside it.
+	local areaWidth = 0
+	local showArea = result.area ~= nil and not result.hasSelf
+	if showArea then
+		local areaColor = result.isDelisted and DELISTED or HIGHLIGHT_FONT_COLOR
+		row.Area:SetWidth(0) -- no fixed width, so the next line measures the whole name
+		row.Area:SetText(result.area)
+		row.Area:SetTextColor(areaColor.r, areaColor.g, areaColor.b)
+		areaWidth = math.min(math.ceil(row.Area:GetStringWidth()), math.floor(textWidth / 2))
+		row.Area:SetWidth(areaWidth)
+	end
+	row.Area:SetShown(showArea)
+	row.ActivityName:SetWidth(textWidth - (showArea and areaWidth + AREA_GAP or 0))
+
+	local useStrip = not useClassRoles and not useSoloRoles and not useRoleCounts and displayType ~= nil
+	row.ClassRoles:SetShown(useClassRoles or useSoloRoles)
 	row.RoleCounts:SetShown(useRoleCounts)
 	if row.DataDisplay then
-		row.DataDisplay:SetShown(not useClassRoles and not useRoleCounts and displayType ~= nil)
+		row.DataDisplay:SetShown(useStrip)
 	end
 	if useClassRoles then
 		UpdateClassRoles(row, maxPlayers, result.isDelisted)
+	elseif useSoloRoles then
+		local members = Model.SoloMembers(result.classFilename, result.soloRoles)
+		UI.ShowClassRoles(row.ClassRoles, members, #members, result.isDelisted)
+		-- As wide as a full group's, so the discs start in the same place.
+		row.ClassRoles:SetWidth(MAX_ICON_SLOTS * ICON_STEP)
 	elseif useRoleCounts then
 		ShowRoleCounts(row.RoleCounts, C_LFGList.GetSearchResultMemberCounts(row.resultID) or {}, result.isDelisted)
 	elseif row.DataDisplay and displayType ~= nil then
@@ -502,7 +535,7 @@ local function UpdateRow(row)
 
 	-- Some activities show the comment in the right-hand strip instead of role
 	-- counts; do not print it twice.
-	local commentShownOnRight = displayType ~= nil and displayType == Enum.LFGListDisplayType.Comment
+	local commentShownOnRight = useStrip and displayType == Enum.LFGListDisplayType.Comment
 	local comment = commentShownOnRight and "" or result.comment
 
 	-- Third line: the playstyle in green, as retail shows it, then the note.
@@ -600,6 +633,12 @@ local function CreateFilterCheck(panel, extraWidth, tooltip, onToggle)
 	return check
 end
 
+-- Makes a tick box clickable through its text label, and no further: a reach
+-- wider than the label covers whatever tick box comes next in the row.
+local function ReachOverLabel(check)
+	check:SetHitRectInsets(0, -(math.ceil(check.Label:GetStringWidth()) + 4), 0, 0)
+end
+
 function UI.BuildSearch()
 	local panel = UI.NewPanel("search")
 	local state = ns.state
@@ -629,7 +668,7 @@ function UI.BuildSearch()
 		local check = CreateFilterCheck(panel, 24, _G[entry.role] or entry.role, function(checked)
 			state.roleFilter[entry.role] = checked or nil
 		end)
-		check:SetPoint("TOPLEFT", 12 + (index - 1) * 58, -74)
+		check:SetPoint("TOPLEFT", 12 + (index - 1) * 50, -74)
 		check.role = entry.role
 		check.Icon = check:CreateTexture(nil, "ARTWORK")
 		check.Icon:SetTexture("Interface\\LFGFrame\\UI-LFG-ICON-ROLES")
@@ -644,14 +683,26 @@ function UI.BuildSearch()
 	panel.PlayersOnly = CreateFilterCheck(panel, 110, L("LFGMODERN_PLAYERS_ONLY_TOOLTIP", "Hide groups and show only players who are looking for one."), function(checked)
 		state.playersOnly = checked
 	end)
-	panel.PlayersOnly:SetPoint("TOPLEFT", 200, -74)
+	panel.PlayersOnly:SetPoint("TOPLEFT", 166, -74)
 	panel.PlayersOnly.Label = panel.PlayersOnly:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	panel.PlayersOnly.Label:SetPoint("LEFT", panel.PlayersOnly, "RIGHT", 2, 0)
 	panel.PlayersOnly.Label:SetText(playersOnlyText)
+	ReachOverLabel(panel.PlayersOnly)
+
+	-- Only who is in the zone you are in: meeting stones do not summon on
+	-- Forever, so someone far away is a long wait.
+	panel.Nearby = CreateFilterCheck(panel, 50, L("LFGMODERN_NEARBY_TOOLTIP", "Show only groups and players in the zone you are in."), function(checked)
+		state.nearbyOnly = checked
+	end)
+	panel.Nearby:SetPoint("TOPLEFT", 262, -74)
+	panel.Nearby.Label = panel.Nearby:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	panel.Nearby.Label:SetPoint("LEFT", panel.Nearby, "RIGHT", 2, 0)
+	panel.Nearby.Label:SetText(L("LFGMODERN_NEARBY", "Nearby"))
+	ReachOverLabel(panel.Nearby)
 
 	-- People who have whispered while your group is listed. Only there when
 	-- somebody has.
-	panel.RequestsButton = UI.CreateButton(panel, "", 112)
+	panel.RequestsButton = UI.CreateButton(panel, "", 104)
 	panel.RequestsButton:SetPoint("TOPRIGHT", -8, -75)
 	panel.RequestsButton:Hide()
 	panel.RequestsButton:SetScript("OnClick", function()
@@ -692,13 +743,29 @@ function UI.BuildSearch()
 
 	-- Looking for a quest group and finding none: offer to start one, as retail
 	-- does.
-	panel.StartGroupButton = UI.CreateButton(panel, L("LFG_LIST_START_A_GROUP", "Start a Group"))
+	panel.StartGroupButton = UI.CreateButton(panel, L("LFG_LIST_START_A_GROUP", "Start a Group"), 104)
 	panel.StartGroupButton:SetPoint("TOP", panel.Status, "BOTTOM", 0, -12)
 	panel.StartGroupButton:Hide()
 	panel.StartGroupButton:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		C_LFGList.ClearCreationTextFields()
-		state.selected = Quest.ZoneSelection(state.categoryID, GetRealZoneText())
+		if state.questID then
+			state.selected = Quest.ZoneSelection(state.categoryID, GetRealZoneText())
+		else
+			-- What was searched for is what the group is for, as far as the
+			-- create screen offers it: a search can be for something outside
+			-- the player's level range, which that screen does not list.
+			state.selected = {}
+			for _, activityID in ipairs(Model.GetFilteredActivities(state.categoryID)) do
+				if state.filter[activityID] then
+					state.selected[activityID] = true
+				end
+			end
+			if not next(state.selected) then
+				state.selected = Model.InitialSelection(state.categoryID)
+			end
+		end
+		state.createFromSearch = true
 		UI.ShowPanel("create")
 	end)
 
@@ -744,13 +811,37 @@ function UI.BuildSearch()
 
 	function panel:UpdateResults()
 		local total, results = 0, {}
+		local questResults = 0 -- in a quest search, how many results are for the quest itself
+		local listed = 0 -- what the search found, before our own filters narrow it
 		if not state.searching and not state.searchFailed then
 			total, results = C_LFGList.GetFilteredSearchResults()
-			results = Model.FilterByPlaystyle(results or {}, state.playstyleFilter)
+			results = results or {}
+			listed = #results
+			results = Model.FilterByPlaystyle(results, state.playstyleFilter)
 			results = Model.FilterByRole(results, state.roleFilter, state.playersOnly)
-			results = Quest.FilterResults(results, state.questID)
 			if LFGBrowseUtil_SortSearchResults then
 				LFGBrowseUtil_SortSearchResults(results)
+			end
+			-- After the sort, so groups for the quest stay ahead of the rest of
+			-- the zone.
+			if state.questID then
+				local zone = Quest.ZoneSelection(state.categoryID, GetRealZoneText())
+				results, questResults = Quest.FilterResults(results, state.questID, zone)
+				-- Nearby narrows the zone's other listings only: a group for the
+				-- quest itself is wanted wherever its leader happens to stand.
+				if state.nearbyOnly then
+					local forQuest, others = {}, {}
+					for index, resultID in ipairs(results) do
+						local list = index <= questResults and forQuest or others
+						list[#list + 1] = resultID
+					end
+					for _, resultID in ipairs(Model.FilterByArea(others, GetRealZoneText())) do
+						forQuest[#forQuest + 1] = resultID
+					end
+					results = forQuest
+				end
+			elseif state.nearbyOnly then
+				results = Model.FilterByArea(results, GetRealZoneText())
 			end
 		end
 
@@ -777,9 +868,32 @@ function UI.BuildSearch()
 			self.Status:SetText("")
 		end
 
-		self.StartGroupButton:SetShown(state.questID ~= nil and #results == 0
+		-- Offered whenever nobody is listed: for the quest itself in a quest
+		-- search, at all in any other (a list our own filters emptied does not
+		-- count: there are groups, just not shown). With an empty list it sits
+		-- under the "no results" line; with the zone's other listings showing
+		-- it moves to the top right, where "your group" goes once listed (the
+		-- two are never shown together).
+		local nobodyListed
+		if state.questID then
+			nobodyListed = questResults == 0
+		else
+			nobodyListed = listed == 0
+		end
+		-- Only on the server's word: a search it never answered also leaves an
+		-- empty list, and says nothing about who is listed.
+		local offerStart = nobodyListed and state.searchAnswered
 			and not state.searching and not state.searchFailed
-			and not C_LFGList.HasActiveEntryInfo() and Model.CanEdit())
+			and not C_LFGList.HasActiveEntryInfo() and Model.CanEdit()
+		if offerStart then
+			self.StartGroupButton:ClearAllPoints()
+			if #results == 0 then
+				self.StartGroupButton:SetPoint("TOP", self.Status, "BOTTOM", 0, -12)
+			else
+				self.StartGroupButton:SetPoint("TOPRIGHT", -8, -75)
+			end
+		end
+		self.StartGroupButton:SetShown(offerStart)
 
 		self:UpdateButtons()
 	end
@@ -792,6 +906,7 @@ function UI.BuildSearch()
 			check:SetChecked(state.roleFilter[check.role] == true)
 		end
 		self.PlayersOnly:SetChecked(state.playersOnly)
+		self.Nearby:SetChecked(state.nearbyOnly)
 		self:UpdateRequestsButton()
 		self:UpdateResults()
 	end
@@ -801,6 +916,13 @@ function UI.BuildSearch()
 			self:UpdateResults()
 		elseif event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
 			local resultID = ...
+			-- In a quest search a changed note can change which results are
+			-- shown and in what order, and with Nearby a leader who moves zone
+			-- joins or leaves the list, so the whole list is worked out again.
+			if state.questID or state.nearbyOnly then
+				self:UpdateResults()
+				return
+			end
 			self.ScrollBox:ForEachFrame(function(row)
 				if row.resultID == resultID then
 					UpdateRow(row)
@@ -811,6 +933,11 @@ function UI.BuildSearch()
 			self:UpdateButtons()
 		elseif event == "LFG_LIST_AVAILABILITY_UPDATE" then
 			SetupFilterMenu(self)
+		elseif event == "ZONE_CHANGED_NEW_AREA" then
+			-- Nearby, and a quest search's zone listings, go by where you are.
+			if state.nearbyOnly or state.questID then
+				self:UpdateResults()
+			end
 		end
 	end
 end

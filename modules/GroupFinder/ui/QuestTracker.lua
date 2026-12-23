@@ -50,6 +50,8 @@ local function CanFindQuestGroups()
 		and Quest.GetCategory() ~= nil
 end
 
+UI.CanFindQuestGroups = CanFindQuestGroups
+
 function UI.WantsQuestButton(questID)
 	return CanFindQuestGroups()
 		and Quest.IsGroupQuest(questID)

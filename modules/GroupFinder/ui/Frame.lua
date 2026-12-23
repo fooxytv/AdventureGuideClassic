@@ -201,6 +201,7 @@ function UI.ExpectResults()
 	local state = ns.state
 	state.searching = true
 	state.searchFailed = false
+	state.searchAnswered = false
 	state.selectedResult = nil
 
 	searchToken = searchToken + 1
@@ -369,6 +370,7 @@ local function OnEvent(_, event, ...)
 
 	if event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then
 		state.searching, state.searchFailed = false, false
+		state.searchAnswered = true
 	elseif event == "LFG_LIST_SEARCH_FAILED" then
 		state.searching, state.searchFailed = false, true
 	elseif event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and state.submitted then
@@ -585,5 +587,6 @@ function UI.Build()
 	frame:RegisterEvent("PARTY_LEADER_CHANGED")
 	frame:RegisterEvent("PLAYER_ROLES_ASSIGNED")
 	frame:RegisterEvent("WHO_LIST_UPDATE")
+	frame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	frame:SetScript("OnEvent", OnEvent)
 end

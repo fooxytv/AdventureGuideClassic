@@ -315,10 +315,17 @@ function Model.Submit(selected, newPlayerFriendly, questID, playstyle)
 		return nil
 	end
 
+	-- The server silently drops a listing that carries a quest it has no quest
+	-- groups for (nothing is listed and no failure is reported), so the quest
+	-- goes along only when the game says it may. Otherwise the listing is an
+	-- ordinary one for the zone.
+	local canCarryQuest = questID ~= nil and C_LFGList.CanCreateQuestGroup ~= nil
+		and C_LFGList.CanCreateQuestGroup(questID) == true
+
 	local data = {
 		activityIDs = activityIDs,
 		newPlayerFriendly = newPlayerFriendly and true or false,
-		questID = questID,
+		questID = canCarryQuest and questID or nil,
 		-- Left out entirely when none is chosen, so a listing made here is then
 		-- identical to one made in the stock window, which never sends one.
 		generalPlaystyle = Model.CleanPlaystyle(playstyle),
@@ -442,6 +449,32 @@ function Model.FilterByRole(resultIDs, wanted, playersOnly)
 	return out
 end
 
+-- Narrows search results to the ones in `zone`, the zone the player is in:
+-- where a group's leader, or a lone player, is standing. Meeting stones do not
+-- summon on Forever, so this is "who could I be standing next to soon". Both
+-- names come from the game in the player's own language, so they are compared
+-- as they are. A result with no known location is not nearby. The player's own
+-- listing always stays. With no zone, nothing is narrowed.
+function Model.FilterByArea(resultIDs, zone)
+	if type(zone) ~= "string" or zone == "" then
+		return resultIDs
+	end
+	local wanted = zone:lower()
+	local out = {}
+	for _, resultID in ipairs(resultIDs) do
+		local info = C_LFGList.GetSearchResultInfo(resultID)
+		if info then
+			local leader = C_LFGList.GetSearchResultLeaderInfo(resultID)
+			local member = info.numMembers == 1 and C_LFGList.GetSearchResultPlayerInfo(resultID, 1) or nil
+			local area = Model.CleanArea((leader and leader.areaName) or (member and member.areaName))
+			if info.hasSelf or (area and area:lower() == wanted) then
+				out[#out + 1] = resultID
+			end
+		end
+	end
+	return out
+end
+
 -- The playstyle of the player's current listing, if it has one.
 function Model.GetActivePlaystyle()
 	local entry = C_LFGList.GetActiveEntryInfo()
@@ -527,15 +560,13 @@ function Model.MyGroupMembers()
 	return members
 end
 
--- The player listed on their own, in the same shape: one entry for each role
--- they are listed as able to fill, all in their own class, or a single entry
--- with no role if they ticked none.
-function Model.MySoloMembers()
-	local _, classFilename = UnitClass("player")
-	local roles = C_LFGListRoles.GetRoles() or {}
+-- Someone listed on their own, in the same shape: one entry for each role they
+-- are listed as able to fill (`roles` has tank, healer and dps flags), all in
+-- their class, or a single entry with no role if they ticked none.
+function Model.SoloMembers(classFilename, roles)
 	local members = {}
 	for _, entry in ipairs(Model.ROLES) do
-		if roles[entry.key] == true then
+		if roles and roles[entry.key] == true then
 			members[#members + 1] = { classFilename = classFilename or "", role = entry.role }
 		end
 	end
@@ -543,6 +574,12 @@ function Model.MySoloMembers()
 		members[1] = { classFilename = classFilename or "" }
 	end
 	return members
+end
+
+-- The player themselves, listed on their own.
+function Model.MySoloMembers()
+	local _, classFilename = UnitClass("player")
+	return Model.SoloMembers(classFilename, C_LFGListRoles.GetRoles())
 end
 
 -- The role to take up on joining or forming a group: the one role the player

@@ -61,6 +61,14 @@ read_globals = {
     "LFGBrowseUtil_SortSearchResults", "LFGListingComment", "LFGParentFrame", "LFGWhoListFrame",
     "QuestObjectiveTracker",
 
+    -- Questie, when it is installed: ui/QuestieTracker.lua puts the quest
+    -- button on its tracker.
+    "QuestieLoader",
+
+    -- EllesmereUI, when it is installed: ui/EllesmereTracker.lua puts the
+    -- quest button on its tracker.
+    "EllesmereUI",
+
     -- Constants, colours and strings
     "GRAY_FONT_COLOR", "GREEN_FONT_COLOR", "HIGHLIGHT_FONT_COLOR",
     "LIGHTGREEN_FONT_COLOR", "NORMAL_FONT_COLOR", "RAID_CLASS_COLORS",

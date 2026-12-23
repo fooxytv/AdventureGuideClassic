@@ -24,10 +24,13 @@ ns.state = {
 	playstyleFilter = {}, -- playstyles ticked in the search filter
 	roleFilter = {}, -- roles ticked in the search filter
 	playersOnly = false, -- search filter: hide groups, show lone players only
+	nearbyOnly = false, -- search filter: only who is in the zone the player is in
 	collapsed = {}, -- activity groups the player has opened or closed
 	selectedResult = nil, -- the search result that is highlighted
 	searching = false,
 	searchFailed = false,
+	searchAnswered = false, -- the server answered the last search (it can stay silent)
+	createFromSearch = false, -- the create screen was opened from the search screen
 	submitted = false, -- we sent a listing change and are waiting to hear back
 	questID = nil, -- set when the window was opened for a quest
 	playstyle = nil, -- the playstyle picked on the create screen, if any
@@ -240,5 +243,7 @@ loader:SetScript("OnEvent", function(_, event, ...)
 	else
 		InstallOpeners()
 		ns.UI.InstallQuestButton()
+		ns.UI.InstallQuestieButton()
+		ns.UI.InstallEllesmereButton()
 	end
 end)
