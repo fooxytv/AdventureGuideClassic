@@ -114,7 +114,12 @@ frame:SetScript("OnEvent", function(self, event, name)
 			self:UnregisterEvent("ADDON_LOADED")
 		end
 	elseif event == "PLAYER_LOGIN" then
-		print("Adventure Guide: Group Finder is off because LFGModern is enabled. Disable one of them.")
+		-- What agc/Guard.lua read, so a wrong stand-down can be told from one paste.
+		local saw = agc.saw or {}
+		print(("Adventure Guide: Group Finder is off because LFGModern is enabled. Disable one of them."
+			.. " (%s: loaded %s, state %s, loadable %s, for this character %s)"):format(
+			tostring(saw.name), tostring(saw.loaded), tostring(saw.state), tostring(saw.loadable),
+			saw.guid and tostring(saw.charLoadable) or "unknown"))
 		self:UnregisterEvent("PLAYER_LOGIN")
 	end
 end)

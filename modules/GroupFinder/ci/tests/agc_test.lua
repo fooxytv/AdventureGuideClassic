@@ -234,7 +234,19 @@ local ns
 -- Resets every global the files read or write, sets up the world, loads the
 -- module through our TOC. world.bare leaves everything but CreateFrame and
 -- SlashCmdList undefined. world.theirs describes a standalone LFGModern: nil for
--- not installed (GetAddOnInfo raises), else { loadable =, reason = }.
+-- not installed (GetAddOnInfo raises), else { loadable =, reason =, enabled = }.
+--
+-- enabled is the addon's enable state for this character: 0 off, 2 on. Left out,
+-- it is 2 unless the reason is "DISABLED". enabledAny is the state with no
+-- character named (0 none, 1 some, 2 all), and defaults to enabled. charLoadable
+-- is what IsAddOnLoadable answers for this character's GUID; left out, it is
+-- loadable and enabled.
+-- world.enableApi says where GetAddOnEnableState lives: "C_AddOns" (the default),
+-- "global" (the old one, which takes the character name first) or "none".
+-- world.player is what UnitName("player") answers and world.guid what
+-- UnitGUID("player") does; false for nil.
+local GUID = "Player-5000-0A1B2C3D"
+
 local function fresh(world)
 	frames, prints, calls = {}, {}, {}
 	CreateFrame = NewFrame
@@ -245,7 +257,7 @@ local function fresh(world)
 	LFGListUtil_FindQuestGroup = nil
 	C_AddOns, C_LFGList, C_LFGInfo, C_Timer, C_CVar, Enum = nil, nil, nil, nil, nil, nil
 	LFGVanilla_ToggleFrame, LFGVanilla_ShowFrame, LFGParentFrame = nil, nil, nil
-	UnitLevel = nil
+	UnitLevel, UnitName, UnitGUID, UNKNOWNOBJECT, GetAddOnEnableState = nil, nil, nil, nil, nil
 	print = function(...)
 		local parts = {}
 		for i = 1, select("#", ...) do
@@ -260,11 +272,14 @@ local function fresh(world)
 		-- loaded, loadable). world.ourTitle lets ours claim the title LFGModern.
 		local addons = { { name = ADDON, title = world.ourTitle or "Adventure Guide: Group Finder", loaded = true, loadable = true } }
 		if world.theirs ~= nil then
-			addons[#addons + 1] = { name = "LFGModern", title = "LFGModern", loaded = world.theirsLoaded or false, loadable = world.theirs.loadable }
+			addons[#addons + 1] = { name = "LFGModern", title = "LFGModern", loaded = world.theirsLoaded or false, loadable = world.theirs.loadable,
+				reason = world.theirs.reason, enabled = world.theirs.enabled, enabledAny = world.theirs.enabledAny,
+				charLoadable = world.theirs.charLoadable }
 		end
 		if world.renamed then
 			addons[#addons + 1] = { name = world.renamed.folder, title = world.renamed.title or "LFGModern",
-				loaded = world.renamed.loaded or false, loadable = world.renamed.loadable }
+				loaded = world.renamed.loaded or false, loadable = world.renamed.loadable,
+				reason = world.renamed.reason, enabled = world.renamed.enabled, enabledAny = world.renamed.enabledAny }
 		end
 		local function Find(key)
 			for index, addon in ipairs(addons) do
@@ -288,6 +303,79 @@ local function fresh(world)
 			end,
 			LoadAddOn = record("LoadAddOn"),
 		}
+		local player = world.player
+		if player == nil then
+			player = "Tester"
+		end
+		local guid = world.guid
+		if guid == nil then
+			guid = GUID
+		end
+		-- The addon is named by folder or index; an unknown one raises.
+		local function Enabled(key)
+			local addon = Find(key)
+			if not addon then
+				error("AddOn not found: " .. tostring(key))
+			end
+			local enabled = addon.enabled
+			if enabled == nil then
+				enabled = addon.reason == "DISABLED" and 0 or 2
+			end
+			return enabled, addon
+		end
+		-- C_AddOns.GetAddOnEnableState as Forever answered in game: the truth for
+		-- the character's GUID, "some characters" style counts for no character,
+		-- and 2 for a character *name*, whatever the ticks say.
+		local function EnableState(key, character)
+			calls[#calls + 1] = { name = "EnableState", args = { key, character } }
+			local enabled, addon = Enabled(key)
+			if character == nil then
+				return addon.enabledAny or enabled
+			elseif character == guid then
+				return enabled
+			end
+			return 2
+		end
+		local enableApi = world.enableApi or "C_AddOns"
+		if enableApi == "C_AddOns" then
+			C_AddOns.GetAddOnEnableState = EnableState
+		elseif enableApi == "global" then
+			-- The old global: character name first, and it predates GUIDs.
+			GetAddOnEnableState = function(character, key)
+				calls[#calls + 1] = { name = "EnableState", args = { key, character } }
+				local enabled, addon = Enabled(key)
+				if character == nil then
+					return addon.enabledAny or enabled
+				end
+				return character == player and enabled or 0
+			end
+		end
+		-- C_AddOns.IsAddOnLoadable: per character only when given the GUID.
+		-- world.loadableApi = false leaves it out; a function replaces it.
+		if type(world.loadableApi) == "function" then
+			C_AddOns.IsAddOnLoadable = world.loadableApi
+		elseif world.loadableApi ~= false then
+			C_AddOns.IsAddOnLoadable = function(key, character)
+				calls[#calls + 1] = { name = "IsAddOnLoadable", args = { key, character } }
+				local enabled, addon = Enabled(key)
+				local loadable = addon.loadable and true or false
+				if character == guid then
+					if addon.charLoadable ~= nil then
+						loadable = addon.charLoadable
+					else
+						loadable = loadable and enabled > 0
+					end
+				end
+				return loadable, addon.reason
+			end
+		end
+		UNKNOWNOBJECT = "Unknown"
+		UnitName = function(unit)
+			return unit == "player" and player or nil, nil
+		end
+		UnitGUID = function(unit)
+			return unit == "player" and guid or nil
+		end
 		Enum = { PremadeGroupFinderStyle = { Vanilla = 1 } }
 		C_LFGList = {
 			GetPremadeGroupFinderStyle = function() return 1 end,
@@ -410,6 +498,167 @@ check(ns.agc.standingDown == false, "E: another addon with another title is not 
 
 fresh({ ourTitle = "LFGModern" })
 check(ns.agc.standingDown == false, "E: our own folder never matches itself")
+
+---------------------------------------------------------------------------
+-- F: enabled for this character, not merely loadable. On Forever, with LFGModern
+-- unticked for the character, GetAddOnInfo still answered loadable true with an
+-- empty reason, and the module stood down for an addon that never loaded.
+---------------------------------------------------------------------------
+
+-- What the game answered: unticked for this character, ticked on others, so
+-- GetAddOnEnableState is 0 for the GUID, 1 for nobody and 2 for the name.
+local UNTICKED = { loadable = true, reason = "", enabled = 0, enabledAny = 1 }
+
+local function Asked(name, key, character)
+	for _, call in ipairs(calls) do
+		if call.name == name and call.args[1] == key and call.args[2] == character then
+			return true
+		end
+	end
+	return false
+end
+
+local function AskedByName(name)
+	for _, call in ipairs(calls) do
+		if call.name == name and call.args[2] == "Tester" then
+			return true
+		end
+	end
+	return false
+end
+
+fresh({ theirs = UNTICKED })
+check(ns.agc.standingDown == false, "F: loadable but off for this character: not standing down")
+check(type(AdventureGuideClassic_GroupFinder) == "table" and type(AdventureGuideClassic_GroupFinder.FindGroup) == "function",
+	"F: loadable but off for this character: exports AdventureGuideClassic_GroupFinder")
+check(SLASH_LFGMODERN2 == "/agcgroup", "F: loadable but off for this character: /agcgroup")
+check(Asked("EnableState", "LFGModern", GUID), "F: asks C_AddOns.GetAddOnEnableState(\"LFGModern\", guid)")
+check(not AskedByName("EnableState") and not AskedByName("IsAddOnLoadable"), "F: never asks C_AddOns by character name")
+local saw = ns.agc.saw or {}
+check(saw.name == "LFGModern" and saw.loaded == false and saw.loadable == true and saw.reason == ""
+	and saw.guid == true and saw.state == 0 and saw.charLoadable == false,
+	"F: agc.saw records what the guard read")
+for _, value in pairs(saw) do
+	check(value ~= GUID, "F: agc.saw does not hold the GUID")
+end
+
+fresh({ theirs = { loadable = true, enabled = 0, enabledAny = 1 } })
+check(ns.agc.standingDown == false, "F: the same with a nil reason: not standing down")
+
+fresh({ theirs = { loadable = true, reason = "", enabled = 0, enabledAny = 0 } })
+check(ns.agc.standingDown == false, "F: off for every character: not standing down")
+
+-- State 0 decides by itself, with or without IsAddOnLoadable.
+fresh({ loadableApi = false, theirs = UNTICKED })
+check(ns.agc.standingDown == false and ns.agc.saw.charLoadable == nil, "F: no IsAddOnLoadable, state 0: not standing down")
+fresh({ loadableApi = false, theirs = { loadable = true, enabled = 2 } })
+check(ns.agc.standingDown == true, "F: no IsAddOnLoadable, state 2: standing down")
+
+-- Ticked, but the per-character loadable says no.
+fresh({ theirs = { loadable = true, enabled = 2, charLoadable = false } })
+check(Asked("IsAddOnLoadable", "LFGModern", GUID), "F: asks C_AddOns.IsAddOnLoadable(\"LFGModern\", guid)")
+check(ns.agc.standingDown == false and AdventureGuideClassic_GroupFinder ~= nil,
+	"F: state 2 but not loadable for this character: the module runs")
+
+-- An IsAddOnLoadable that raises or answers a non-boolean is ignored.
+fresh({ theirs = { loadable = true, enabled = 2 }, loadableApi = function() error("boom") end })
+check(ns.agc.standingDown == true and ns.agc.saw.charLoadable == nil, "F: IsAddOnLoadable raises: state decides")
+fresh({ theirs = { loadable = true, enabled = 2 }, loadableApi = function() return nil end })
+check(ns.agc.standingDown == true and ns.agc.saw.charLoadable == nil, "F: IsAddOnLoadable answers nil: state decides")
+fresh({ theirs = UNTICKED, loadableApi = function() return 1 end })
+check(ns.agc.standingDown == false, "F: IsAddOnLoadable answers a number, state 0: not standing down")
+
+-- The chat line says what the guard read, on one line, without the GUID.
+fresh({ theirs = { loadable = true, reason = "", enabled = 2 } })
+Fire("ADDON_LOADED", ADDON)
+Fire("PLAYER_LOGIN")
+check(#prints == 1 and prints[1]:find("is off because LFGModern is enabled. Disable one of them.", 1, true) ~= nil,
+	"F: chat line keeps its wording")
+check(#prints == 1 and prints[1]:find("state 2", 1, true) ~= nil and prints[1]:find("loaded false", 1, true) ~= nil,
+	"F: chat line carries the state and loaded (" .. tostring(prints[1]) .. ")")
+check(#prints == 1 and prints[1]:find(GUID, 1, true) == nil and prints[1]:find("\n", 1, true) == nil,
+	"F: chat line is one line without the GUID")
+
+fresh({ theirsLoaded = true, theirs = { loadable = true, enabled = 0 } })
+Fire("ADDON_LOADED", ADDON)
+Fire("PLAYER_LOGIN")
+check(#prints == 1 and prints[1]:find("state 0", 1, true) ~= nil and prints[1]:find("loaded true", 1, true) ~= nil,
+	"F: chat line when it loaded first (" .. tostring(prints[1]) .. ")")
+
+fresh({ theirs = { loadable = true, reason = "", enabled = 2 } })
+check(ns.agc.standingDown == true, "F: on for this character, not loaded yet: standing down")
+check(AdventureGuideClassic_GroupFinder == nil, "F: on for this character, not loaded yet: exports nothing")
+
+-- Loaded is loaded, whatever the enable state says.
+fresh({ theirsLoaded = true, theirs = { loadable = true, enabled = 0 } })
+check(ns.agc.standingDown == true, "F: already loaded, enable state 0: standing down")
+fresh({ theirsLoaded = true, theirs = { loadable = false, reason = "DISABLED", enabled = 0 } })
+check(ns.agc.standingDown == true, "F: already loaded, not loadable: standing down")
+
+-- Ticked, but it will not load.
+for _, reason in ipairs({ "MISSING", "INTERFACE_VERSION", "DEP_MISSING" }) do
+	fresh({ theirs = { loadable = false, reason = reason, enabled = 2 } })
+	check(ns.agc.standingDown == false and AdventureGuideClassic_GroupFinder ~= nil,
+		"F: on but not loadable (" .. reason .. "): the module runs")
+end
+
+-- Clients without C_AddOns.GetAddOnEnableState: the old global takes the
+-- character first, and by name, since it predates GUIDs.
+fresh({ enableApi = "global", loadableApi = false, theirs = UNTICKED })
+check(Asked("EnableState", "LFGModern", "Tester"), "F: old global: called as GetAddOnEnableState(name, \"LFGModern\")")
+check(ns.agc.standingDown == false, "F: old global, off for this character: not standing down")
+fresh({ enableApi = "global", loadableApi = false, theirs = { loadable = true, enabled = 2 } })
+check(ns.agc.standingDown == true, "F: old global, on for this character: standing down")
+
+-- Neither: loadable decides, as it used to.
+fresh({ enableApi = "none", loadableApi = false, theirs = UNTICKED })
+check(count("EnableState") == 0 and ns.agc.standingDown == true, "F: no GetAddOnEnableState, loadable: standing down")
+fresh({ enableApi = "none", loadableApi = false, theirs = { loadable = false, reason = "DISABLED" } })
+check(ns.agc.standingDown == false, "F: no GetAddOnEnableState, not loadable: not standing down")
+
+-- The GUID not known yet: ask without a character, where 1 is "on for some".
+-- Never the name, which answers 2 whatever is ticked.
+for _, guid in ipairs({ false, "", 7 }) do
+	local label = "F: GUID " .. (guid == false and "nil" or guid == "" and "\"\"" or "not a string")
+	fresh({ guid = guid, theirs = { loadable = true, enabled = 0, enabledAny = 0 } })
+	check(count("EnableState") == 1 and Asked("EnableState", "LFGModern", nil), label .. ": asks without a character")
+	check(count("IsAddOnLoadable") == 0, label .. ": does not ask IsAddOnLoadable")
+	check(ns.agc.saw.guid == false, label .. ": agc.saw says the GUID was not known")
+	check(ns.agc.standingDown == false, label .. ", off for everyone: not standing down")
+	fresh({ guid = guid, theirs = { loadable = true, enabled = 0, enabledAny = 1 } })
+	check(ns.agc.standingDown == true, label .. ", on for some characters: standing down")
+end
+
+-- The old global, with the name not known yet: asks without a character.
+for _, player in ipairs({ false, "", "Unknown" }) do
+	local label = "F: old global, player name " .. (player == false and "nil" or "\"" .. player .. "\"")
+	fresh({ enableApi = "global", loadableApi = false, player = player, theirs = { loadable = true, enabled = 0, enabledAny = 0 } })
+	check(count("EnableState") == 1 and Asked("EnableState", "LFGModern", nil), label .. ": asks without a character")
+	check(ns.agc.standingDown == false, label .. ", off for everyone: not standing down")
+	fresh({ enableApi = "global", loadableApi = false, player = player, theirs = { loadable = true, enabled = 0, enabledAny = 1 } })
+	check(ns.agc.standingDown == true, label .. ", on for some characters: standing down")
+end
+
+-- A GetAddOnEnableState that raises or answers nonsense: loadable decides.
+fresh({ loadableApi = false, theirs = UNTICKED, before = function() C_AddOns.GetAddOnEnableState = function() error("boom") end end })
+check(ns.agc.standingDown == true, "F: GetAddOnEnableState raises: loadable decides")
+fresh({ loadableApi = false, theirs = UNTICKED, before = function() C_AddOns.GetAddOnEnableState = function() return nil end end })
+check(ns.agc.standingDown == true, "F: GetAddOnEnableState answers nil: loadable decides")
+fresh({ theirs = UNTICKED, before = function() C_AddOns.GetAddOnEnableState = function() error("boom") end end })
+check(ns.agc.standingDown == false, "F: GetAddOnEnableState raises: IsAddOnLoadable for the character still decides")
+
+-- The renamed folder goes through the same test, asked about by its folder name.
+fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = false, loadable = true, reason = "", enabled = 0, enabledAny = 1 } })
+check(ns.agc.standingDown == false and AdventureGuideClassic_GroupFinder ~= nil,
+	"F: renamed folder off for this character: the module runs")
+check(Asked("EnableState", "LFGModern-role-filter", GUID) and ns.agc.saw.name == "LFGModern-role-filter",
+	"F: renamed folder: asked about by its folder name")
+fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = false, loadable = true, enabled = 2 } })
+check(ns.agc.standingDown == true, "F: renamed folder on for this character: standing down")
+fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = true, loadable = true, enabled = 0 } })
+check(ns.agc.standingDown == true, "F: renamed folder already loaded, enable state 0: standing down")
+fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = false, loadable = false, reason = "MISSING", enabled = 2 } })
+check(ns.agc.standingDown == false, "F: renamed folder on but not loadable: not standing down")
 
 ---------------------------------------------------------------------------
 -- The export Adventure Guide calls: AdventureGuideClassic_GroupFinder.FindGroup

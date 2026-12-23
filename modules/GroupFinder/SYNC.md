@@ -27,9 +27,17 @@ Neither is shipped.
   (the game's LFG eye); `agc_test.lua` fails if upstream changes it and ours
   is not updated.
 - `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
-- `agc/Guard.lua` -- stands down when a standalone LFGModern is enabled, found by
-  folder name or, for a renamed folder such as a GitHub zip's `LFGModern-role-filter`,
-  by its TOC title "LFGModern".
+- `agc/Guard.lua` -- stands down when a standalone LFGModern has loaded or is going
+  to, found by folder name or, for a renamed folder such as a GitHub zip's
+  `LFGModern-role-filter`, by its TOC title "LFGModern". "Going to" means loadable
+  (`GetAddOnInfo`), ticked for this character (`C_AddOns.GetAddOnEnableState(name,
+  UnitGUID("player"))` above 0) and, where the client has it,
+  `C_AddOns.IsAddOnLoadable(name, guid)`. Recorded in game on Forever with LFGModern
+  unticked for the character and not loaded: `GetAddOnInfo` said loadable, the
+  enable state was 2 asked by character *name*, 1 asked with no character and 0
+  only by GUID; `IsAddOnLoadable` was false only by GUID. So always the GUID, never
+  the name. What it read is kept on `ns.agc.saw` and printed on the "is off" chat
+  line by `agc/Export.lua`.
 - `agc/Export.lua` -- `/agcgroup`, and what Adventure Guide calls.
 - `ci/tests/agc_test.lua` -- tests for the above.
 - `SYNC.md` -- this file.
