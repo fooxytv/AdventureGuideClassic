@@ -272,22 +272,74 @@ local function Ask(fn, ...)
 	return tostring(value)
 end
 
-local function DescribeWaypoint()
-	if not (C_Map and C_Map.GetUserWaypoint) then return "n/a" end
-	local ok, point = pcall(C_Map.GetUserWaypoint)
-	if not ok then return "error: " .. tostring(point) end
-	if type(point) ~= "table" then return "none" end
-	local position = point.position
-	if type(position) ~= "table" then return "map " .. tostring(point.uiMapID) .. ", no position" end
-	return ("map %s at %.4f, %.4f"):format(tostring(point.uiMapID),
-		tonumber(position.x) or -1, tonumber(position.y) or -1)
+-- A coordinate as text, and "absent" rather than a number that was never there.
+local function Coordinate(value)
+	if type(value) ~= "number" then return "absent" end
+	return ("%.4f"):format(value)
 end
 
+--[[
+	The waypoint on the map now, and the shape it is read back in.
+
+	Compat.ClearWaypoint only removes a waypoint it can show is the one we set, which
+	it does by reading point.uiMapID and point.position.x / .y. Whether a client hands
+	the waypoint back in that shape is the question, so every piece is printed with its
+	type, and the position is read both ways: as fields and through GetXY.
+
+	With no waypoint there is nothing to read the shape of, and the last line says how
+	to make one.
+]]
+local function ProbeCurrentWaypoint()
+	if not (C_Map and C_Map.GetUserWaypoint) then
+		Line("GetUserWaypoint()", "n/a: the call is absent, so a waypoint cannot be read back")
+		return
+	end
+	local ok, point = pcall(C_Map.GetUserWaypoint)
+	if not ok then
+		Line("GetUserWaypoint()", "error: " .. tostring(point))
+		return
+	end
+	Line("type(point)", type(point))
+	if type(point) ~= "table" then
+		Line("no waypoint to read", "place a map pin (Ctrl-click the world map, or however this"
+			.. " client does it) and run /run AGC_ProbeWaypoint() again to see the shape it reads back in")
+		return
+	end
+	Line("point.uiMapID", ("%s (%s)"):format(tostring(point.uiMapID), type(point.uiMapID)))
+	local position = point.position
+	Line("type(point.position)", type(position))
+	if type(position) ~= "table" then return end
+	Line("type(point.position.x)", type(position.x))
+	Line("type(point.position.GetXY)", type(position.GetXY))
+	Line("x, y as fields", Coordinate(position.x) .. ", " .. Coordinate(position.y))
+	if type(position.GetXY) == "function" then
+		local read, x, y = pcall(position.GetXY, position)
+		Line("x, y from GetXY()", read and (Coordinate(x) .. ", " .. Coordinate(y)) or ("error: " .. tostring(x)))
+	else
+		Line("x, y from GetXY()", "absent")
+	end
+end
+
+--[[
+	Each argument with its type, and for a number what the quest log says of it as a
+	quest id at that very moment.
+
+	That second part is for the mark: it is cleared by asking whether its quest is in
+	the log or flagged completed when one of these events fires. If the completed flag
+	is not yet set when QUEST_TURNED_IN arrives, a hand-in mark waits for the next
+	QUEST_LOG_UPDATE instead, and this is where that shows.
+]]
 local function DescribeArguments(...)
 	local parts = { }
 	for index = 1, select("#", ...) do
 		local value = select(index, ...)
-		parts[index] = ("%d=%s (%s)"):format(index, tostring(value), type(value))
+		local text = ("%d=%s (%s)"):format(index, tostring(value), type(value))
+		if type(value) == "number" then
+			text = text .. (" [IsOnQuest %s, IsQuestFlaggedCompleted %s]"):format(
+				Ask(C_QuestLog and C_QuestLog.IsOnQuest, value),
+				Ask(C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted, value))
+		end
+		parts[index] = text
 	end
 	return #parts > 0 and table.concat(parts, ", ") or "no arguments"
 end
@@ -327,9 +379,10 @@ local function ProbeWaypoint()
 	Line("C_Navigation", type(C_Navigation) == "table" and "present" or "absent")
 
 	Header("Waypoint now")
+	Line("InCombatLockdown()", Ask(InCombatLockdown))
 	Line("HasUserWaypoint()", Ask(C_Map and C_Map.HasUserWaypoint))
-	Line("GetUserWaypoint()", DescribeWaypoint())
 	Line("IsSuperTrackingUserWaypoint()", Ask(C_SuperTrack and C_SuperTrack.IsSuperTrackingUserWaypoint))
+	ProbeCurrentWaypoint()
 
 	Header("Waypoint by map")
 	local here = C_Map and C_Map.GetBestMapForUnit and select(2, pcall(C_Map.GetBestMapForUnit, "player"))
