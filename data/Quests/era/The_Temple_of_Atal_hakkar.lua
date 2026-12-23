@@ -76,6 +76,18 @@ QuestService.Register("The Temple of Atal'hakkar", {
 		startedByDisplay = 7328,
 	},
 	{
+		id = 4146,
+		name = "Zapper Fuel",
+		level = 52,
+		minLevel = 47,
+		side = "Horde",
+		startedBy = "Liv Rizzlefix",
+		startZone = "The Barrens",
+		startZoneMap = 1413,
+		startedById = 8496,
+		startedByDisplay = 7909,
+	},
+	{
 		id = 1446,
 		name = "Jammal'an the Prophet",
 		level = 53,
