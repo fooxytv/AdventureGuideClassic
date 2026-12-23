@@ -8,4 +8,6 @@
     <Script file="Requests.lua" />
     <Script file="Who.lua" />
     <Script file="QuestTracker.lua" />
+    <Script file="QuestieTracker.lua" />
+    <Script file="EllesmereTracker.lua" />
 </Ui>

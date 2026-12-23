@@ -103,6 +103,7 @@ function UI.BuildCategory()
 		end
 		state.selected = Model.InitialSelection(state.categoryID)
 		state.questID = nil
+		state.createFromSearch = false
 		UI.ShowPanel("create")
 	end
 	panel.StartGroupButton:SetScript("OnClick", UI.StartOrEditGroup)

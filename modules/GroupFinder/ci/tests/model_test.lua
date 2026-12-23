@@ -116,6 +116,7 @@ C_LFGList = {
 		table.sort(out)
 		return out
 	end,
+	CanCreateQuestGroup = function(questID) return world.questGroups ~= nil and world.questGroups[questID] == true end,
 	HasActiveEntryInfo = function() return world.activeEntry ~= nil end,
 	GetActiveEntryInfo = function() return world.activeEntry end,
 	CreateListing = function(data) record("CreateListing", data) return true end,
@@ -301,8 +302,16 @@ eq(Model.Submit({}, false), "remove", "empty selection with a listing delists")
 eq(lastCall("RemoveListing") ~= nil, true, "remove sent")
 
 reset()
+-- The server silently drops a listing that carries a quest it has no quest
+-- groups for, so the quest only goes along when the game says it may.
 eq(Model.Submit({ [101] = true }, false, 4242), "create", "create for a quest")
-eq(lastCall("CreateListing").args[1].questID, 4242, "quest id is passed through")
+eq(lastCall("CreateListing").args[1].questID, nil, "a quest the game has no groups for is left off the listing")
+eq(lastCall("CreateListing").args[1].activityIDs, { 101 }, "which is still listed for its zone")
+
+reset()
+world.questGroups = { [4242] = true }
+eq(Model.Submit({ [101] = true }, false, 4242), "create", "create for a quest the game has groups for")
+eq(lastCall("CreateListing").args[1].questID, 4242, "that quest's id is passed through")
 
 ---------------------------------------------------------------------------
 -- Playstyle
@@ -434,6 +443,25 @@ eq(Model.FilterByRole(all, {}, true), { 1, 2 }, "players only on its own lists e
 eq(Model.FilterByRole({ 1, 99 }, { TANK = true }, false), { 1 }, "a result that has gone is dropped")
 
 ---------------------------------------------------------------------------
+-- Nearby: only results in the zone the player is in
+---------------------------------------------------------------------------
+world.results[21] = { leaderName = "Near", numMembers = 2, activityIDs = { 101 } }
+world.leaders[21] = { areaName = "Westfall" }
+world.results[22] = { leaderName = "Far", numMembers = 2, activityIDs = { 101 } }
+world.leaders[22] = { areaName = "Duskwood" }
+world.results[23] = { leaderName = "Unknown", numMembers = 2, activityIDs = { 101 } }
+world.leaders[23] = { areaName = "" }
+world.results[24] = { leaderName = "Me", numMembers = 2, activityIDs = { 101 }, hasSelf = true }
+world.leaders[24] = { areaName = "Duskwood" }
+world.results[25] = { leaderName = "Loner", numMembers = 1, activityIDs = { 101 } }
+world.members[25] = { { areaName = "westfall" } }
+local everywhere = { 21, 22, 23, 24, 25, 99 }
+eq(Model.FilterByArea(everywhere, "Westfall"), { 21, 24, 25 }, "nearby keeps results in your zone, a lone player's included, and your own listing wherever it says you are")
+eq(Model.FilterByArea(everywhere, nil), everywhere, "with no zone to compare with, nothing is narrowed")
+eq(Model.FilterByArea(everywhere, ""), everywhere, "nor with an empty one")
+eq(Model.FilterByArea({ 22, 23 }, "Westfall"), {}, "somewhere else, or nowhere known, is not nearby")
+
+---------------------------------------------------------------------------
 -- Quest groups
 ---------------------------------------------------------------------------
 reset()
@@ -468,6 +496,25 @@ world.results[3] = { leaderName = "C", numMembers = 2, activityIDs = { 101 }, qu
 world.results[4] = { leaderName = "D", numMembers = 2, activityIDs = { 101 } }
 eq(Quest.FilterResults({ 1, 2, 3, 4, 99 }, 900), { 1 }, "a quest search keeps only groups listed for that quest")
 eq(Quest.FilterResults({ 1, 2, 3, 4 }, nil), { 1, 2, 3, 4 }, "with no quest nothing is narrowed")
+
+-- Most quests cannot be put on a listing at all, so a quest search also takes
+-- a note that names the quest, and then anyone listed for the zone.
+world.results[5] = { leaderName = "E", numMembers = 1, activityIDs = { 101 }, comment = "LF2M the DEFIAS brotherhood" }
+world.results[6] = { leaderName = "F", numMembers = 1, activityIDs = { 102 }, comment = "anything" }
+world.results[7] = { leaderName = "G", numMembers = 1, activityIDs = { 101 }, comment = "anything" }
+eq(Quest.FilterResults({ 7, 5, 6, 1 }, 900), { 5, 1 }, "a note that names the quest counts as listed for it")
+eq(Quest.FilterResults({ 7, 6, 5, 1 }, 900, { [102] = true }), { 5, 1, 6 }, "then come those listed for the zone, after the ones for the quest")
+eq(Quest.FilterResults({ 6, 7 }, 903, { [102] = true }), { 6 }, "a quest with no title is matched on the zone alone")
+eq(select(2, Quest.FilterResults({ 7, 6, 5, 1 }, 900, { [102] = true })), 2, "and it says how many are for the quest itself")
+eq(select(2, Quest.FilterResults({ 6, 7 }, 900, { [102] = true })), 0, "none, when only the zone matched")
+
+-- The title has to be there as whole words.
+eq(("lfg the hunter quest"):find(Quest.TitlePattern("The Hunt")), nil, "a title is not found inside a longer word")
+eq(("anyone for the hunt?"):find(Quest.TitlePattern("The Hunt")) ~= nil, true, "but is found as words of its own")
+eq(("tank wanted! for dm"):find(Quest.TitlePattern("Wanted!")) ~= nil, true, "a title ending in punctuation still matches")
+eq(("unwanted! guest"):find(Quest.TitlePattern("Wanted!")), nil, "though not as the tail of another word")
+eq(("need 1 for a.m.e. (test)"):find(Quest.TitlePattern("A.M.E. (Test)")) ~= nil, true, "punctuation in a title is taken literally")
+eq(Quest.TitlePattern(""), nil, "no title, no pattern")
 eq(Model.DescribeResult(1).questID, 900, "a result knows the quest it was listed for")
 eq(Model.DescribeResult(3).questID, nil, "quest 0 is no quest")
 
@@ -633,6 +680,9 @@ C_LFGListRoles = { GetRoles = function() return { tank = true, healer = false, d
 eq(ids(Model.MySoloMembers(), "role"), { "TANK", "DAMAGER" }, "on your own, one entry for each role you are listed as")
 eq(Model.MySoloMembers()[1].classFilename, "WARRIOR", "in your own class")
 C_LFGListRoles.GetRoles = function() return {} end
+eq(ids(Model.SoloMembers("PRIEST", { healer = true, dps = true }), "role"), { "HEALER", "DAMAGER" }, "any lone player: one entry for each role they list")
+eq(Model.SoloMembers("PRIEST", { healer = true })[1].classFilename, "PRIEST", "in their class")
+eq(#Model.SoloMembers("PRIEST", nil), 1, "and one with no role when they list none")
 eq(#Model.MySoloMembers(), 1, "with no role ticked there is still you")
 eq(Model.MySoloMembers()[1].role, nil, "with no role")
 

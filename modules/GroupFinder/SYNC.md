@@ -4,14 +4,15 @@ This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy o
 LFGModern, which is developed in its own repository and copied in here.
 
 - Upstream: `fooxytv/LFGModern`, branch `main`
-- Imported commit: `71b24922008d8558bee822c791e4c7985cb2b29a`
+- Imported commit: `02e8572a9082cea6e056082e7e91607bde72e0a8`
 
 ## Upstream files (copied unchanged; never edit them here)
 
 `LFGModern.toc`, `Main.xml`, `Compat.lua`, `Core.lua`, `SlashCommands.lua`,
 `README.md`, `.luacheckrc`, `services/` (`Model.lua`, `Quest.lua`, `Requests.lua`,
 `Who.lua`, `Services.xml`), `ui/` (`Frame.lua`, `Category.lua`, `Search.lua`,
-`Create.lua`, `Requests.lua`, `Who.lua`, `QuestTracker.lua`, `UI.xml`),
+`Create.lua`, `Requests.lua`, `Who.lua`, `QuestTracker.lua`, `QuestieTracker.lua`,
+`EllesmereTracker.lua`, `UI.xml`),
 `ci/tests/model_test.lua`, `ci/tests/ui_smoke_test.lua`.
 
 Not imported: `.github/`, `ci/scripts/`, `docs/`, `.gitattributes`, `.gitignore`.

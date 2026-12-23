@@ -81,6 +81,10 @@ function Frame:GetChecked() return self.checked end
 function Frame:SetText(text) self.text = text end
 function Frame:GetText() return self.text end
 function Frame:GetWidth() return 100 end
+function Frame:SetWidth(width) self.width = width end
+function Frame:SetHitRectInsets(_, right) self.hitRight = right end
+-- A font string's natural width: about six pixels a letter.
+function Frame:GetStringWidth() return #(self.text or "") * 6 end
 -- Tooltip: remember the two-column lines so a test can read them back.
 function Frame:SetOwner() self.lines = {} end
 function Frame:AddDoubleLine(left, right) table.insert(self.lines, { left = left, right = right }) end
@@ -244,7 +248,8 @@ MenuUtil = { CreateContextMenu = OpenContextMenu }
 -- Additions addons make to the game's own menus, by menu tag.
 local menuAdditions = {}
 Menu = { ModifyMenu = function(tag, callback) menuAdditions[tag] = callback end }
-GetRealZoneText = function() return "Wailing Caverns" end
+local playerZone = "Wailing Caverns"
+GetRealZoneText = function() return playerZone end
 hooksecurefunc = function(object, method, hook)
 	local original = object[method]
 	object[method] = function(...)
@@ -390,7 +395,9 @@ C_LFGList = {
 	IsPlayerAuthenticatedForLFG = function() return true end,
 	GetFilteredSearchResults = function() return #visibleResults, { unpack(visibleResults) } end,
 	GetSearchResultInfo = function(id) return RESULTS[id] end,
-	GetSearchResultLeaderInfo = function() return { classFilename = "WARRIOR", areaName = "Westfall" } end,
+	GetSearchResultLeaderInfo = function(id)
+		return { classFilename = "WARRIOR", areaName = RESULTS[id] and RESULTS[id].leaderArea or "Westfall" }
+	end,
 	GetSearchResultPlayerInfo = function(_, index)
 		return {
 			name = "Member" .. index, classFilename = "WARRIOR", level = 19, lfgRoles = { tank = true },
@@ -469,7 +476,7 @@ local function LoadManifest(path)
 end
 LoadManifest("LFGModern.toc")
 local UI, state = ns.UI, ns.state
-check(#loaded == 14, "the .toc reaches every file (" .. #loaded .. " loaded)")
+check(#loaded == 16,"the .toc reaches every file (" .. #loaded .. " loaded)")
 
 ---------------------------------------------------------------------------
 -- Opening
@@ -531,12 +538,30 @@ check(#search.ScrollBox.rows == 2, "a row per result")
 check(search.Status.text == "", "status clears")
 check(search.ScrollBox.rows[1].Name.text:find("Tanky", 1, true) ~= nil, "row shows the leader")
 check(search.ScrollBox.rows[2].ActivityName.text:find("2 activities", 1, true) == 1, "row shows the activity")
-check(search.ScrollBox.rows[1].ActivityName.text:find("Westfall", 1, true) ~= nil, "row shows where the leader is")
+do
+	-- Where the leader is has its own text at the right of the activity line,
+	-- so a long activity name cannot push it off the row.
+	local row = search.ScrollBox.rows[1]
+	check(row.Area:IsShown() and row.Area.text:find("Westfall", 1, true) ~= nil, "row shows where the leader is")
+	check(row.ActivityName.text:find("Westfall", 1, true) == nil, "in a text of its own, not on the end of the activity")
+	check(row.Area.width == 48, "which is as wide as the zone's name")
+	check(row.ActivityName.width + row.Area.width < row.Name.width, "and the activity gives up the room for it")
+end
 
 local soloRow, groupRow = search.ScrollBox.rows[1], search.ScrollBox.rows[2]
 check(groupRow.Comment.text:find("Learning", 1, true) ~= nil, "row shows the group's playstyle")
 check(soloRow.Comment.text == "lf dm", "a listing without one just shows its note")
-check(count("BlizzardDataDisplay") >= 1 and not soloRow.ClassRoles:IsShown(), "a lone player keeps Blizzard's role strip")
+do
+	-- A lone player shows the same class-coloured discs a group does, one for
+	-- each role they list (the stand-in player lists tank only).
+	local shown = 0
+	for _, icon in ipairs(soloRow.ClassRoles.Icons) do
+		shown = shown + (icon:IsShown() and 1 or 0)
+	end
+	check(soloRow.ClassRoles:IsShown() and shown == 1, "a lone player shows a class-coloured disc for each role they list")
+	check(not soloRow.DataDisplay:IsShown(), "in place of Blizzard's role strip")
+	check(soloRow.Name.width == groupRow.Name.width, "and its text has the same room as a group's, so the zones line up")
+end
 check(groupRow.ClassRoles:IsShown() and not groupRow.DataDisplay:IsShown(), "a group gets class-coloured role icons instead")
 check(#groupRow.ClassRoles.Icons == 5, "one icon per group slot")
 check(not groupRow.RoleCounts:IsShown(), "and no role counts")
@@ -550,7 +575,8 @@ FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 local bigRow = search.ScrollBox.rows[2]
 check(bigRow.RoleCounts:IsShown() and not bigRow.ClassRoles:IsShown() and not bigRow.DataDisplay:IsShown(), "a bigger group shows our own role counts")
 check(bigRow.RoleCounts.Slots[1].Count.text == 1 and bigRow.RoleCounts.Slots[2].Count.text == 0 and bigRow.RoleCounts.Slots[3].Count.text == 2, "one tank, no healer, two damage")
-check(not search.ScrollBox.rows[1].RoleCounts:IsShown() and count("BlizzardDataDisplay") > stripDraws, "a lone player still keeps Blizzard's strip")
+check(not search.ScrollBox.rows[1].RoleCounts:IsShown() and search.ScrollBox.rows[1].ClassRoles:IsShown() and count("BlizzardDataDisplay") == stripDraws,
+	"a lone player keeps their discs there too, and Blizzard's strip draws nothing")
 LFGBrowseUtil_GetBestDisplayTypeForActivityIDs = bestDisplay
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 check(groupRow.ClassRoles.Icons[1].RoleIcon:IsShown() and groupRow.ClassRoles.Icons[3].RoleIcon:IsShown(), "members show their role")
@@ -611,6 +637,34 @@ Click(healerCheck)
 check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 1, "players only with no role ticked lists every lone player")
 Click(playersOnlyCheck)
 check(next(state.roleFilter) == nil and not state.playersOnly and #search.ScrollBox.rows == 2, "clearing the role filter shows everything")
+
+-- Nearby: only who is in the zone you are in. Result 1 is in Westfall, result
+-- 2 in Duskwood, and the player starts out in Wailing Caverns.
+RESULTS[2].leaderArea = "Duskwood"
+-- A tick box is also clicked through its label, and no further: a reach wider
+-- than the label lands on the next tick box along.
+check(search.PlayersOnly.hitRight == -(search.PlayersOnly.Label:GetStringWidth() + 4), "Players only is clickable as far as its label and no further")
+check(search.Nearby.hitRight == -(search.Nearby.Label:GetStringWidth() + 4), "and so is Nearby")
+local searchesBeforeNearby = count("Search")
+Click(search.Nearby)
+check(state.nearbyOnly and #search.ScrollBox.rows == 0, "nearby hides everyone who is in another zone")
+check(count("Search") == searchesBeforeNearby, "without sending a search")
+playerZone = "Westfall"
+FireEvent("ZONE_CHANGED_NEW_AREA")
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 1, "walking into a zone brings in who is there")
+playerZone = "Duskwood"
+FireEvent("ZONE_CHANGED_NEW_AREA")
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 2, "and each zone shows its own")
+RESULTS[1].leaderArea = "Duskwood"
+FireEvent("LFG_LIST_SEARCH_RESULT_UPDATED", 1)
+check(#search.ScrollBox.rows == 2, "a leader who walks into your zone joins the list")
+RESULTS[1].leaderArea = nil
+FireEvent("LFG_LIST_SEARCH_RESULT_UPDATED", 1)
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 2, "and one who leaves it drops off")
+Click(search.Nearby)
+check(not state.nearbyOnly and #search.ScrollBox.rows == 2, "unticking nearby shows everyone again")
+RESULTS[2].leaderArea = nil
+playerZone = "Wailing Caverns"
 check(count("Search") == 1, "all without sending a new search")
 Click(healerCheck)
 healerCheck:SetChecked(false)
@@ -764,6 +818,33 @@ FireEvent("LFG_LIST_SHOW_SEARCH", { 102 })
 check(LFGModernFrame:IsShown() and search:IsVisible(), "opens straight on results")
 check(state.categoryID == 2 and state.filter[102], "for the activity asked for")
 
+-- A dungeon search, as the quest one: with groups listed they are shown, and
+-- with nobody listed Start a Group is offered for what was searched.
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(#search.ScrollBox.rows == 2 and not search.StartGroupButton:IsShown(), "with groups listed for the dungeon, no Start a Group")
+Click(search.PlayersOnly)
+Click(search.RoleChecks[1])
+local hiddenByFilter = #search.ScrollBox.rows == 0
+check(not hiddenByFilter or not search.StartGroupButton:IsShown(), "nor when it is only our filters hiding them")
+Click(search.RoleChecks[1])
+Click(search.PlayersOnly)
+visibleResults = {}
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(#search.ScrollBox.rows == 0 and search.StartGroupButton:IsShown(), "nobody listed for the dungeon: Start a Group is offered")
+Click(search.StartGroupButton)
+check(create:IsVisible() and state.questID == nil, "which opens the create screen")
+check(state.selected[102] == true and state.selected[101] == nil, "with the dungeon searched for already ticked")
+Click(create.BackButton)
+check(search:IsVisible() and state.filter[102], "Back returns to the dungeon search")
+-- A search the server never answers leaves an empty list too, and is no
+-- reason to start a group.
+UI.ExpectResults()
+state.searching = false
+search:UpdateResults()
+check(not search.StartGroupButton:IsShown(), "no Start a Group on a search that was never answered")
+visibleResults = { 1, 2 }
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+
 SlashCmdList.LFGMODERN("stock")
 check(not LFGModernFrame:IsShown() and count("BlizzardShow") == 1, "/lfgmodern stock opens Blizzard's window instead")
 Fire(LFGParentFrame, "OnHide")
@@ -827,6 +908,106 @@ OpenTrackerMenu(plainBlock)
 check(#contextMenu.buttons == 0, "nor when the Questing category is not on offer")
 categories = { 2, 116 }
 
+-- Questie replaces the game's tracker with its own, which loads after us. Its
+-- lines are recycled buttons: a zone heading, a quest title, an objective...
+do
+	local lines = {}
+	local function Line(mode, questID)
+		local line = NewFrame("Button")
+		line.mode = mode
+		line.Quest = questID and { Id = questID } or nil
+		line.label = NewFrame("FontString", nil, line)
+		line:Show()
+		lines[#lines + 1] = line
+		return line
+	end
+	local zoneLine, groupLine, objectiveLine, plainLine = Line("zone"), Line("quest", 900), Line("objective"), Line("quest", 902)
+	local questieTracker = { Update = function() end, UpdateFormatting = function() end }
+	local questieMenu = {
+		GetMenuForQuest = function() return { { text = "Kobold Candles", isTitle = true }, { text = "Cancel" } } end,
+	}
+	local modules = {
+		QuestieTracker = questieTracker,
+		TrackerLinePool = { GetHighestIndex = function() return #lines end, GetLine = function(index) return lines[index] end },
+		TrackerMenu = questieMenu,
+	}
+	check(QuestButton(groupLine) == nil, "without Questie, nothing is put on its tracker")
+	QuestieLoader = { ImportModule = function(_, name) return modules[name] end }
+	FireEvent("ADDON_LOADED", "Questie")
+
+	questieTracker:Update()
+	local questieEye = QuestButton(groupLine)
+	check(questieEye ~= nil and questieEye:IsShown() and questieEye.questID == 900, "a group quest on Questie's tracker gets the button")
+	check(QuestButton(plainLine) == nil and QuestButton(zoneLine) == nil and QuestButton(objectiveLine) == nil, "and nothing else does")
+
+	-- The line is handed to an objective, then to another group quest.
+	groupLine.mode, groupLine.Quest = "objective", nil
+	questieTracker:UpdateFormatting()
+	check(not questieEye:IsShown(), "a line recycled for something else loses the button")
+	groupLine.mode, groupLine.Quest = "quest", { Id = 901 }
+	questieTracker:Update()
+	check(questieEye:IsShown() and questieEye.questID == 901 and QuestButton(groupLine) == questieEye, "and gets the same one back for its next group quest")
+
+	local questieSearches = count("Search")
+	Click(questieEye)
+	check(count("Search") == questieSearches + 1 and state.questID == 901, "clicking it searches for groups for that quest")
+
+	-- Questie's right-click menu on a quest gains Find Group, above its Cancel.
+	local menu = questieMenu:GetMenuForQuest({ Id = 902 })
+	check(#menu == 3 and menu[2].text == "Find Group" and menu[3].text == "Cancel", "Questie's right-click menu offers Find Group, above Cancel")
+	menu[2].func()
+	check(count("Search") == questieSearches + 2 and state.questID == 902, "which searches for groups for that quest")
+	categories = { 2 }
+	check(#questieMenu:GetMenuForQuest({ Id = 902 }) == 2, "nothing is added when the Questing category is not on offer")
+	questieTracker:Update()
+	check(not questieEye:IsShown(), "and the button goes too")
+	categories = { 2, 116 }
+	QuestieLoader = nil
+end
+
+-- EllesmereUI draws a tracker of its own too, and gives other addons a slot on
+-- each quest's title row: it calls us back with the slot and the quest.
+do
+	local hooks = {}
+	EllesmereUI = {
+		RegisterQuestTrackerRow = function(id, fn, width)
+			hooks[#hooks + 1] = { id = id, fn = fn, width = width }
+			return true
+		end,
+	}
+	local redraws = 0
+	EllesmereUI.RefreshQuestTrackerRows = function() redraws = redraws + 1 end
+	FireEvent("ADDON_LOADED", "EllesmereUIQuestTracker")
+	-- (This stand-in hands every event to every frame; the game only the one
+	-- registered for.)
+	local redrawsBefore = redraws
+	FireEvent("LFG_LIST_AVAILABILITY_UPDATE")
+	check(redraws == redrawsBefore + 1, "and to draw its rows again when the game says what groups are on offer")
+	FireEvent("ADDON_LOADED", "SomethingElse")
+	check(#hooks == 1 and hooks[1].id == "LFGModern" and hooks[1].width > 0, "EllesmereUI's tracker is asked for one row slot, once")
+
+	local slot = NewFrame("Frame")
+	slot:Show()
+	hooks[1].fn(slot, 902)
+	check(QuestButton(slot) == nil, "a quest that is not a group quest gets no button there")
+	hooks[1].fn(slot, 900)
+	local ellesmereEye = QuestButton(slot)
+	check(ellesmereEye ~= nil and ellesmereEye:IsShown() and ellesmereEye.questID == 900, "a group quest on EllesmereUI's tracker gets the button")
+	local ellesmereSearches = count("Search")
+	Click(ellesmereEye)
+	check(count("Search") == ellesmereSearches + 1 and state.questID == 900, "clicking it searches for groups for that quest")
+	-- The row is recycled for a plain quest, then for another group quest.
+	hooks[1].fn(slot, 902)
+	check(not ellesmereEye:IsShown(), "a row recycled for a plain quest loses the button")
+	hooks[1].fn(slot, 901)
+	check(ellesmereEye:IsShown() and ellesmereEye.questID == 901, "and gets the same one back for its next group quest")
+	categories = { 2 }
+	hooks[1].fn(slot, 901)
+	check(not ellesmereEye:IsShown(), "no button when the Questing category is not on offer")
+	categories = { 2, 116 }
+	EllesmereUI = nil
+end
+
 -- Clicking it: search the Questing category, show only groups for this quest.
 RESULTS[3] = { leaderName = "Quester", numMembers = 2, activityIDs = { 101 }, comment = "", questID = 900 }
 visibleResults = { 1, 2, 3 }
@@ -836,12 +1017,43 @@ check(LFGModernFrame:IsShown() and search:IsVisible(), "clicking it opens the wi
 check(count("Search") == searchesBefore + 1 and last("Search").args[1] == 116, "and searches the Questing category")
 check(search.CategoryName.text == "The Defias Brotherhood", "under the quest's name")
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
-check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 3, "only groups listed for that quest are shown")
-check(search.ScrollBox.rows[1].ActivityName.text:find("The Defias Brotherhood", 1, true) == 1, "and the row names the quest")
+-- The player is in Wailing Caverns (activity 102). Result 3 is for the quest,
+-- result 2 is listed for the zone, result 1 is neither.
+check(#search.ScrollBox.rows == 2 and search.ScrollBox.rows[1].resultID == 3, "the group listed for that quest comes first")
+check(search.ScrollBox.rows[2].resultID == 2, "then those listed for the zone you are in; the rest are left out")
+check(search.ScrollBox.rows[1].ActivityName.text:find("The Defias Brotherhood", 1, true) == 1, "and the quest's row names the quest")
 check(not search.StartGroupButton:IsShown(), "with a group to join, no Start a Group")
+-- Nearby left ticked: every leader here is in another zone. The quest's own
+-- group stays, and only the zone's other listings are narrowed.
+Click(search.Nearby)
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 3, "nearby keeps a group for the quest wherever its leader is")
+check(not search.StartGroupButton:IsShown(), "so Start a Group is not offered over it")
+Click(search.Nearby)
 
--- Nobody has a group up for it: offer to start one.
+-- A note that names the quest counts as a group for it.
+RESULTS[1].comment = "need 2 for the defias brotherhood"
+Click(search.RefreshButton)
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(#search.ScrollBox.rows == 3 and search.ScrollBox.rows[1].resultID == 1 and search.ScrollBox.rows[3].resultID == 2,
+	"a listing whose note names the quest is shown, ahead of the zone's others")
+RESULTS[1].comment = "lf dm"
+
+-- Others are listed for the zone but nobody for the quest: they are shown, and
+-- starting a group for the quest is still on offer.
 visibleResults = { 1, 2 }
+Click(search.RefreshButton)
+FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 2, "with nobody for the quest, the zone's listings are still shown")
+check(search.StartGroupButton:IsShown(), "and Start a Group is offered beside them")
+-- One of them then edits their note to name the quest.
+RESULTS[1].comment = "the defias brotherhood, need dps"
+FireEvent("LFG_LIST_SEARCH_RESULT_UPDATED", 1)
+check(#search.ScrollBox.rows == 2 and search.ScrollBox.rows[1].resultID == 1, "a note edited to name the quest brings that listing in, at the top")
+check(not search.StartGroupButton:IsShown(), "and there is then a group to join")
+RESULTS[1].comment = "lf dm"
+
+-- Nobody has a group up for it or in the zone: offer to start one.
+visibleResults = { 1 }
 Click(search.RefreshButton)
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 check(#search.ScrollBox.rows == 0 and search.StartGroupButton:IsShown(), "no groups for the quest: Start a Group is offered")
@@ -850,12 +1062,15 @@ check(create:IsVisible() and create.CategoryName.text == "The Defias Brotherhood
 check(state.selected[102] == true and state.selected[101] == nil, "with the zone you are standing in already ticked")
 Click(create.PostButton)
 local questListing = last("CreateListing").args[1]
-check(questListing.questID == 900 and questListing.activityIDs[1] == 102, "the listing carries the quest")
+-- The game has no quest groups for this quest (CanCreateQuestGroup is false),
+-- and the server drops a listing that names one anyway.
+check(questListing.questID == nil and questListing.activityIDs[1] == 102, "the listing goes up for the zone, without a quest the server would refuse")
 
 Click(create.BackButton)
 check(search:IsVisible(), "Back from a quest listing returns to the quest search")
 Click(search.BackButton)
 check(category:IsVisible() and state.questID == nil, "Back again leaves the quest behind")
+visibleResults = { 1, 2 }
 Click(category.CategoryButtons[1])
 Click(category.FindGroupButton)
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")

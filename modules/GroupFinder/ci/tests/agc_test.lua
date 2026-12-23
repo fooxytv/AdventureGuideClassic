@@ -163,7 +163,7 @@ end
 expected[#expected + 1] = "agc/Export.lua"
 local ours = ScriptList(TOCS[1])
 check(SameList(ours, expected), "GroupFinder.xml is Main.xml plus agc/Guard.lua after Compat.lua and agc/Export.lua last")
-check(#ours == 16, "our TOC reaches 16 files (" .. #ours .. ")")
+check(#ours == 18, "our TOC reaches 18 files (" .. #ours .. ")")
 
 ---------------------------------------------------------------------------
 -- Fake client
