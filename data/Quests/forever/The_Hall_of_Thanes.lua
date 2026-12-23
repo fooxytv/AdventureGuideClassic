@@ -26,6 +26,7 @@ QuestService.Register("The Hall of Thanes", {
 		objective = "Put the spirit of Faldrim Anvilmar to rest and then return to the Ghostly Attendant in the Hall of Thanes.",
 		endedBy = "Ghostly Attendant",
 		endZone = "The Hall of Thanes",
+		endsInside = true,
 	},
 	{
 		id = 96403,
@@ -55,6 +56,7 @@ QuestService.Register("The Hall of Thanes", {
 		startZoneMap = 1455,
 		startedById = 264943,
 		startAt = { 33.01, 48.23 },
+		startSide = "Alliance",
 		objective = "Kill 15 Enraged Apparitions, 10 Tormented Souls and put the spirit of Anvilmar to rest.",
 		endedBy = "Afadra Dunwall",
 		endZone = "Ironforge",
@@ -73,6 +75,7 @@ QuestService.Register("The Hall of Thanes", {
 		startZoneMap = 1426,
 		startedById = 264936,
 		startAt = { 64.87, 58.47 },
+		startSide = "Alliance",
 		objective = "Enter the Hall of Thanes beneath Old Ironforge and claim the Head of Durgen Dirgehammer.",
 		endedBy = "King Magni Bronzebeard",
 		endZone = "Ironforge",
