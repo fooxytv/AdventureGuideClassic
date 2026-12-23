@@ -48,6 +48,20 @@ DUNGEON_ALIASES = {
 # Named so a missing match reads as expected rather than as a fault.
 NO_QUESTIE_ENTRY = {"Demon Fall Canyon", "Karazhan Crypts"}
 
+# Quests done inside a dungeon that QuestieDB's Era corrections file somewhere else, so
+# the join on `zoneOrSort` no longer finds them. Quest id -> the dungeon, by QuestieDB's
+# name for it, to show the quest under as well. Applied after the corrections. Each entry
+# is a maintainer's ruling; add one only for a quest that is really done in the dungeon.
+ALSO_UNDER = {
+    7463: "Dire Maul",                  # Arcane Refreshment: refiled to the mage class sort
+    4146: "The Temple of Atal'Hakkar",  # Zapper Fuel: refiled to Un'Goro Crater
+}
+
+# The world and continent maps, which QuestieDB gives area ids of their own. An entity
+# "in" one of them is somewhere on a continent, which tells a player nothing and opens a
+# map of half the world, so it counts as having no zone.
+CONTINENT_AREAS = {10073, 10074, 10075, 10089}  # Kalimdor, Eastern Kingdoms, Pandaria, Azeroth
+
 RACES_ALLIANCE = 1 | 4 | 8 | 64      # Human, Dwarf, Night Elf, Gnome
 RACES_HORDE = 2 | 16 | 32 | 128      # Orc, Undead, Tauren, Troll
 
@@ -419,6 +433,8 @@ def load_forever(displays):
         start_id = next(iter(fold_ids(quests, quest_id, "startedBy", 3)[0]), None)
         start_name = unquote(last(npcs, start_id, "name")) or None
         zone = zone_of(last(npcs, start_id, "zoneID")) if start_name else None
+        if zone in CONTINENT_AREAS:
+            zone = None
         start_zone = zone_names.get(zone)
 
         objectives = last(quests, quest_id, "objectivesText") or ""
@@ -501,19 +517,35 @@ def load_era(displays):
         for quest in fold_ids(items, item, "questRewards")[0]:
             rewards.setdefault(quest, []).append(item)
 
+    areas = load_era_areas()
+
+    def also_under(quest_id):
+        dungeon = ALSO_UNDER.get(quest_id)
+        if not dungeon:
+            return None
+        key = next((k for k in areas if k.lower() == dungeon.lower()), None)
+        if not key:
+            sys.exit("ALSO_UNDER names a dungeon QuestieDB does not list: %s" % dungeon)
+        return areas[key][0]
+
     by_area = {}
     for quest_id in sorted(set().union(*quests)):
         area = zone_of(last(quests, quest_id, "zoneOrSort"))
         name = unquote(last(quests, quest_id, "name"))
-        if not area or not name:
+        if not name:
+            continue
+        filed = [a for a in (area, also_under(quest_id)) if a]
+        if not filed:
             continue
 
         start_id = next(iter(fold_ids(quests, quest_id, "startedBy", 3)[0]), None)
         start_name = unquote(last(npcs, start_id, "name")) or None
         zone = zone_of(last(npcs, start_id, "zoneID")) if start_name else None
+        if zone in CONTINENT_AREAS:
+            zone = None
         start_zone = zone_names.get(zone)
 
-        by_area.setdefault(area, []).append({
+        quest = {
             "id": quest_id,
             "name": name,
             "level": number(last(quests, quest_id, "questLevel")),
@@ -525,8 +557,10 @@ def load_era(displays):
             "startZone": start_zone,
             "startZoneMap": area_maps.get(zone) if start_zone else None,
             "rewards": sorted(rewards.get(quest_id, [])),
-        })
-    return load_era_areas(), by_area
+        }
+        for area in dict.fromkeys(filed):
+            by_area.setdefault(area, []).append(quest)
+    return areas, by_area
 
 
 def coverage(quests):

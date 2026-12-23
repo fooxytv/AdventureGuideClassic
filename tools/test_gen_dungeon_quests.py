@@ -197,6 +197,39 @@ class EraLayers(unittest.TestCase):
         })
         self.assertEqual(gen.load_era({})[1], {})
 
+    def test_also_under_keeps_a_refiled_quest_in_its_dungeon(self):
+        refiled = ("function X:Load()\n    return {\n        [17] = {\n"
+                   "            [questKeys.zoneOrSort] = %s,\n        },\n    }\nend\n")
+        was = gen.ALSO_UNDER
+        try:
+            gen.ALSO_UNDER = {17: "uldaman"}        # matched whatever the capitals
+            for target in ("sortKeys.WARLOCK", "zoneIDs.DUN_MOROGH"):
+                gen.QDB_ROOT = era({"src/corrections/Era/classicQuestFixes.lua": refiled % target})
+                by_area = gen.load_era({})[1]
+                self.assertEqual([q["id"] for q in by_area[1337]], [17], target)
+            gen.ALSO_UNDER = {17: "No Such Dungeon"}
+            with self.assertRaises(SystemExit):
+                gen.load_era({})
+        finally:
+            gen.ALSO_UNDER = was
+
+    def test_also_under_is_only_the_two_ruled_on(self):
+        self.assertEqual(gen.ALSO_UNDER, {7463: "Dire Maul", 4146: "The Temple of Atal'Hakkar"})
+
+    def test_a_continent_is_not_a_start_zone(self):
+        gen.QDB_ROOT = era({
+            "data/Classic/classicNpcDB.lua":
+                "[1000] = {'Giver',1,1,1,1,0,{[10074]={{47.2,52.1}}},nil,10074,nil,nil,35,\"A\",nil,0},\n",
+            "support/Zones/areaIdToUiMapId.lua":
+                "    [1] = 1426, -- Dun Morogh\n    [10074] = 1415, -- Eastern Kingdoms\n",
+            "src/corrections/enum/zones.lua":
+                "  EASTERN_KINGDOMS = 10074,\n  DUN_MOROGH = 1,\n  ULDAMAN = 1337,\n",
+        })
+        q = gen.load_era({})[1][1337][0]
+        self.assertEqual(q["startedBy"], "Giver")
+        self.assertIsNone(q["startZone"])
+        self.assertIsNone(q["startZoneMap"])
+
     def test_synthetic_dungeon_ids_are_skipped_and_lowest_wins(self):
         gen.QDB_ROOT = era({
             "support/Zones/dungeons.lua":
