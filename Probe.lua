@@ -259,7 +259,7 @@ end
 	next QUEST_ACCEPTED and the next QUEST_TURNED_IN, once each, because where the quest
 	id sits in them differs by client.
 ]]
-local function Presence(namespace, name)
+local function HasFunction(namespace, name)
 	if type(namespace) ~= "table" then return "absent (no namespace)" end
 	return type(namespace[name]) == "function" and "present" or "absent"
 end
@@ -368,14 +368,14 @@ end
 
 local function ProbeWaypoint()
 	Header("Waypoint API")
-	Line("C_Map.SetUserWaypoint", Presence(C_Map, "SetUserWaypoint"))
-	Line("C_Map.CanSetUserWaypointOnMap", Presence(C_Map, "CanSetUserWaypointOnMap"))
-	Line("C_Map.GetUserWaypoint", Presence(C_Map, "GetUserWaypoint"))
-	Line("C_Map.ClearUserWaypoint", Presence(C_Map, "ClearUserWaypoint"))
-	Line("C_Map.HasUserWaypoint", Presence(C_Map, "HasUserWaypoint"))
-	Line("UiMapPoint.CreateFromCoordinates", Presence(UiMapPoint, "CreateFromCoordinates"))
-	Line("C_SuperTrack.SetSuperTrackedUserWaypoint", Presence(C_SuperTrack, "SetSuperTrackedUserWaypoint"))
-	Line("C_SuperTrack.IsSuperTrackingUserWaypoint", Presence(C_SuperTrack, "IsSuperTrackingUserWaypoint"))
+	Line("C_Map.SetUserWaypoint", HasFunction(C_Map, "SetUserWaypoint"))
+	Line("C_Map.CanSetUserWaypointOnMap", HasFunction(C_Map, "CanSetUserWaypointOnMap"))
+	Line("C_Map.GetUserWaypoint", HasFunction(C_Map, "GetUserWaypoint"))
+	Line("C_Map.ClearUserWaypoint", HasFunction(C_Map, "ClearUserWaypoint"))
+	Line("C_Map.HasUserWaypoint", HasFunction(C_Map, "HasUserWaypoint"))
+	Line("UiMapPoint.CreateFromCoordinates", HasFunction(UiMapPoint, "CreateFromCoordinates"))
+	Line("C_SuperTrack.SetSuperTrackedUserWaypoint", HasFunction(C_SuperTrack, "SetSuperTrackedUserWaypoint"))
+	Line("C_SuperTrack.IsSuperTrackingUserWaypoint", HasFunction(C_SuperTrack, "IsSuperTrackingUserWaypoint"))
 	Line("C_Navigation", type(C_Navigation) == "table" and "present" or "absent")
 
 	Header("Waypoint now")
