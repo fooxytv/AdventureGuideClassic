@@ -52,6 +52,18 @@ QuestService.Register("Razorfen Kraul", {
 		rewards = { 6748, 6749, 6750 },
 	},
 	{
+		id = 1109,
+		name = "Going, Going, Guano!",
+		level = 33,
+		minLevel = 30,
+		side = "Horde",
+		startedBy = "Master Apothecary Faranell",
+		startZone = "Undercity",
+		startZoneMap = 1458,
+		startedById = 2055,
+		startedByDisplay = 1680,
+	},
+	{
 		id = 1102,
 		name = "A Vengeful Fate",
 		level = 34,

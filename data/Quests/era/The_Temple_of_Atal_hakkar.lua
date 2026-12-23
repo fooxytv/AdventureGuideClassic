@@ -106,4 +106,15 @@ QuestService.Register("The Temple of Atal'hakkar", {
 		minLevel = 48,
 		rewards = { 10455 },
 	},
+	{
+		id = 8733,
+		name = "Eranikus, Tyrant of the Dream",
+		level = 60,
+		minLevel = 60,
+		startedBy = "Malfurion Stormrage",
+		startZone = "The Temple Of Atal Hakkar",
+		startZoneMap = 220,
+		startedById = 15362,
+		startedByDisplay = 15399,
+	},
 })
