@@ -2016,13 +2016,25 @@ PROBE = """
         clients list at least one of them today, so the -1 branch below is a guard
         rather than a path any of them takes: a client that listed none would
         otherwise record a pass for a rule it never checked.
+
+        The one chosen has to have a quest this level-30 character can pick up, or
+        there is nothing for the quest term to count. Season of Discovery's first
+        dungeon with quests is Blackrock Depths, which only qualified while Rocknot's
+        Ale carried the raw database's required level of 1; corrected to 42, none
+        of its quests is in reach at 30 and the pair has to come from further down.
     ]]
     WishlistService.ClearAll()
     ProgressService.ClearAll()
+    local function hasQuestInReach(dungeon)
+        for _, quest in ipairs(QuestService.GetQuests(dungeon.name)) do
+            if not quest.minLevel or quest.minLevel <= _G.AGC_TEST_LEVEL then return true end
+        end
+        return false
+    end
     local questInstance, plainInstance
     for _, dungeon in ipairs(InstanceService.GetDungeons()) do
         if #dungeon > 0 then
-            if not questInstance and #QuestService.GetQuests(dungeon.name) > 0 then
+            if not questInstance and hasQuestInReach(dungeon) then
                 questInstance = dungeon
             elseif not plainInstance then
                 plainInstance = dungeon
