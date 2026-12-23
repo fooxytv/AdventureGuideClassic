@@ -2738,9 +2738,80 @@ PROBE = """
         ProgressService.ClearAll()
     end
 
+    --[[
+        Quest help data, checked on every quest of both factions. A point is a
+        percentage beside the map it is on; one without a map, or outside 0..100,
+        is a pin in the wrong place.
+    ]]
+    do
+        local problems, seen = { }, { }
+        local points, objectives, turnIns = 0, 0, 0
+        local function isPoint(value)
+            return type(value) == "table" and #value == 2
+                and type(value[1]) == "number" and type(value[2]) == "number"
+                and value[1] >= 0 and value[1] <= 100 and value[2] >= 0 and value[2] <= 100
+        end
+        local function isMap(value) return type(value) == "number" and value > 0 end
+        local function named(list)
+            if list == nil then return true end
+            if type(list) ~= "table" or #list == 0 then return false end
+            for _, entry in ipairs(list) do
+                if type(entry.id) ~= "number" or type(entry.name) ~= "string"
+                    or entry.name == "" then return false end
+            end
+            return true
+        end
+        local function inspect(quest)
+            if seen[quest] then return end
+            seen[quest] = true
+            local function bad(why) problems[#problems + 1] = tostring(quest.id) .. " " .. why end
+            if quest.startAt ~= nil then
+                points = points + 1
+                if not isPoint(quest.startAt) then bad("startAt") end
+                if not isMap(quest.startZoneMap) then bad("startAt without a map") end
+                if quest.startsInside then bad("startAt and startsInside") end
+            end
+            if quest.endAt ~= nil then
+                if not isPoint(quest.endAt) then bad("endAt") end
+                if not isMap(quest.endZoneMap) then bad("endAt without a map") end
+            end
+            if quest.startKind ~= nil and quest.startKind ~= "object" and quest.startKind ~= "item" then bad("startKind") end
+            if quest.startKind ~= nil and not quest.startedBy then bad("startKind without startedBy") end
+            if quest.endKind ~= nil and quest.endKind ~= "object" then bad("endKind") end
+            if quest.endedBy ~= nil then turnIns = turnIns + 1 end
+            if (quest.endZone or quest.endZoneMap or quest.endAt or quest.endKind) and not quest.endedBy then bad("end fields without endedBy") end
+            if quest.objective ~= nil then
+                objectives = objectives + 1
+                if type(quest.objective) ~= "string" or quest.objective == "" then bad("objective") end
+            end
+            if not named(quest.requires) then bad("requires") end
+            if not named(quest.requiresAll) then bad("requiresAll") end
+        end
+        local factionWas = _G.UnitFactionGroup
+        for _, side in ipairs({ "Alliance", "Horde" }) do
+            _G.UnitFactionGroup = function() return side, side end
+            for _, entry in ipairs(QuestService.GetAllQuests()) do inspect(entry.quest) end
+        end
+        _G.UnitFactionGroup = factionWas
+        table.sort(problems)
+        out.questDataProblems = table.concat(problems, "; ")
+        out.questDataHasPoints = points > 0 and 1 or 0
+        out.questDataHasObjectives = objectives > 0 and 1 or 0
+        out.questDataHasTurnIns = turnIns > 0 and 1 or 0
+    end
+
     return out
 
 """
+
+# Quest help data. Every client loads every quest file, so the answers are the same
+# on all five.
+QUEST_HELP_EXPECTED = {
+    "questDataProblems": "",
+    "questDataHasPoints": 1,
+    "questDataHasObjectives": 1,
+    "questDataHasTurnIns": 1,
+}
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
 # same on all five. Only trackerForeverTotal, a Forever-only dungeon, differs and is
@@ -3039,6 +3110,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3177,6 +3249,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -3315,6 +3388,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -3472,6 +3546,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -3614,6 +3689,7 @@ EXPECTED = {
         "discoveryResetClearsDefeat": 1,
         "discoveryDefaultsOff": 1,
         **TRACKER_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.

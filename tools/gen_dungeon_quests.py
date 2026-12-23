@@ -181,6 +181,17 @@ def lua_string(value):
 
 # --- The QuestieDB checkout: layers of corrections over a raw database ---------
 
+# The fields read from each raw database, by their 1-based position in a row
+# (QuestieDB's src/meta/*.lua). A corrections layer names its fields, so needs no index.
+QUEST_KEYS = {
+    "name": 1, "startedBy": 2, "finishedBy": 3, "requiredLevel": 4, "questLevel": 5,
+    "requiredRaces": 6, "objectivesText": 8, "preQuestGroup": 12, "preQuestSingle": 13,
+    "zoneOrSort": 17,
+}
+NPC_KEYS = {"name": 1, "spawns": 7, "zoneID": 9}
+OBJECT_KEYS = {"name": 1, "spawns": 4, "zoneID": 5}
+ITEM_KEYS = {"name": 1, "questRewards": 6}
+
 ERA = "src/corrections/Era/"
 ERA_ZONES = "support/Zones/"
 # Each Era fixes file is a Load() returning one table, then a LoadFactionFixes() with a
@@ -315,6 +326,217 @@ def fold_ids(layers, entity, key, slots=1):
     return value
 
 
+SPAWN_ZONE = re.compile(r"\[\s*([\w.]+)\s*\]\s*=\s*\{((?:\s*\{[^{}]*\}\s*,?)*)\s*\}")
+SPAWN_POINT = re.compile(r"\{\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")
+
+
+def parse_spawns(raw, symbols):
+    """
+    `{[17] = {{46.3, 73.9}}, [zoneIDs.WESTFALL] = {{37.4, 50.6}}}` as
+    {area id: [(x, y), ...]}, in percent of the zone map. A third number in a spawn
+    is its phase and is dropped; a zone symbol the enum does not have is skipped.
+    """
+    spawns = {}
+    for m in SPAWN_ZONE.finditer(raw or ""):
+        key = m.group(1).replace("zoneIDs.", "")
+        area = int(key) if key.isdigit() else symbols.get(key)
+        if area is None:
+            continue
+        points = [(float(x), float(y)) for x, y in SPAWN_POINT.findall(m.group(2))]
+        spawns.setdefault(area, []).extend(points)
+    return spawns
+
+
+def fold_spawns(layers, entity, symbols):
+    """Spawns after every layer. Each applies `spawns_remove`, `spawns`, then `spawns_add`."""
+    value = {}
+    for layer in layers:
+        fields = layer.get(entity, {})
+        for area, points in parse_spawns(fields.get("spawns_remove"), symbols).items():
+            value[area] = [p for p in value.get(area, []) if p not in points]
+        if "spawns" in fields:
+            value = parse_spawns(fields["spawns"], symbols)
+        for area, points in parse_spawns(fields.get("spawns_add"), symbols).items():
+            have = value.setdefault(area, [])
+            have.extend(p for p in points if p not in have)
+    return value
+
+
+def is_point(point):
+    """Both numbers in 0..100. QuestieDB writes {-1, -1} for a spawn inside an instance."""
+    return all(0 <= value <= 100 for value in point)
+
+
+def pick_point(spawns, own_zone, area_maps):
+    """
+    (zone, (x, y)), (zone, None) or (None, None): where to say an NPC or object is.
+
+    With a zone of its own, the first real spawn there or no point at all -- never one
+    from another zone, which would be drawn on the wrong map. Without one, the
+    lowest-numbered spawn zone that has a map and a real spawn. A continent is never
+    picked.
+    """
+    if own_zone:
+        return own_zone, next((p for p in spawns.get(own_zone, []) if is_point(p)), None)
+    for zone in sorted(spawns):
+        if zone in CONTINENT_AREAS or not area_maps.get(zone):
+            continue
+        point = next((p for p in spawns[zone] if is_point(p)), None)
+        if point:
+            return zone, point
+    return None, None
+
+
+def fmt_coord(value):
+    """A map percentage to at most two places, without trailing zeros: 35.0 -> "35"."""
+    return ("%.2f" % value).rstrip("0").rstrip(".")
+
+
+def objective_text(raw):
+    """`{"A.","B."}` as "A. B.", or None when there is nothing to say."""
+    parts = [unquote(s).replace("\\n", " ").strip() for s in re.findall(LUA_STRING, raw or "")]
+    return " ".join(part for part in parts if part) or None
+
+
+def mark_inside(quests, dungeon_areas):
+    """
+    Set `startsInside` on each quest whose starter is in one of the dungeon's own areas,
+    and drop its `startAt`: QuestieDB records no real coordinates inside an instance.
+    """
+    for quest in quests:
+        if quest.get("_startArea") in dungeon_areas:
+            quest["startsInside"] = True
+            quest.pop("startAt", None)
+
+
+class Source(object):
+    """
+    One flavour's layers and zone tables, and the quest entry they add up to.
+
+    `quests`, `npcs`, `objects` and `items` are each a list of layers, later ones
+    overriding. `symbols` is `zoneIDs.NAME` -> area id, `zone_names` area id -> name,
+    `area_maps` area id -> uiMapID, `displays` NPC id -> display id.
+    """
+
+    def __init__(self, quests, npcs, objects, items, symbols, zone_names, area_maps, displays):
+        self.quests, self.npcs, self.objects, self.items = quests, npcs, objects, items
+        self.symbols, self.zone_names, self.area_maps = symbols, zone_names, area_maps
+        self.displays = displays
+        self.rewards = {}
+        for item in sorted(set().union(*items)):
+            for quest in fold_ids(items, item, "questRewards")[0]:
+                self.rewards.setdefault(quest, []).append(item)
+
+    def zone_of(self, raw):
+        raw = (raw or "").replace("zoneIDs.", "")
+        return self.symbols.get(raw) or (int(raw) if raw.isdigit() else None)
+
+    def quest_ids(self):
+        return sorted(set().union(*self.quests))
+
+    def quest_name(self, quest_id):
+        return unquote(last(self.quests, quest_id, "name"))
+
+    def place(self, layers, entity):
+        """
+        (area, zone name, map id, point) for an NPC or object, each None when unknown.
+
+        The area is its own zone, or failing that where pick_point finds it. A
+        continent is no zone at all. The point is given only beside a map id, because
+        a percentage means nothing without the map it is a percentage of.
+        """
+        own = self.zone_of(last(layers, entity, "zoneID"))
+        if own in CONTINENT_AREAS:
+            return None, None, None, None
+        area, point = pick_point(fold_spawns(layers, entity, self.symbols), own, self.area_maps)
+        name = self.zone_names.get(area)
+        zone_map = (self.area_maps.get(area) if name else None) or None
+        return area, name, zone_map, point if zone_map else None
+
+    def first_named(self, layers, ids):
+        """(id, name) of the first of these the layers can name, or (None, None)."""
+        for entity in ids:
+            name = unquote(last(layers, entity, "name"))
+            if name:
+                return entity, name
+        return None, None
+
+    def named_quests(self, quest_id, key):
+        """[(id, name)] for a prerequisite list, leaving out any quest we cannot name."""
+        named = []
+        for other in fold_ids(self.quests, quest_id, key)[0]:
+            name = self.quest_name(other)
+            if name and other != quest_id and (other, name) not in named:
+                named.append((other, name))
+        return named
+
+    def quest(self, quest_id):
+        """
+        The entry for one quest. Keys the generated file does not write are still
+        present, as None or empty, so render() and coverage() need not ask twice.
+        `_startArea` and `text` are for this tool only and are never rendered.
+        """
+        def number(raw):
+            return int(raw) if raw and raw.isdigit() else None
+
+        quests = self.quests
+        objectives = last(quests, quest_id, "objectivesText")
+        quest = {
+            "id": quest_id,
+            "name": self.quest_name(quest_id),
+            "level": number(last(quests, quest_id, "questLevel")),
+            "minLevel": number(last(quests, quest_id, "requiredLevel")),
+            "side": forever_side(last(quests, quest_id, "requiredRaces")),
+            "startedBy": None, "startedById": None, "startedByDisplay": None,
+            "startZone": None, "startZoneMap": None,
+            "rewards": sorted(self.rewards.get(quest_id, [])),
+            "objective": objective_text(objectives),
+            "text": " ".join(unquote(s) for s in re.findall(LUA_STRING, objectives or "")),
+            "requires": self.named_quests(quest_id, "preQuestSingle"),
+            "requiresAll": self.named_quests(quest_id, "preQuestGroup"),
+        }
+
+        # Starter: the first NPC, else the first object, else the first item. Only the
+        # first NPC is asked for, as before; an object or item is the first we can name.
+        npc_ids, object_ids, item_ids = fold_ids(quests, quest_id, "startedBy", 3)
+        npc, npc_name = self.first_named(self.npcs, npc_ids[:1])
+        thing, thing_name = self.first_named(self.objects, object_ids)
+        item, item_name = self.first_named(self.items, item_ids)
+        where = None
+        if npc_name:
+            quest.update(startedBy=npc_name, startedById=npc,
+                         startedByDisplay=self.displays.get(npc))
+            where = self.place(self.npcs, npc)
+        elif thing_name:
+            quest.update(startedBy=thing_name, startKind="object")
+            where = self.place(self.objects, thing)
+        elif item_name:
+            quest.update(startedBy=item_name, startKind="item")
+        if where:
+            area, zone, zone_map, point = where
+            quest.update(_startArea=area, startZone=zone, startZoneMap=zone_map)
+            if point:
+                quest["startAt"] = point
+
+        # Turn-in: the first NPC we can name, else the first object.
+        npc_ids, object_ids = fold_ids(quests, quest_id, "finishedBy", 2)
+        npc, npc_name = self.first_named(self.npcs, npc_ids)
+        thing, thing_name = self.first_named(self.objects, object_ids)
+        where = None
+        if npc_name:
+            quest["endedBy"] = npc_name
+            where = self.place(self.npcs, npc)
+        elif thing_name:
+            quest.update(endedBy=thing_name, endKind="object")
+            where = self.place(self.objects, thing)
+        if where:
+            _, zone, zone_map, point = where
+            quest.update(endZone=zone, endZoneMap=zone_map)
+            if point:
+                quest["endAt"] = point
+        return quest
+
+
 def forever_dungeons():
     """(area id, name) for each dungeon QuestieDB lists."""
     for m in re.finditer(r'\[(\d+)\]\s*=\s*\{"([^"]+)"', qdb_text(FOREVER_ZONES + "dungeons.lua")):
@@ -402,62 +624,25 @@ def load_forever(displays):
             corrections(FOREVER + fixes),
         ]
 
-    quests = layers("Quest", "foreverQuestFixes.lua", {
-        "name": 1, "startedBy": 2, "requiredLevel": 4, "questLevel": 5,
-        "requiredRaces": 6, "objectivesText": 8, "zoneOrSort": 17,
-    })
-    npcs = layers("Npc", "foreverNPCFixes.lua", {"name": 1, "zoneID": 9})
-    items = layers("Item", "foreverItemFixes.lua", {"questRewards": 6})
-
     symbols, zone_names = load_forever_zones()
-    area_maps = load_area_maps(os.path.join(QDB_ROOT, FOREVER_ZONES, "areaIdToUiMapId.lua"))
-
-    def zone_of(raw):
-        raw = (raw or "").replace("zoneIDs.", "")
-        return symbols.get(raw) or (int(raw) if raw.isdigit() else None)
-
-    def number(raw):
-        return int(raw) if raw and raw.isdigit() else None
-
-    rewards = {}
-    for item in sorted(set().union(*items)):
-        for quest in fold_ids(items, item, "questRewards")[0]:
-            rewards.setdefault(quest, []).append(item)
+    source = Source(
+        quests=layers("Quest", "foreverQuestFixes.lua", QUEST_KEYS),
+        npcs=layers("Npc", "foreverNPCFixes.lua", NPC_KEYS),
+        objects=layers("Object", "foreverObjectFixes.lua", OBJECT_KEYS),
+        items=layers("Item", "foreverItemFixes.lua", ITEM_KEYS),
+        symbols=symbols, zone_names=zone_names, displays=displays,
+        area_maps=load_area_maps(os.path.join(QDB_ROOT, FOREVER_ZONES, "areaIdToUiMapId.lua")),
+    )
 
     by_area, unfiled = {}, []
-    for quest_id in sorted(set().union(*quests)):
-        name = unquote(last(quests, quest_id, "name"))
-        if not name:
+    for quest_id in source.quest_ids():
+        if not source.quest_name(quest_id):
             continue
-
-        start_id = next(iter(fold_ids(quests, quest_id, "startedBy", 3)[0]), None)
-        start_name = unquote(last(npcs, start_id, "name")) or None
-        zone = zone_of(last(npcs, start_id, "zoneID")) if start_name else None
-        if zone in CONTINENT_AREAS:
-            zone = None
-        start_zone = zone_names.get(zone)
-
-        objectives = last(quests, quest_id, "objectivesText") or ""
-        quest = {
-            "id": quest_id,
-            "name": name,
-            "level": number(last(quests, quest_id, "questLevel")),
-            "minLevel": number(last(quests, quest_id, "requiredLevel")),
-            "side": forever_side(last(quests, quest_id, "requiredRaces")),
-            "startedBy": start_name,
-            "startedById": start_id if start_name else None,
-            "startedByDisplay": displays.get(start_id) if start_name else None,
-            "startZone": start_zone,
-            "startZoneMap": area_maps.get(zone) if start_zone else None,
-            "rewards": sorted(rewards.get(quest_id, [])),
-            "text": " ".join(unquote(s) for s in re.findall(LUA_STRING, objectives)),
-        }
-
-        filed = last(quests, quest_id, "zoneOrSort")
-        if zone_of(filed):
-            by_area.setdefault(zone_of(filed), []).append(quest)
-        elif not filed and quest_id not in quests[0]:
-            unfiled.append(quest)
+        filed = last(source.quests, quest_id, "zoneOrSort")
+        if source.zone_of(filed):
+            by_area.setdefault(source.zone_of(filed), []).append(source.quest(quest_id))
+        elif not filed and quest_id not in source.quests[0]:
+            unfiled.append(source.quest(quest_id))
     return load_forever_areas(), by_area, unfiled
 
 
@@ -495,27 +680,15 @@ def load_era(displays):
             corrections(ERA + "classic%sFixes.lua" % fixes, stop_at=FACTION_FIXES),
         ]
 
-    quests = layers("Quest", "Quest", {
-        "name": 1, "startedBy": 2, "requiredLevel": 4, "questLevel": 5,
-        "requiredRaces": 6, "zoneOrSort": 17,
-    })
-    npcs = layers("Npc", "NPC", {"name": 1, "zoneID": 9})
-    items = layers("Item", "Item", {"questRewards": 6})
-
     symbols, zone_names = load_zone_symbols()
-    area_maps = load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua"))
-
-    def zone_of(raw):
-        raw = (raw or "").replace("zoneIDs.", "")
-        return symbols.get(raw) or (int(raw) if raw.isdigit() else None)
-
-    def number(raw):
-        return int(raw) if raw and raw.isdigit() else None
-
-    rewards = {}
-    for item in sorted(set().union(*items)):
-        for quest in fold_ids(items, item, "questRewards")[0]:
-            rewards.setdefault(quest, []).append(item)
+    source = Source(
+        quests=layers("Quest", "Quest", QUEST_KEYS),
+        npcs=layers("Npc", "NPC", NPC_KEYS),
+        objects=layers("Object", "Object", OBJECT_KEYS),
+        items=layers("Item", "Item", ITEM_KEYS),
+        symbols=symbols, zone_names=zone_names, displays=displays,
+        area_maps=load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua")),
+    )
 
     areas = load_era_areas()
 
@@ -529,35 +702,14 @@ def load_era(displays):
         return areas[key][0]
 
     by_area = {}
-    for quest_id in sorted(set().union(*quests)):
-        area = zone_of(last(quests, quest_id, "zoneOrSort"))
-        name = unquote(last(quests, quest_id, "name"))
-        if not name:
+    for quest_id in source.quest_ids():
+        if not source.quest_name(quest_id):
             continue
+        area = source.zone_of(last(source.quests, quest_id, "zoneOrSort"))
         filed = [a for a in (area, also_under(quest_id)) if a]
         if not filed:
             continue
-
-        start_id = next(iter(fold_ids(quests, quest_id, "startedBy", 3)[0]), None)
-        start_name = unquote(last(npcs, start_id, "name")) or None
-        zone = zone_of(last(npcs, start_id, "zoneID")) if start_name else None
-        if zone in CONTINENT_AREAS:
-            zone = None
-        start_zone = zone_names.get(zone)
-
-        quest = {
-            "id": quest_id,
-            "name": name,
-            "level": number(last(quests, quest_id, "questLevel")),
-            "minLevel": number(last(quests, quest_id, "requiredLevel")),
-            "side": forever_side(last(quests, quest_id, "requiredRaces")),
-            "startedBy": start_name,
-            "startedById": start_id if start_name else None,
-            "startedByDisplay": displays.get(start_id) if start_name else None,
-            "startZone": start_zone,
-            "startZoneMap": area_maps.get(zone) if start_zone else None,
-            "rewards": sorted(rewards.get(quest_id, [])),
-        }
+        quest = source.quest(quest_id)
         for area in dict.fromkeys(filed):
             by_area.setdefault(area, []).append(quest)
     return areas, by_area
@@ -569,7 +721,24 @@ def coverage(quests):
         ("quests", len(quests)),
         ("with a giver", sum(1 for q in quests if q["startedBy"])),
         ("with a start map", sum(1 for q in quests if q["startZoneMap"])),
+        ("with a start point", sum(1 for q in quests if q.get("startAt"))),
+        ("with an objective", sum(1 for q in quests if q.get("objective"))),
+        ("with a turn-in", sum(1 for q in quests if q.get("endedBy"))),
+        ("with a turn-in point", sum(1 for q in quests if q.get("endAt"))),
+        ("with a prerequisite", sum(1 for q in quests
+                                    if q.get("requires") or q.get("requiresAll"))),
+        ("started inside", sum(1 for q in quests if q.get("startsInside"))),
+        ("started by an object or item", sum(1 for q in quests if q.get("startKind"))),
     ]
+
+
+def lua_point(point):
+    return "{ %s, %s }" % (fmt_coord(point[0]), fmt_coord(point[1]))
+
+
+def lua_quest_list(named):
+    return "{ %s }" % ", ".join("{ id = %d, name = %s }" % (quest_id, lua_string(name))
+                                for quest_id, name in named)
 
 
 def render(dungeon_name, quests):
@@ -609,6 +778,30 @@ def render(dungeon_name, quests):
             parts.append("startedById = %d" % q["startedById"])
         if q["startedByDisplay"]:
             parts.append("startedByDisplay = %d" % q["startedByDisplay"])
+        # Quest help. Each is written only when the source has it, and a point only
+        # beside the map id it is a percentage of.
+        if q.get("startKind"):
+            parts.append("startKind = %s" % lua_string(q["startKind"]))
+        if q.get("startsInside"):
+            parts.append("startsInside = true")
+        elif q.get("startAt") and q["startZoneMap"]:
+            parts.append("startAt = %s" % lua_point(q["startAt"]))
+        if q.get("objective"):
+            parts.append("objective = %s" % lua_string(q["objective"]))
+        if q.get("endedBy"):
+            parts.append("endedBy = %s" % lua_string(q["endedBy"]))
+            if q.get("endKind"):
+                parts.append("endKind = %s" % lua_string(q["endKind"]))
+            if q.get("endZone"):
+                parts.append("endZone = %s" % lua_string(q["endZone"]))
+            if q.get("endZoneMap"):
+                parts.append("endZoneMap = %d" % q["endZoneMap"])
+                if q.get("endAt"):
+                    parts.append("endAt = %s" % lua_point(q["endAt"]))
+        if q.get("requires"):
+            parts.append("requires = %s" % lua_quest_list(q["requires"]))
+        if q.get("requiresAll"):
+            parts.append("requiresAll = %s" % lua_quest_list(q["requiresAll"]))
         if q["rewards"]:
             parts.append("rewards = { %s }" % ", ".join(str(i) for i in q["rewards"]))
         out.append("\t{")
@@ -666,6 +859,7 @@ def main():
         if not quests:
             skipped.append((dungeon, "QuestieDB lists no quests for area %d" % areas[key][0]))
             continue
+        mark_inside(quests, areas.get(key, []))
 
         total += len(quests)
         written += 1
