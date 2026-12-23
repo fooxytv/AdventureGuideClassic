@@ -438,7 +438,10 @@ local function NotifyMarkChanged()
 end
 
 -- The only caller of Compat.ClearWaypoint: a waypoint goes when its mark does, and at
--- no other time. Says nothing to the listeners; the callers do, once each.
+-- no other time -- provided it can still be shown to be the one we set. Where it cannot
+-- (the player has placed their own since, or the client cannot read a waypoint back),
+-- the mark goes and the waypoint stays. Says nothing to the listeners; the callers do,
+-- once each.
 local function DropMark()
 	if not mark then return false end
 	mark = nil

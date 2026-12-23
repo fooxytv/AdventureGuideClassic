@@ -3167,12 +3167,28 @@ PROBE = """
         current = nil
         out.waypointClearGone = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
 
-        -- A client that cannot read the waypoint back: ours is assumed still there.
+        -- A client that cannot read the waypoint back: there is no telling whether the
+        -- one on the map is still ours, so it is left where it is and ours is forgotten.
         local getWas = C_Map.GetUserWaypoint
         Compat.SetWaypoint(1456, 0.756, 0.312); log()
         C_Map.GetUserWaypoint = nil
         out.waypointClearUnreadable = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
         C_Map.GetUserWaypoint = getWas
+        out.waypointUnreadableForgotten = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        current = nil
+
+        -- Read back a hair off, as floats are: still ours.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456, position = { x = 0.7565, y = 0.3115 } }
+        out.waypointNearEnough = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- Read back in a shape with no position: not ours, and nothing raises.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456 }
+        out.waypointNoPosition = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
+        current = nil
 
         -- A raise inside the client call degrades rather than escaping.
         local setWas = C_Map.SetUserWaypoint
@@ -3180,6 +3196,20 @@ PROBE = """
         out.waypointSetRaises = tostring(Compat.SetWaypoint(1456, 0.5, 0.5))
         C_Map.SetUserWaypoint = setWas
         log()
+
+        -- So does making the point: our marker alone, nothing set, nothing to clear.
+        local makeWas = _G.UiMapPoint.CreateFromCoordinates
+        _G.UiMapPoint.CreateFromCoordinates = function() error("raised") end
+        out.waypointMakeRaises = tostring(Compat.SetWaypoint(1456, 0.5, 0.5)) .. ":" .. log()
+            .. ":" .. (Compat.ClearWaypoint() and 1 or 0)
+        _G.UiMapPoint.CreateFromCoordinates = makeWas
+
+        -- The arrow failing does not undo the waypoint: it is set, and it is ours.
+        local trackWas = _G.C_SuperTrack.SetSuperTrackedUserWaypoint
+        _G.C_SuperTrack.SetSuperTrackedUserWaypoint = function() error("raised") end
+        out.waypointTrackRaises = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+            .. ":" .. (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        _G.C_SuperTrack.SetSuperTrackedUserWaypoint = trackWas
 
         -- The mark.
         local quest = { id = 990021, name = "Marked", startedBy = "Giver", startZone = "Zone A",
@@ -3195,7 +3225,8 @@ PROBE = """
         local mark = QuestService.SetMark(quest, "start")
         out.markSet = ("%d|%s|%d|%.3f|%.3f|%s|%s"):format(mark.questID, mark.role, mark.mapID,
             mark.x, mark.y, mark.title, tostring(mark.waypoint)) .. ":" .. log()
-        out.markOn = ((QuestService.GetMarkOn(1456) == QuestService.GetMark()) and 1 or 0)
+        local onSet = changes
+        out.markOn =((QuestService.GetMarkOn(1456) == QuestService.GetMark()) and 1 or 0)
             .. "," .. (QuestService.GetMarkOn(1457) == nil and 1 or 0)
 
         -- Previewing quest states must not clear it.
@@ -3228,8 +3259,29 @@ PROBE = """
 
         -- Picking another clears the old waypoint before setting the new one.
         QuestService.SetMark(quest, "start"); log()
+        local beforeReplace = changes
         QuestService.SetMark(other, "start")
         out.markReplaceCalls = log() .. "|" .. QuestService.GetMark().questID
+        -- Listeners hear once for a set and once for a replace, not once per step.
+        out.markNotifiesOnce = onSet .. "," .. (changes - beforeReplace)
+
+        -- A quest already taken has no start left to mark. Asking anyway changes
+        -- nothing: not our mark, and not the waypoint the player placed themselves.
+        do
+            local held = QuestService.GetMark()
+            local theirs = { uiMapID = 1456, position = { x = 0.2, y = 0.8 } }
+            local ours = current
+            current = theirs
+            _G.AGC_TEST_ON_QUESTS[990021] = true
+            local refused = QuestService.SetMark(quest, "start") == nil
+            _G.AGC_TEST_ON_QUESTS[990021] = nil
+            _G.AGC_TEST_COMPLETED_QUESTS[990021] = true
+            refused = refused and QuestService.SetMark(quest, "turnin") == nil
+            _G.AGC_TEST_COMPLETED_QUESTS[990021] = nil
+            out.markSatisfiedLeavesWaypoint = ((refused and QuestService.GetMark() == held
+                and current == theirs) and 1 or 0) .. ":" .. log() .. ":" .. (changes - beforeReplace)
+            current = ours
+        end
 
         -- A quest with no point, or on a map this client lacks, changes nothing.
         out.markRefusesPointless = (QuestService.SetMark(pointless, "start") == nil
@@ -3426,8 +3478,15 @@ QUEST_HELP_EXPECTED = {
     "waypointClearTwice": "0:",
     "waypointLeavesForeign": "0::1",
     "waypointClearGone": "0:",
-    "waypointClearUnreadable": "1:clear",
+    "waypointClearUnreadable": "0::1",
+    "waypointUnreadableForgotten": "0:",
+    "waypointNearEnough": "1:clear",
+    "waypointNoPosition": "0::1",
     "waypointSetRaises": "marker",
+    "waypointMakeRaises": "marker::0",
+    "waypointTrackRaises": "native:set 1456 0.756 0.312:1:clear",
+    "markNotifiesOnce": "1,1",
+    "markSatisfiedLeavesWaypoint": "1::1",
     "markSet": "990021|start|1456|0.756|0.312|Giver|native:set 1456 0.756 0.312,track true",
     "markOn": "1,1",
     "markSurvivesPreview": 1,

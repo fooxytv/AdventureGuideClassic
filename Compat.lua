@@ -305,9 +305,18 @@ end
 	follows it -- for the clients that have one.
 
 	Which clients do is not known from outside the game, so nothing here reads a client
-	flag: each call is looked for when it is needed, and every one goes through pcall,
-	so a client with half the API, or one that raises, quietly gets our own map marker
-	alone. /run AGC_ProbeWaypoint() says which of this a client has.
+	flag: each call is looked for when it is needed, so a client with half the API
+	quietly gets our own map marker alone. /run AGC_ProbeWaypoint() says which of this a
+	client has.
+
+	Every call also goes through pcall. That covers one thing: a call that raises an
+	ordinary Lua error, as API on these clients has done where it was expected to return
+	nil. It does not cover the client refusing the call as a protected action. A blocked
+	or forbidden action is not an error pcall can catch -- the game reports it whatever
+	the call is wrapped in. Nothing says these calls are protected, and nothing here
+	has been seen to be blocked. If the game ever does report a block from setting or
+	clearing a waypoint in combat, the fix is for PlanWaypoint to answer "marker" while
+	InCombatLockdown() is true, so the call is never made; it is not another pcall.
 
 	PlanWaypoint answers without doing anything, so a tooltip can say what a click will
 	do before it is clicked:
@@ -364,12 +373,14 @@ end
 local WAYPOINT_TOLERANCE = 0.001
 
 local function IsStillOurWaypoint()
-	-- A client that cannot be asked: ours is assumed to be the one still there.
-	if not C_Map.GetUserWaypoint then return true end
+	-- A client that cannot be asked gives no way to tell ours from one the player has
+	-- placed since. Removing the player's is the worse mistake, so it is not ours.
+	if not C_Map.GetUserWaypoint then return false end
 	local ok, point = pcall(C_Map.GetUserWaypoint)
 	if not ok or type(point) ~= "table" then return false end
 	local position = point.position
-	if type(position) ~= "table" or not position.x or not position.y then return false end
+	if type(position) ~= "table" then return false end
+	if type(position.x) ~= "number" or type(position.y) ~= "number" then return false end
 	return point.uiMapID == ourWaypoint.mapID
 		and math.abs(position.x - ourWaypoint.x) <= WAYPOINT_TOLERANCE
 		and math.abs(position.y - ourWaypoint.y) <= WAYPOINT_TOLERANCE
@@ -381,6 +392,11 @@ end
 	false when we never set one, when the player has since removed it, or when the
 	waypoint now on the map is somewhere else -- the player placed their own after
 	ours, and it is theirs to keep. Either way ours is forgotten afterwards.
+
+	Also false, with the waypoint left on the map, on a client that can set a waypoint
+	but cannot read one back (no C_Map.GetUserWaypoint), or that reads it back in a
+	shape we do not recognise. Ours cannot be told from the player's there, so a
+	waypoint we set stays until the player removes it; only our marker goes.
 ]]
 function Compat.ClearWaypoint()
 	local ours = ourWaypoint ~= nil
