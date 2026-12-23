@@ -2022,14 +2022,20 @@ PROBE = """
         dungeon with quests is Blackrock Depths, which only qualified while Rocknot's
         Ale carried the raw database's required level of 1; corrected to 42, none
         of its quests is in reach at 30 and the pair has to come from further down.
+
+        Which quests are in reach is the service's own count, asked for with the
+        door lifted the way the assertions below lift it, rather than the rule
+        written out again here: a copy by level alone would call a quest for the
+        other faction a reason to go.
     ]]
     WishlistService.ClearAll()
     ProgressService.ClearAll()
     local function hasQuestInReach(dungeon)
-        for _, quest in ipairs(QuestService.GetQuests(dungeon.name)) do
-            if not quest.minLevel or quest.minLevel <= _G.AGC_TEST_LEVEL then return true end
-        end
-        return false
+        local doorWas = dungeon.minLevel
+        dungeon.minLevel = 1
+        local suggestion = suggestionFor(dungeon)
+        dungeon.minLevel = doorWas
+        return suggestion ~= nil and suggestion.quests > 0
     end
     local questInstance, plainInstance
     for _, dungeon in ipairs(InstanceService.GetDungeons()) do
