@@ -760,6 +760,10 @@ _G.EJ_GetEncounterInfoByIndex = function() return nil end
 ]]
 _G.AGC_TEST_COMPLETED_QUESTS = {}
 
+-- Quests in this character's log, by id, settable by a test the same way. Empty by
+-- default: nobody is on anything.
+_G.AGC_TEST_ON_QUESTS = {}
+
 --[[
 	The quest log, as the rows a test puts in it: { title = ..., isHeader = true }
 	for a zone header and { title = ... } for a quest under the one above it. The
@@ -772,6 +776,7 @@ _G.C_QuestLog = {
 	IsQuestFlaggedCompleted = function(questID)
 		return _G.AGC_TEST_COMPLETED_QUESTS[questID] == true
 	end,
+	IsOnQuest = function(questID) return _G.AGC_TEST_ON_QUESTS[questID] == true end,
 	GetNumQuestLogEntries = function() return #_G.AGC_TEST_QUEST_LOG end,
 	GetInfo = function(index) return _G.AGC_TEST_QUEST_LOG[index] end,
 	GetQuestIDForLogIndex = function() return nil end,

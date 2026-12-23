@@ -466,6 +466,225 @@ function Compat.GetQuestLogEntry(index)
 end
 
 --[[
+Whether this client's map database actually knows a map id.
+
+A start zone inside a dungeon carries the modern uiMapID of the instance -- Blackrock
+Depths is 243 -- and not every client has those. Forever does not, and `SetMapID` does
+not validate: it takes the id, and then Blizzard's own world quest data provider indexes
+`GetMapInfo(243)` on each refresh and errors. Fifty times over, from inside Blizzard's
+files, long after our `pcall` around `SetMapID` has returned.
+
+So the id has to be rejected before it is offered rather than caught afterwards, which
+is not possible once Blizzard's own refresh loop owns the error. The zone name still
+shows; it simply stops being clickable where the click would go nowhere.
+
+Asked fresh every time rather than cached. Forever is a beta and its map data is not
+all present yet, so a nil answer is a statement about this client right now and not a
+permanent fact. When the data arrives the link starts working on its own, with no
+change here -- which a cached "no" held for the session would quietly prevent. The call
+is a C lookup, and the whole of Blackrock Depths is forty-one of them.
+
+`GetMapInfo` is asked inside `pcall` because API on these clients has raised where it
+was expected to return nil -- `C_Texture.GetAtlasInfo` did exactly that.
+]]
+function Compat.IsMapUsable(mapID)
+	if not mapID then return false end
+	if not (C_Map and C_Map.GetMapInfo) then return false end
+	local ok, info = pcall(C_Map.GetMapInfo, mapID)
+	return (ok and info ~= nil) and true or false
+end
+
+--[[
+	The game's own waypoint -- the pin a player drops on the map and the arrow that
+	follows it -- for the clients that have one.
+
+	Which clients do is not known from outside the game, so nothing here reads a client
+	flag: each call is looked for when it is needed, so a client with half the API
+	quietly gets our own map marker alone. /run AGC_ProbeWaypoint() says which of this a
+	client has.
+
+	Every call also goes through pcall. That covers one thing: a call that raises an
+	ordinary Lua error, as API on these clients has done where it was expected to return
+	nil. It does not cover the client refusing the call as a protected action. A blocked
+	or forbidden action is not an error pcall can catch -- the game reports it whatever
+	the call is wrapped in. Nothing says these calls are protected, and nothing here
+	has been seen to be blocked. If the game ever does report a block from setting or
+	clearing a waypoint in combat, the fix is for PlanWaypoint to answer "marker" while
+	InCombatLockdown() is true, so the call is never made; it is not another pcall.
+
+	PlanWaypoint answers without doing anything, so a tooltip can say what a click will
+	do before it is clicked:
+
+	  "native"  the waypoint can be set on this map, and our marker is drawn too
+	  "marker"  the map is usable, but there is no waypoint to set: our marker alone
+	  nil       this client does not know the map; nothing can be marked on it
+]]
+local function CanSetNativeWaypoint(mapID)
+	if not (C_Map and C_Map.SetUserWaypoint and C_Map.CanSetUserWaypointOnMap
+		and C_Map.ClearUserWaypoint) then
+		return false
+	end
+	if not (UiMapPoint and UiMapPoint.CreateFromCoordinates) then return false end
+	local ok, can = pcall(C_Map.CanSetUserWaypointOnMap, mapID)
+	return ok and can == true
+end
+
+function Compat.PlanWaypoint(mapID)
+	if not Compat.IsMapUsable(mapID) then return nil end
+	return CanSetNativeWaypoint(mapID) and "native" or "marker"
+end
+
+-- The waypoint we set, as { mapID, x, y }, so that clearing ours never removes one the
+-- player placed afterwards. Not saved: after a reload a waypoint we set is simply the
+-- player's.
+local ourWaypoint
+
+--[[
+	Sets the waypoint at x, y (0..1) where PlanWaypoint says "native", and returns the
+	word for what happened. This replaces whatever user waypoint the player had: the
+	client holds only one.
+
+	The arrow is switched on where C_SuperTrack has the call and skipped where not; a
+	waypoint without it is still a waypoint. If setting it raises, the answer is
+	"marker" and nothing is remembered as ours.
+]]
+function Compat.SetWaypoint(mapID, x, y)
+	local plan = Compat.PlanWaypoint(mapID)
+	if plan ~= "native" then return plan end
+
+	local made, point = pcall(UiMapPoint.CreateFromCoordinates, mapID, x, y)
+	if not made or not point then return "marker" end
+	if not pcall(C_Map.SetUserWaypoint, point) then return "marker" end
+
+	ourWaypoint = { mapID = mapID, x = x, y = y }
+	if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
+		pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
+	end
+	return "native"
+end
+
+-- Coordinates come back from the client as floats, so "the same place" is a tolerance.
+local WAYPOINT_TOLERANCE = 0.001
+
+local function IsStillOurWaypoint()
+	-- A client that cannot be asked gives no way to tell ours from one the player has
+	-- placed since. Removing the player's is the worse mistake, so it is not ours.
+	if not C_Map.GetUserWaypoint then return false end
+	local ok, point = pcall(C_Map.GetUserWaypoint)
+	if not ok or type(point) ~= "table" then return false end
+	local position = point.position
+	if type(position) ~= "table" then return false end
+	if type(position.x) ~= "number" or type(position.y) ~= "number" then return false end
+	return point.uiMapID == ourWaypoint.mapID
+		and math.abs(position.x - ourWaypoint.x) <= WAYPOINT_TOLERANCE
+		and math.abs(position.y - ourWaypoint.y) <= WAYPOINT_TOLERANCE
+end
+
+--[[
+	Removes the waypoint SetWaypoint set, and only that one: true when it did.
+
+	false when we never set one, when the player has since removed it, or when the
+	waypoint now on the map is somewhere else -- the player placed their own after
+	ours, and it is theirs to keep. Either way ours is forgotten afterwards.
+
+	Also false, with the waypoint left on the map, on a client that can set a waypoint
+	but cannot read one back (no C_Map.GetUserWaypoint), or that reads it back in a
+	shape we do not recognise. Ours cannot be told from the player's there, so a
+	waypoint we set stays until the player removes it; only our marker goes.
+]]
+function Compat.ClearWaypoint()
+	local ours = ourWaypoint ~= nil
+	local cleared = false
+	if ours and C_Map and C_Map.ClearUserWaypoint and IsStillOurWaypoint() then
+		cleared = pcall(C_Map.ClearUserWaypoint) and true or false
+	end
+	ourWaypoint = nil
+	return cleared
+end
+
+--[[
+	The world map, for the one marker we draw on it (ui/MapMarker.lua).
+
+	The marker is a frame of our own standing on the map's canvas -- the sheet that
+	carries the map art and is scaled as the map zooms. Each piece of that is looked for
+	here, because the world map is not the same frame on every client: without the
+	frame, its canvas, or a size to place against, the answer is nil and the marker
+	simply never shows. Nothing here adds to the map's own pins or providers.
+
+	GetWorldMapCanvas returns the canvas, its width and height, and its scale. The
+	scale is 1 where the client cannot say, which leaves the marker the size it was
+	drawn at.
+]]
+function Compat.GetWorldMapCanvas()
+	local frame = WorldMapFrame
+	if not frame or type(frame.GetCanvas) ~= "function" then return nil end
+	local ok, canvas = pcall(frame.GetCanvas, frame)
+	if not ok or not canvas then return nil end
+	if type(canvas.GetWidth) ~= "function" or type(canvas.GetHeight) ~= "function" then return nil end
+
+	local sized, width, height = pcall(function() return canvas:GetWidth(), canvas:GetHeight() end)
+	if not sized or type(width) ~= "number" or type(height) ~= "number" then return nil end
+	if width <= 0 or height <= 0 then return nil end
+
+	local scale = 1
+	if type(canvas.GetScale) == "function" then
+		local scaled, answer = pcall(canvas.GetScale, canvas)
+		if scaled and type(answer) == "number" and answer > 0 then scale = answer end
+	end
+	return canvas, width, height, scale
+end
+
+-- The map the world map is showing, or nil when it cannot be asked.
+function Compat.GetWorldMapID()
+	local frame = WorldMapFrame
+	if not frame or type(frame.GetMapID) ~= "function" then return nil end
+	local ok, mapID = pcall(frame.GetMapID, frame)
+	if ok and type(mapID) == "number" then return mapID end
+	return nil
+end
+
+--[[
+	Calls `callback`, with no arguments, whenever what the world map shows may have
+	changed: another map, another zoom, another size, or the map being opened. true
+	when at least one of those could be watched.
+
+	After the fact and from outside, with hooksecurefunc and HookScript, so the map's
+	own code runs exactly as it did. The caller installs this once; nothing here
+	remembers.
+]]
+local WORLD_MAP_CHANGES = { "OnMapChanged", "OnCanvasScaleChanged", "OnCanvasSizeChanged" }
+
+function Compat.HookWorldMap(callback)
+	local frame = WorldMapFrame
+	if not frame then return false end
+	local function changed() callback() end
+
+	local hooked = false
+	if type(hooksecurefunc) == "function" then
+		for _, method in ipairs(WORLD_MAP_CHANGES) do
+			if type(frame[method]) == "function" and pcall(hooksecurefunc, frame, method, changed) then
+				hooked = true
+			end
+		end
+	end
+	if type(frame.HookScript) == "function" and pcall(frame.HookScript, frame, "OnShow", changed) then
+		hooked = true
+	end
+	return hooked
+end
+
+--[[
+What to hand a scroll box's `SetDataProvider` so the list stays where it is scrolled to
+instead of returning to the top: the client's own constant, or nil where it has none.
+
+nil is a valid second argument and means "from the top", so a caller passes the answer
+straight through and a client without the constant simply behaves as it always did.
+]]
+function Compat.RetainScrollPosition()
+	return ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition or nil
+end
+
+--[[
 	The tab button template differs by client.
 
 	Era and TBC have CharacterFrameTabButtonTemplate. On Forever the file defining it

@@ -463,6 +463,9 @@ it to be read.
 | `AGC_ProbeLFG("Wailing Caverns")` | the group finder as Find group sees it: which LFG frames, tabs, members and `C_LFGList` functions exist, the two frames' table and function keys, the Group Finder module and addons, the Browse strings, the categories, the first 15 activities, the Dungeons category's first 30, and Find group's match and plan for the named instance (no argument: the one you are in); opens nothing |
 | `AGC_Layer()` | which layer/shard the character is on (`/agc layer`), read off a nearby creature's GUID; no client exposes a layer API |
 | `AGC_PreviewQuests("active")` | draw every quest row in that state (`available`, `active`, `completed`; no argument to clear) |
+| `AGC_QuestHelp(questID)` | print what an open quest row would say about that dungeon quest (the game's quest id): its detail lines, which carry a pin, and where each prerequisite stands |
+| `AGC_Waypoint(1453, 0.5, 0.5)` | mark a point as a quest pin would and open the map there: map id, then x and y from 0 to 1 across and down; no arguments clears the mark |
+| `AGC_ProbeWaypoint()` | what this client offers for marking a place: the waypoint calls, the route `Compat` would take and the map canvas; sets and clears nothing |
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
 | `AGC_DebugEnchants()` | each gear slot's verdict for the missing-enchants card, and why |
 | `AGC_DebugUpgrades()` | every item the selected instance drops, and why it does or does not count as an upgrade |

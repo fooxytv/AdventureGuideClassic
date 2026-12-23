@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
 """
-Questie -> Adventure Guide Classic dungeon quest tool.
+QuestieDB -> Adventure Guide Classic dungeon quest tool.
 
 Generates `data/Quests/<flavour>/<Dungeon>.lua`, one QuestService.Register call per
-dungeon, from a local Questie checkout. Forever's new dungeons are not in Questie; they
-come from a QuestieDB checkout instead, which keeps them as layers of corrections.
+dungeon, from one QuestieDB checkout (https://github.com/Questie/QuestieDB). Both
+flavours come from it, each as layers where a later one overrides: Era is the raw
+Classic database then QuestieDB's Era corrections; Forever is the raw database, a
+generated base, what players' traces saw, then hand-written fixes.
 
-Join key: Questie's dungeon AreaTable id == the quest's `zoneOrSort` (field 17).
-Our own instance files supply the dungeon names; Questie's Zones/data/dungeons.lua
-supplies the area ids.
+The checkout must be at PINNED_QUESTIEDB, the commit every generated file names in its
+header. The tool reads `<checkout>/.git/HEAD` as a file to check that, and stops if it
+differs; it never runs anything in the checkout. To move the pin, change the constant,
+check that commit out, regenerate both flavours and review the diff.
 
-Rewards are not in Questie's quest table. They are in its *item* table, where field 6
+Join key: the dungeon's AreaTable id == the quest's `zoneOrSort` (field 17).
+Our own instance files supply the dungeon names; QuestieDB's dungeon list supplies
+the area ids.
+
+Rewards are not in the quest table. They are in the *item* table, where field 6
 (`questRewards`) lists the quests an item is a reward for, so this inverts that.
 
 Usage:
-    python tools/gen_dungeon_quests.py                    # write data/Quests/era/*.lua
-    python tools/gen_dungeon_quests.py --flavour forever  # write data/Quests/forever/*.lua
-    python tools/gen_dungeon_quests.py --dry-run          # report coverage, write nothing
+    python tools/gen_dungeon_quests.py --questiedb <dir>                    # data/Quests/era/*.lua
+    python tools/gen_dungeon_quests.py --questiedb <dir> --flavour forever  # data/Quests/forever/*.lua
+    python tools/gen_dungeon_quests.py --questiedb <dir> --dry-run          # report coverage, write nothing
 """
 import argparse
 import io
@@ -24,54 +31,137 @@ import os
 import re
 import sys
 
-Q_ROOT = os.path.expanduser("~/workspaces/home-projects/Questie")
 QDB_ROOT = os.path.expanduser("~/workspaces/home-projects/QuestieDB")
+# The QuestieDB commit the shipped quest files were generated from.
+PINNED_QUESTIEDB = "5a68449a377a079b5266ded5ce8bcc132586de17"
 AG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # npc id -> display id, so the Quests tab can show the giver's model on hover.
 NPC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "npc_models.tsv")
 
-# Questie names a few dungeons differently from us.
+# QuestieDB names a few dungeons differently from us.
 DUNGEON_ALIASES = {
     "Stormwind Stockade": "The Stockade",
 }
 
-# Season of Discovery instances, which Questie's Classic dungeon list does not carry.
+# Season of Discovery instances. QuestieDB lists them only under ids of 10000 and above,
+# which the Era dungeon list leaves out, so they have no entry here.
 # Named so a missing match reads as expected rather than as a fault.
 NO_QUESTIE_ENTRY = {"Demon Fall Canyon", "Karazhan Crypts"}
+
+# Quests done inside a dungeon that QuestieDB's Era corrections file somewhere else, so
+# the join on `zoneOrSort` no longer finds them. Quest id -> the dungeon, by QuestieDB's
+# name for it, to show the quest under as well. Applied after the corrections. Each entry
+# is a maintainer's ruling; add one only for a quest that is really done in the dungeon.
+ALSO_UNDER = {
+    7463: "Dire Maul",                  # Arcane Refreshment: refiled to the mage class sort
+    4146: "The Temple of Atal'Hakkar",  # Zapper Fuel: refiled to Un'Goro Crater
+}
+
+# The world and continent maps, which QuestieDB gives area ids of their own. An entity
+# "in" one of them is somewhere on a continent, which tells a player nothing and opens a
+# map of half the world, so it counts as having no zone.
+CONTINENT_AREAS = {10073, 10074, 10075, 10089}  # Kalimdor, Eastern Kingdoms, Pandaria, Azeroth
 
 RACES_ALLIANCE = 1 | 4 | 8 | 64      # Human, Dwarf, Night Elf, Gnome
 RACES_HORDE = 2 | 16 | 32 | 128      # Orc, Undead, Tauren, Troll
 
 
-def split_top(row):
-    """Split a Lua table body on top-level commas only."""
-    out, depth, cur = [], 0, ""
-    for ch in row:
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        if ch == "," and depth == 0:
-            out.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    out.append(cur)
-    return out
+def checkout_commit(root):
+    """
+    The commit a checkout is at, or None when that cannot be read.
+
+    Read out of `.git` as files, following HEAD through one ref. The checkout is
+    someone else's data, so nothing in it is ever run, git included.
+    """
+    def read(*parts):
+        try:
+            return io.open(os.path.join(root, ".git", *parts), encoding="utf-8",
+                           errors="replace").read()
+        except (OSError, IOError):
+            return None
+
+    def sha(text):
+        text = (text or "").strip()
+        return text if re.match(r"^[0-9a-f]{40}$", text) else None
+
+    head = (read("HEAD") or "").strip()
+    if not head.startswith("ref: "):
+        return sha(head)
+    ref = head[len("ref: "):].strip()
+    if not re.match(r"^refs/[\w./-]+$", ref) or ".." in ref:
+        return None
+    loose = sha(read(*ref.split("/")))
+    if loose:
+        return loose
+    for line in (read("packed-refs") or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == ref:
+            return sha(parts[0])
+    return None
 
 
-def rows(path, root=Q_ROOT):
-    """Yield (id, fields) for each `[id] = {...},` line of a Questie database file."""
-    full = os.path.join(root, path)
+def require_pin(root):
+    """Stop unless the checkout at root is the commit the generated files name."""
+    found = checkout_commit(root)
+    if found != PINNED_QUESTIEDB:
+        sys.exit("QuestieDB checkout %s is at %s, not the pinned commit %s"
+                 % (root, found or "no commit that can be read", PINNED_QUESTIEDB))
+
+
+def rows(path, root=None):
+    """
+    Yield (id, fields) for each `[id] = {...},` line of a QuestieDB database file.
+
+    Split by split_fields, the same way a corrections entry is, so a comma inside a
+    name ("Going, Going, Guano!") does not shift every field after it.
+    """
+    full = os.path.join(root or QDB_ROOT, path)
     if not os.path.exists(full):
-        sys.exit("%s file not found: %s" % ("QuestieDB" if root == QDB_ROOT else "Questie", full))
-    text = io.open(full, encoding="utf-8", errors="replace").read()
-    for m in re.finditer(r"^\[(\d+)\] = \{(.*)\},\s*$", text, re.M):
-        yield int(m.group(1)), split_top(m.group(2))
+        sys.exit("QuestieDB file not found: %s" % full)
+    lines = io.open(full, encoding="utf-8", errors="replace").read().splitlines()
+    # The data is one long-string table, `[[return {` to `}]]`, a row to a line. A file
+    # without that opening is rows from its first line, which is what the tests write.
+    start = next((i + 1 for i, line in enumerate(lines) if ROWS_OPEN.search(line)), 0)
+    unread = []
+    for number, line in enumerate(lines[start:], start + 1):
+        stripped = line.strip()
+        if stripped.startswith("}]]"):
+            break
+        if not stripped or stripped.startswith("--"):
+            continue
+        row = read_row(line)
+        if row:
+            yield row
+        else:
+            unread.append((number, stripped))
+    # Every other line in the table is a row this tool did not understand. Dropping it
+    # would lose a quest, an NPC or an item without a word, so stop instead.
+    if unread:
+        sys.exit("%s: %d line(s) in the table are not rows this tool can read, the first "
+                 "at line %d: %s" % (full, len(unread), unread[0][0], unread[0][1][:160]))
+
+
+ROWS_OPEN = re.compile(r"\[\[return \{\s*$")
+ROW = re.compile(r"\s*\[(\d+)\] = \{")
+ROW_END = re.compile(r"\s*,?\s*(--.*)?$")
+
+
+def read_row(line):
+    """(id, fields) for one `[id] = {...},` line, with or without a comment after it."""
+    m = ROW.match(line)
+    if not m:
+        return None
+    try:
+        pieces, end = split_fields(line, m.end() - 1)
+    except SystemExit:
+        return None
+    if not ROW_END.match(line, end):
+        return None
+    return int(m.group(1)), pieces
 
 
 def field(fields, index):
-    """1-based Questie field, or None when absent or nil."""
+    """1-based QuestieDB field, or None when absent or nil."""
     if len(fields) < index:
         return None
     value = fields[index - 1].strip()
@@ -80,7 +170,7 @@ def field(fields, index):
 
 def unquote(value):
     """
-    A Questie string with its Lua quoting removed.
+    A QuestieDB string with its Lua quoting removed.
 
     Names are single-quoted in the NPC table and double-quoted in the quest table, and
     an apostrophe inside a single-quoted one arrives escaped, as in Zaetar's Spirit.
@@ -94,40 +184,7 @@ def unquote(value):
     return value.replace("\\'", "'").replace('\\"', '"').replace("\\\\", "\\")
 
 
-def load_dungeon_areas():
-    """
-    Dungeon name -> [areaID, subAreaID...].
-
-    Ids at 10000 and above are Questie's synthetic sub-area entries, and some names
-    appear twice because a later expansion revisited the dungeon, so the real Classic
-    id is the lowest one below that line.
-    """
-    path = os.path.join(Q_ROOT, "Database/Zones/data/dungeons.lua")
-    text = io.open(path, encoding="utf-8", errors="replace").read()
-    areas = {}
-    for m in re.finditer(r'\[(\d+)\]\s*=\s*\{"([^"]+)",(nil|\{[\d,]*\})', text):
-        area_id, name = int(m.group(1)), m.group(2)
-        if area_id >= 10000:
-            continue
-        subs = [int(x) for x in re.findall(r"\d+", m.group(3))]
-        if name not in areas or area_id < areas[name][0]:
-            areas[name] = [area_id] + subs
-    return areas
-
-
-def load_zone_names():
-    """Zone id -> readable name, from Questie's zoneIDs enum."""
-    path = os.path.join(Q_ROOT, "Database/Zones/data/zoneIds.lua")
-    text = io.open(path, encoding="utf-8", errors="replace").read()
-    names = {}
-    for m in re.finditer(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)", text, re.M):
-        zone_id = int(m.group(2))
-        if zone_id not in names:
-            names[zone_id] = m.group(1).replace("_", " ").title()
-    return names
-
-
-def load_area_maps(path=os.path.join(Q_ROOT, "Database/Zones/data/areaIdToUiMapId.lua")):
+def load_area_maps(path):
     """AreaTable id -> uiMapID, so the guide can open the map at a quest giver's zone."""
     if not os.path.exists(path):
         return {}
@@ -136,18 +193,6 @@ def load_area_maps(path=os.path.join(Q_ROOT, "Database/Zones/data/areaIdToUiMapI
     for m in re.finditer(r"^\s*\[(\d+)\]\s*=\s*(\d+)", text, re.M):
         maps[int(m.group(1))] = int(m.group(2))
     return maps
-
-
-def load_npcs():
-    """NPC id -> (name, zone id)."""
-    npcs = {}
-    for npc_id, f in rows("Database/Classic/classicNpcDB.lua"):
-        zone = field(f, 9)
-        npcs[npc_id] = (
-            unquote(field(f, 1)),
-            int(zone) if zone and zone.isdigit() else None,
-        )
-    return npcs
 
 
 def load_npc_displays():
@@ -167,72 +212,33 @@ def load_npc_displays():
     return displays
 
 
-def load_quest_rewards():
-    """Quest id -> [reward item id...], inverted out of the item table."""
-    rewards = {}
-    for item_id, f in rows("Database/Classic/classicItemDB.lua"):
-        quests = field(f, 6)
-        if not quests or not quests.startswith("{"):
-            continue
-        for quest_id in re.findall(r"\d+", quests):
-            rewards.setdefault(int(quest_id), []).append(item_id)
-    return rewards
-
-
-def faction_for(races):
-    if not races:
-        return None
-    races = int(races)
-    if races and not races & RACES_HORDE:
-        return "Alliance"
-    if races and not races & RACES_ALLIANCE:
-        return "Horde"
-    return None      # both, so no marker needed
-
-
-def load_quests_by_area(rewards, npcs, zone_names, displays, area_maps):
-    by_area = {}
-    for quest_id, f in rows("Database/Classic/classicQuestDB.lua"):
-        area = field(f, 17)
-        if not area or not area.isdigit():
-            continue
-
-        started_by = field(f, 2)
-        start_name, start_zone, start_id, start_display = None, None, None, None
-        start_map = None
-        if started_by:
-            creatures = re.findall(r"\d+", started_by.split("}")[0])
-            if creatures:
-                start_id = int(creatures[0])
-                name, zone = npcs.get(start_id, (None, None))
-                start_name = name or None
-                start_zone = zone_names.get(zone) if zone else None
-                start_display = displays.get(start_id)
-                start_map = area_maps.get(zone) if zone else None
-
-        level = field(f, 5)
-        min_level = field(f, 4)
-        by_area.setdefault(int(area), []).append({
-            "id": quest_id,
-            "name": unquote(field(f, 1)),
-            "level": int(level) if level and level.isdigit() else None,
-            "minLevel": int(min_level) if min_level and min_level.isdigit() else None,
-            "side": faction_for(field(f, 6)),
-            "startedBy": start_name,
-            "startedById": start_id if start_name else None,
-            "startedByDisplay": start_display if start_name else None,
-            "startZone": start_zone,
-            "startZoneMap": start_map if start_zone else None,
-            "rewards": sorted(rewards.get(quest_id, [])),
-        })
-    return by_area
-
-
 def lua_string(value):
     return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-# --- Forever, from a QuestieDB checkout ---------------------------------------
+# --- The QuestieDB checkout: layers of corrections over a raw database ---------
+
+# The fields read from each raw database, by their 1-based position in a row
+# (QuestieDB's src/meta/*.lua). A corrections layer names its fields, so needs no index.
+QUEST_KEYS = {
+    "name": 1, "startedBy": 2, "finishedBy": 3, "requiredLevel": 4, "questLevel": 5,
+    "requiredRaces": 6, "objectivesText": 8, "preQuestGroup": 12, "preQuestSingle": 13,
+    "zoneOrSort": 17,
+}
+NPC_KEYS = {"name": 1, "spawns": 7, "zoneID": 9, "friendlyToFaction": 13}
+OBJECT_KEYS = {"name": 1, "spawns": 4, "zoneID": 5}
+ITEM_KEYS = {"name": 1, "questRewards": 6}
+
+ERA = "src/corrections/Era/"
+ERA_ZONES = "support/Zones/"
+# Each Era fixes file is a Load() returning one table, then a LoadFactionFixes() with a
+# table per faction. Our files are not per-faction, so only the first half is folded.
+# The second half is read for one thing: which faction each of a quest's givers serves.
+FACTION_FIXES = r"function \w+:LoadFactionFixes"
+FACTION_TABLE = r"local \w+%s\s*=\s*\{"
+SIDES = ("Alliance", "Horde")
+# An NPC's `friendlyToFaction`: "AH", or none at all, says nothing about who it serves.
+FRIENDLY_SIDES = {"A": "Alliance", "H": "Horde"}
 
 FOREVER = "src/corrections/Forever/"
 FOREVER_ZONES = "support/Forever/Zones/"
@@ -288,14 +294,43 @@ def split_fields(text, start):
     sys.exit("unbalanced Lua table at offset %d" % start)
 
 
-def corrections(path):
+def corrections(path, stop_at=None):
     """
     One layer: id -> {key: raw value}, from a QuestieDB corrections file.
 
     Those are written `[id] = { [questKeys.name] = "...", ... }`. Comments go first,
-    because the relation traces park whole entries in them.
+    because the relation traces park whole entries in them. With `stop_at`, a regex,
+    nothing from its first match onward is read.
     """
     text = LUA_COMMENT.sub(lambda m: m.group(1) or "", qdb_text(path))
+    if stop_at:
+        cut = re.search(stop_at, text)
+        if cut:
+            text = text[:cut.start()]
+    return entries(text)
+
+
+def faction_corrections(path, start_at=FACTION_FIXES):
+    """
+    {"Alliance": layer, "Horde": layer} from the per-faction half of an Era fixes file:
+    the `local ...Horde = {` and `local ...Alliance = {` tables after `start_at`. A
+    side the file has no table for is an empty layer.
+    """
+    text = LUA_COMMENT.sub(lambda m: m.group(1) or "", qdb_text(path))
+    cut = re.search(start_at, text)
+    halves = {}
+    for side in SIDES:
+        opening = cut and re.compile(FACTION_TABLE % side).search(text, cut.start())
+        if not opening:
+            halves[side] = {}
+            continue
+        _, end = split_fields(text, opening.end() - 1)
+        halves[side] = entries(text[opening.end():end])
+    return halves
+
+
+def entries(text):
+    """id -> {key: raw value} for each `[id] = { [xKeys.key] = value, ... }` in text."""
     layer, pos = {}, 0
     while True:
         m = ENTRY.search(text, pos)
@@ -357,19 +392,296 @@ def fold_ids(layers, entity, key, slots=1):
     return value
 
 
+SPAWN_ZONE = re.compile(r"\[\s*([\w.]+)\s*\]\s*=\s*\{((?:\s*\{[^{}]*\}\s*,?)*)\s*\}")
+SPAWN_POINT = re.compile(r"\{\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)")
+
+
+def parse_spawns(raw, symbols):
+    """
+    `{[17] = {{46.3, 73.9}}, [zoneIDs.WESTFALL] = {{37.4, 50.6}}}` as
+    {area id: [(x, y), ...]}, in percent of the zone map. A third number in a spawn
+    is its phase and is dropped; a zone symbol the enum does not have is skipped.
+    """
+    spawns = {}
+    for m in SPAWN_ZONE.finditer(raw or ""):
+        key = m.group(1).replace("zoneIDs.", "")
+        area = int(key) if key.isdigit() else symbols.get(key)
+        if area is None:
+            continue
+        points = [(float(x), float(y)) for x, y in SPAWN_POINT.findall(m.group(2))]
+        spawns.setdefault(area, []).extend(points)
+    return spawns
+
+
+def fold_spawns(layers, entity, symbols):
+    """Spawns after every layer. Each applies `spawns_remove`, `spawns`, then `spawns_add`."""
+    value = {}
+    for layer in layers:
+        fields = layer.get(entity, {})
+        for area, points in parse_spawns(fields.get("spawns_remove"), symbols).items():
+            value[area] = [p for p in value.get(area, []) if p not in points]
+        if "spawns" in fields:
+            value = parse_spawns(fields["spawns"], symbols)
+        for area, points in parse_spawns(fields.get("spawns_add"), symbols).items():
+            have = value.setdefault(area, [])
+            have.extend(p for p in points if p not in have)
+    return value
+
+
+def is_point(point):
+    """Both numbers in 0..100. QuestieDB writes {-1, -1} for a spawn inside an instance."""
+    return all(0 <= value <= 100 for value in point)
+
+
+def pick_point(spawns, own_zone, area_maps):
+    """
+    (zone, (x, y)), (zone, None) or (None, None): where to say an NPC or object is.
+
+    With a zone of its own, the first real spawn there or no point at all -- never one
+    from another zone, which would be drawn on the wrong map. Without one, the
+    lowest-numbered spawn zone that has a map and a real spawn. A continent is never
+    picked.
+    """
+    if own_zone:
+        return own_zone, next((p for p in spawns.get(own_zone, []) if is_point(p)), None)
+    for zone in sorted(spawns):
+        if zone in CONTINENT_AREAS or not area_maps.get(zone):
+            continue
+        point = next((p for p in spawns[zone] if is_point(p)), None)
+        if point:
+            return zone, point
+    return None, None
+
+
+def fmt_coord(value):
+    """A map percentage to at most two places, without trailing zeros: 35.0 -> "35"."""
+    return ("%.2f" % value).rstrip("0").rstrip(".")
+
+
+def objective_text(raw):
+    """`{"A.","B."}` as "A. B.", or None when there is nothing to say."""
+    parts = [unquote(s).replace("\\n", " ").strip() for s in re.findall(LUA_STRING, raw or "")]
+    return " ".join(part for part in parts if part) or None
+
+
+def mark_inside(quests, dungeon_areas):
+    """
+    Set `startsInside` on each quest whose starter is in one of the dungeon's own areas,
+    and drop its `startAt`: QuestieDB records no real coordinates inside an instance.
+    The same for each further starter, and `endsInside` and `endAt` for the turn-in.
+    The zone and its map stay on both ends; only the point goes.
+    """
+    for quest in quests:
+        for start in [quest] + (quest.get("otherStarts") or []):
+            if start.get("_startArea") in dungeon_areas:
+                start["startsInside"] = True
+                start.pop("startAt", None)
+        if quest.get("_endArea") in dungeon_areas:
+            quest["endsInside"] = True
+            quest.pop("endAt", None)
+
+
+class Source(object):
+    """
+    One flavour's layers and zone tables, and the quest entry they add up to.
+
+    `quests`, `npcs`, `objects` and `items` are each a list of layers, later ones
+    overriding. `symbols` is `zoneIDs.NAME` -> area id, `zone_names` area id -> name,
+    `area_maps` area id -> uiMapID, `displays` NPC id -> display id. `faction_quests`
+    is {"Alliance": layer, "Horde": layer}, what QuestieDB changes for one faction
+    only; it is never folded into the entry, only asked who a giver serves.
+    """
+
+    def __init__(self, quests, npcs, objects, items, symbols, zone_names, area_maps, displays,
+                 faction_quests=None):
+        self.quests, self.npcs, self.objects, self.items = quests, npcs, objects, items
+        self.symbols, self.zone_names, self.area_maps = symbols, zone_names, area_maps
+        self.displays = displays
+        self.faction_quests = faction_quests or {}
+        self.rewards = {}
+        for item in sorted(set().union(*items)):
+            for quest in fold_ids(items, item, "questRewards")[0]:
+                self.rewards.setdefault(quest, []).append(item)
+
+    def zone_of(self, raw):
+        raw = (raw or "").replace("zoneIDs.", "")
+        return self.symbols.get(raw) or (int(raw) if raw.isdigit() else None)
+
+    def quest_ids(self):
+        return sorted(set().union(*self.quests))
+
+    def quest_name(self, quest_id):
+        return unquote(last(self.quests, quest_id, "name"))
+
+    def place(self, layers, entity):
+        """
+        (area, zone name, map id, point) for an NPC or object, each None when unknown.
+
+        The area is its own zone, or failing that where pick_point finds it. A
+        continent is no zone at all. The point is given only beside a map id, because
+        a percentage means nothing without the map it is a percentage of.
+        """
+        own = self.zone_of(last(layers, entity, "zoneID"))
+        if own in CONTINENT_AREAS:
+            return None, None, None, None
+        area, point = pick_point(fold_spawns(layers, entity, self.symbols), own, self.area_maps)
+        name = self.zone_names.get(area)
+        zone_map = (self.area_maps.get(area) if name else None) or None
+        return area, name, zone_map, point if zone_map else None
+
+    def first_named(self, layers, ids):
+        """(id, name) of the first of these the layers can name, or (None, None)."""
+        for entity in ids:
+            name = unquote(last(layers, entity, "name"))
+            if name:
+                return entity, name
+        return None, None
+
+    def named_quests(self, quest_id, key):
+        """[(id, name)] for a prerequisite list, leaving out any quest we cannot name."""
+        named = []
+        for other in fold_ids(self.quests, quest_id, key)[0]:
+            name = self.quest_name(other)
+            if name and other != quest_id and (other, name) not in named:
+                named.append((other, name))
+        return named
+
+    def starters_for(self, quest_id, side):
+        """The NPCs that start a quest for one faction: the shared list, then that faction's fix."""
+        layers = self.quests + [self.faction_quests.get(side, {})]
+        return fold_ids(layers, quest_id, "startedBy", 3)[0]
+
+    def starter_side(self, quest_id, npc):
+        """
+        Alliance, Horde or None: the one faction this NPC gives this quest to.
+
+        QuestieDB's per-faction fixes decide where they give the quest to one faction
+        through this NPC and not the other. Failing that, an NPC friendly to one
+        faction only serves that one. None is both, or not known.
+        """
+        serves = [side for side in SIDES if npc in self.starters_for(quest_id, side)]
+        if len(serves) == 1:
+            return serves[0]
+        return FRIENDLY_SIDES.get(unquote(last(self.npcs, npc, "friendlyToFaction")))
+
+    def other_starts(self, quest_id, first, npc_ids):
+        """
+        An entry for each NPC that starts the quest besides `first`, in the order
+        QuestieDB lists them, then any a per-faction fix adds. One we cannot name is
+        left out. Zone, map and point follow the same rules as the first starter's.
+        """
+        every = list(npc_ids)
+        for side in SIDES:
+            every += self.starters_for(quest_id, side)
+        others = []
+        for npc in dict.fromkeys(every):
+            name = unquote(last(self.npcs, npc, "name"))
+            if npc == first or not name:
+                continue
+            area, zone, zone_map, point = self.place(self.npcs, npc)
+            other = {"startedBy": name, "startedById": npc,
+                     "startedByDisplay": self.displays.get(npc),
+                     "startZone": zone, "startZoneMap": zone_map,
+                     "startSide": self.starter_side(quest_id, npc), "_startArea": area}
+            if point:
+                other["startAt"] = point
+            others.append(other)
+        return others
+
+    def quest(self, quest_id):
+        """
+        The entry for one quest. Keys the generated file does not write are still
+        present, as None or empty, so render() and coverage() need not ask twice.
+        `_startArea` and `text` are for this tool only and are never rendered.
+        """
+        def number(raw):
+            return int(raw) if raw and raw.isdigit() else None
+
+        quests = self.quests
+        objectives = last(quests, quest_id, "objectivesText")
+        quest = {
+            "id": quest_id,
+            "name": self.quest_name(quest_id),
+            "level": number(last(quests, quest_id, "questLevel")),
+            "minLevel": number(last(quests, quest_id, "requiredLevel")),
+            "side": forever_side(last(quests, quest_id, "requiredRaces")),
+            "startedBy": None, "startedById": None, "startedByDisplay": None,
+            "startZone": None, "startZoneMap": None,
+            "rewards": sorted(self.rewards.get(quest_id, [])),
+            "objective": objective_text(objectives),
+            "text": " ".join(unquote(s) for s in re.findall(LUA_STRING, objectives or "")),
+            "requires": self.named_quests(quest_id, "preQuestSingle"),
+            "requiresAll": self.named_quests(quest_id, "preQuestGroup"),
+        }
+
+        # Starter: the first NPC, else the first object, else the first item. Only the
+        # first NPC is asked for, as before; an object or item is the first we can name.
+        # The NPCs after the first go in `otherStarts`, each with the faction it serves,
+        # because the first of several is often the other faction's.
+        npc_ids, object_ids, item_ids = fold_ids(quests, quest_id, "startedBy", 3)
+        npc, npc_name = self.first_named(self.npcs, npc_ids[:1])
+        thing, thing_name = self.first_named(self.objects, object_ids)
+        item, item_name = self.first_named(self.items, item_ids)
+        where = None
+        if npc_name:
+            quest.update(startedBy=npc_name, startedById=npc,
+                         startedByDisplay=self.displays.get(npc),
+                         startSide=self.starter_side(quest_id, npc),
+                         otherStarts=self.other_starts(quest_id, npc, npc_ids))
+            where = self.place(self.npcs, npc)
+        elif thing_name:
+            quest.update(startedBy=thing_name, startKind="object")
+            where = self.place(self.objects, thing)
+        elif item_name:
+            quest.update(startedBy=item_name, startKind="item")
+        if where:
+            area, zone, zone_map, point = where
+            quest.update(_startArea=area, startZone=zone, startZoneMap=zone_map)
+            if point:
+                quest["startAt"] = point
+
+        # Turn-in: the first NPC we can name, else the first object.
+        npc_ids, object_ids = fold_ids(quests, quest_id, "finishedBy", 2)
+        npc, npc_name = self.first_named(self.npcs, npc_ids)
+        thing, thing_name = self.first_named(self.objects, object_ids)
+        where = None
+        if npc_name:
+            quest["endedBy"] = npc_name
+            where = self.place(self.npcs, npc)
+        elif thing_name:
+            quest.update(endedBy=thing_name, endKind="object")
+            where = self.place(self.objects, thing)
+        if where:
+            area, zone, zone_map, point = where
+            quest.update(_endArea=area, endZone=zone, endZoneMap=zone_map)
+            if point:
+                quest["endAt"] = point
+        return quest
+
+
 def forever_dungeons():
     """(area id, name) for each dungeon QuestieDB lists."""
     for m in re.finditer(r'\[(\d+)\]\s*=\s*\{"([^"]+)"', qdb_text(FOREVER_ZONES + "dungeons.lua")):
         yield int(m.group(1)), m.group(2)
 
 
-def load_forever_zones():
-    """(`zoneIDs.NAME` -> area id, area id -> readable name)."""
+def load_zone_symbols():
+    """
+    (`zoneIDs.NAME` -> area id, area id -> readable name) from the zoneIDs enum.
+
+    The name is the symbol in title case, and the first symbol for an id is the one kept.
+    """
     symbols = {m.group(1): int(m.group(2)) for m in re.finditer(
         r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*(\d+)", qdb_text("src/corrections/enum/zones.lua"), re.M)}
     names = {}
     for symbol, area in symbols.items():
         names.setdefault(area, symbol.replace("_", " ").title())
+    return symbols, names
+
+
+def load_forever_zones():
+    """(`zoneIDs.NAME` -> area id, area id -> readable name)."""
+    symbols, names = load_zone_symbols()
     names.update(forever_dungeons())
     # The map table's comments spell each area the way the game does, apostrophes and all.
     for m in re.finditer(r"^\s*\[(\d+)\]\s*=\s*[1-9]\d*,\s*--\s*(.+?)\s*(?:->.*)?$",
@@ -434,75 +746,161 @@ def load_forever(displays):
             corrections(FOREVER + fixes),
         ]
 
-    quests = layers("Quest", "foreverQuestFixes.lua", {
-        "name": 1, "startedBy": 2, "requiredLevel": 4, "questLevel": 5,
-        "requiredRaces": 6, "objectivesText": 8, "zoneOrSort": 17,
-    })
-    npcs = layers("Npc", "foreverNPCFixes.lua", {"name": 1, "zoneID": 9})
-    items = layers("Item", "foreverItemFixes.lua", {"questRewards": 6})
-
     symbols, zone_names = load_forever_zones()
-    area_maps = load_area_maps(os.path.join(QDB_ROOT, FOREVER_ZONES, "areaIdToUiMapId.lua"))
-
-    def zone_of(raw):
-        raw = (raw or "").replace("zoneIDs.", "")
-        return symbols.get(raw) or (int(raw) if raw.isdigit() else None)
-
-    def number(raw):
-        return int(raw) if raw and raw.isdigit() else None
-
-    rewards = {}
-    for item in sorted(set().union(*items)):
-        for quest in fold_ids(items, item, "questRewards")[0]:
-            rewards.setdefault(quest, []).append(item)
+    source = Source(
+        quests=layers("Quest", "foreverQuestFixes.lua", QUEST_KEYS),
+        npcs=layers("Npc", "foreverNPCFixes.lua", NPC_KEYS),
+        objects=layers("Object", "foreverObjectFixes.lua", OBJECT_KEYS),
+        items=layers("Item", "foreverItemFixes.lua", ITEM_KEYS),
+        symbols=symbols, zone_names=zone_names, displays=displays,
+        area_maps=load_area_maps(os.path.join(QDB_ROOT, FOREVER_ZONES, "areaIdToUiMapId.lua")),
+    )
 
     by_area, unfiled = {}, []
-    for quest_id in sorted(set().union(*quests)):
-        name = unquote(last(quests, quest_id, "name"))
-        if not name:
+    for quest_id in source.quest_ids():
+        if not source.quest_name(quest_id):
             continue
-
-        start_id = next(iter(fold_ids(quests, quest_id, "startedBy", 3)[0]), None)
-        start_name = unquote(last(npcs, start_id, "name")) or None
-        zone = zone_of(last(npcs, start_id, "zoneID")) if start_name else None
-        start_zone = zone_names.get(zone)
-
-        objectives = last(quests, quest_id, "objectivesText") or ""
-        quest = {
-            "id": quest_id,
-            "name": name,
-            "level": number(last(quests, quest_id, "questLevel")),
-            "minLevel": number(last(quests, quest_id, "requiredLevel")),
-            "side": forever_side(last(quests, quest_id, "requiredRaces")),
-            "startedBy": start_name,
-            "startedById": start_id if start_name else None,
-            "startedByDisplay": displays.get(start_id) if start_name else None,
-            "startZone": start_zone,
-            "startZoneMap": area_maps.get(zone) if start_zone else None,
-            "rewards": sorted(rewards.get(quest_id, [])),
-            "text": " ".join(unquote(s) for s in re.findall(LUA_STRING, objectives)),
-        }
-
-        filed = last(quests, quest_id, "zoneOrSort")
-        if zone_of(filed):
-            by_area.setdefault(zone_of(filed), []).append(quest)
-        elif not filed and quest_id not in quests[0]:
-            unfiled.append(quest)
+        filed = last(source.quests, quest_id, "zoneOrSort")
+        if source.zone_of(filed):
+            by_area.setdefault(source.zone_of(filed), []).append(source.quest(quest_id))
+        elif not filed and quest_id not in source.quests[0]:
+            unfiled.append(source.quest(quest_id))
     return load_forever_areas(), by_area, unfiled
 
 
-def render(dungeon_name, quests, source="Questie"):
+def load_era_areas():
+    """
+    Dungeon name -> [areaID, subAreaID...].
+
+    Ids at 10000 and above are QuestieDB's synthetic sub-area entries, and some names
+    appear twice because a later expansion revisited the dungeon, so the real Classic
+    id is the lowest one below that line.
+    """
+    text = LUA_COMMENT.sub(lambda m: m.group(1) or "", qdb_text(ERA_ZONES + "dungeons.lua"))
+    areas = {}
+    for m in re.finditer(r'\[(\d+)\]\s*=\s*\{"([^"]+)",(nil|\{[\d,]*\})', text):
+        area_id, name = int(m.group(1)), m.group(2)
+        if area_id >= 10000:
+            continue
+        subs = [int(x) for x in re.findall(r"\d+", m.group(3))]
+        if name not in areas or area_id < areas[name][0]:
+            areas[name] = [area_id] + subs
+    return areas
+
+
+def load_era(displays):
+    """
+    (areas, quests by area) for Classic Era.
+
+    Two layers: the raw Classic database, then the Load() half of QuestieDB's Era
+    fixes. A quest whose `zoneOrSort` is not an area (a class or profession sort, or
+    none) is not filed anywhere.
+    """
+    def layers(raw, fixes, keys):
+        return [
+            row_layer("data/Classic/classic%sDB.lua" % raw, keys),
+            corrections(ERA + "classic%sFixes.lua" % fixes, stop_at=FACTION_FIXES),
+        ]
+
+    symbols, zone_names = load_zone_symbols()
+    source = Source(
+        quests=layers("Quest", "Quest", QUEST_KEYS),
+        npcs=layers("Npc", "NPC", NPC_KEYS),
+        objects=layers("Object", "Object", OBJECT_KEYS),
+        items=layers("Item", "Item", ITEM_KEYS),
+        symbols=symbols, zone_names=zone_names, displays=displays,
+        area_maps=load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua")),
+        faction_quests=faction_corrections(ERA + "classicQuestFixes.lua"),
+    )
+
+    areas = load_era_areas()
+
+    def also_under(quest_id):
+        dungeon = ALSO_UNDER.get(quest_id)
+        if not dungeon:
+            return None
+        key = next((k for k in areas if k.lower() == dungeon.lower()), None)
+        if not key:
+            sys.exit("ALSO_UNDER names a dungeon QuestieDB does not list: %s" % dungeon)
+        return areas[key][0]
+
+    by_area = {}
+    for quest_id in source.quest_ids():
+        if not source.quest_name(quest_id):
+            continue
+        area = source.zone_of(last(source.quests, quest_id, "zoneOrSort"))
+        filed = [a for a in (area, also_under(quest_id)) if a]
+        if not filed:
+            continue
+        quest = source.quest(quest_id)
+        for area in dict.fromkeys(filed):
+            by_area.setdefault(area, []).append(quest)
+    return areas, by_area
+
+
+def coverage(quests):
+    """(label, count) for each thing a quest row can show, in the order printed."""
+    return [
+        ("quests", len(quests)),
+        ("with a giver", sum(1 for q in quests if q["startedBy"])),
+        ("with a start map", sum(1 for q in quests if q["startZoneMap"])),
+        ("with a start point", sum(1 for q in quests if q.get("startAt"))),
+        ("with an objective", sum(1 for q in quests if q.get("objective"))),
+        ("with a turn-in", sum(1 for q in quests if q.get("endedBy"))),
+        ("with a turn-in point", sum(1 for q in quests if q.get("endAt"))),
+        ("with a prerequisite", sum(1 for q in quests
+                                    if q.get("requires") or q.get("requiresAll"))),
+        ("started inside", sum(1 for q in quests if q.get("startsInside"))),
+        ("started by an object or item", sum(1 for q in quests if q.get("startKind"))),
+        ("giver serves one faction", sum(1 for q in quests if q.get("startSide"))),
+        ("with other givers", sum(1 for q in quests if q.get("otherStarts"))),
+        ("handed in inside", sum(1 for q in quests if q.get("endsInside"))),
+    ]
+
+
+def lua_point(point):
+    return "{ %s, %s }" % (fmt_coord(point[0]), fmt_coord(point[1]))
+
+
+def lua_other_start(start):
+    """One further starter as a one-line table, with the keys the top level uses."""
+    parts = ["startedBy = %s" % lua_string(start["startedBy"])]
+    if start.get("startZone"):
+        parts.append("startZone = %s" % lua_string(start["startZone"]))
+    if start.get("startZoneMap"):
+        parts.append("startZoneMap = %d" % start["startZoneMap"])
+    if start.get("startedById"):
+        parts.append("startedById = %d" % start["startedById"])
+    if start.get("startedByDisplay"):
+        parts.append("startedByDisplay = %d" % start["startedByDisplay"])
+    if start.get("startsInside"):
+        parts.append("startsInside = true")
+    elif start.get("startAt") and start.get("startZoneMap"):
+        parts.append("startAt = %s" % lua_point(start["startAt"]))
+    if start.get("startSide"):
+        parts.append("startSide = %s" % lua_string(start["startSide"]))
+    return "{ %s }" % ", ".join(parts)
+
+
+def lua_quest_list(named):
+    return "{ %s }" % ", ".join("{ id = %d, name = %s }" % (quest_id, lua_string(name))
+                                for quest_id, name in named)
+
+
+def render(dungeon_name, quests):
     out = [
         "--[[",
-        "Copyright (C) 2023 FooxyTV (simon@fooxy.tv)",
-        "All rights reserved.",
-        "",
-        "Programming by: FooxyTV",
-        "",
         "Dungeon quests for %s." % dungeon_name,
         "",
-        "Generated by tools/gen_dungeon_quests.py from a local %s checkout. Do not" % source,
-        "edit by hand; re-run the tool instead.",
+        "Quest data from QuestieDB (https://github.com/Questie/QuestieDB) at commit",
+        "%s, with its corrections applied. QuestieDB's" % PINNED_QUESTIEDB,
+        "content derives from Questie and the work of its contributors.",
+        "",
+        "This file is licensed under the GNU General Public License v3.0; see LICENSE in",
+        "the repository root.",
+        "",
+        "Generated by tools/gen_dungeon_quests.py. Do not edit by hand; re-run the tool",
+        "instead.",
         "]]",
         "select(2, ...).SetupGlobalFacade()",
         "",
@@ -526,6 +924,37 @@ def render(dungeon_name, quests, source="Questie"):
             parts.append("startedById = %d" % q["startedById"])
         if q["startedByDisplay"]:
             parts.append("startedByDisplay = %d" % q["startedByDisplay"])
+        # Quest help. Each is written only when the source has it, and a point only
+        # beside the map id it is a percentage of.
+        if q.get("startKind"):
+            parts.append("startKind = %s" % lua_string(q["startKind"]))
+        if q.get("startsInside"):
+            parts.append("startsInside = true")
+        elif q.get("startAt") and q["startZoneMap"]:
+            parts.append("startAt = %s" % lua_point(q["startAt"]))
+        if q.get("startSide"):
+            parts.append("startSide = %s" % lua_string(q["startSide"]))
+        if q.get("otherStarts"):
+            parts.append("otherStarts = {\r\n%s\r\n\t\t}" % "\r\n".join(
+                "\t\t\t%s," % lua_other_start(start) for start in q["otherStarts"]))
+        if q.get("objective"):
+            parts.append("objective = %s" % lua_string(q["objective"]))
+        if q.get("endedBy"):
+            parts.append("endedBy = %s" % lua_string(q["endedBy"]))
+            if q.get("endKind"):
+                parts.append("endKind = %s" % lua_string(q["endKind"]))
+            if q.get("endZone"):
+                parts.append("endZone = %s" % lua_string(q["endZone"]))
+            if q.get("endZoneMap"):
+                parts.append("endZoneMap = %d" % q["endZoneMap"])
+            if q.get("endsInside"):
+                parts.append("endsInside = true")
+            elif q.get("endAt") and q.get("endZoneMap"):
+                parts.append("endAt = %s" % lua_point(q["endAt"]))
+        if q.get("requires"):
+            parts.append("requires = %s" % lua_quest_list(q["requires"]))
+        if q.get("requiresAll"):
+            parts.append("requiresAll = %s" % lua_quest_list(q["requiresAll"]))
         if q["rewards"]:
             parts.append("rewards = { %s }" % ", ".join(str(i) for i in q["rewards"]))
         out.append("\t{")
@@ -536,30 +965,30 @@ def render(dungeon_name, quests, source="Questie"):
 
 
 def main():
+    global QDB_ROOT
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--flavour", default="era")
+    ap.add_argument("--questiedb", default=QDB_ROOT, metavar="DIR",
+                    help="QuestieDB checkout at the pinned commit (default: %(default)s)")
     args = ap.parse_args()
+
+    QDB_ROOT = args.questiedb
+    require_pin(QDB_ROOT)
 
     displays = load_npc_displays()
     if args.flavour == "forever":
-        source = "QuestieDB"
         areas, by_area, unfiled = load_forever(displays)
     else:
-        source, unfiled = "Questie", []
-        areas = load_dungeon_areas()
-        zone_names = load_zone_names()
-        npcs = load_npcs()
-        rewards = load_quest_rewards()
-        area_maps = load_area_maps()
-        by_area = load_quests_by_area(rewards, npcs, zone_names, displays, area_maps)
+        unfiled = []
+        areas, by_area = load_era(displays)
 
     src_dir = os.path.join(AG_ROOT, "data", "Dungeons", args.flavour)
     out_dir = os.path.join(AG_ROOT, "data", "Quests", args.flavour)
     if not args.dry_run:
         os.makedirs(out_dir, exist_ok=True)
 
-    total, written, skipped = 0, 0, []
+    total, written, skipped, everything = 0, 0, [], []
     for filename in sorted(os.listdir(src_dir)):
         if not filename.endswith(".lua"):
             continue
@@ -575,24 +1004,29 @@ def main():
             key = next((k for k in areas if k.lower() == key.lower()), None)
         named = [q for q in unfiled if names_dungeon(q["text"], dungeon)]
         if not key and not named:
-            skipped.append((dungeon, "no %s dungeon entry" % source))
+            skipped.append((dungeon, "no QuestieDB dungeon entry"))
             continue
 
         quests = [q for area in areas.get(key, []) for q in by_area.get(area, [])] + named
         quests.sort(key=lambda q: (q["level"] or 0, q["name"]))
         if not quests:
-            skipped.append((dungeon, "%s lists no quests for area %d" % (source, areas[key][0])))
+            skipped.append((dungeon, "QuestieDB lists no quests for area %d" % areas[key][0]))
             continue
+        mark_inside(quests, areas.get(key, []))
 
         total += len(quests)
         written += 1
+        everything += quests
         note = "  (%d by name)" % len(named) if named else ""
         print("%-30s %3d quests%s" % (dungeon, len(quests), note))
         if not args.dry_run:
             path = os.path.join(out_dir, filename)
-            io.open(path, "wb").write(render(dungeon, quests, source).encode("utf-8"))
+            io.open(path, "wb").write(render(dungeon, quests).encode("utf-8"))
 
     print("\n%d dungeons, %d quests%s" % (written, total, " (dry run)" if args.dry_run else ""))
+    if args.dry_run:
+        for label, count in coverage(everything):
+            print("  %-28s %d" % (label, count))
     for dungeon, why in skipped:
         note = " (expected: Season of Discovery)" if dungeon in NO_QUESTIE_ENTRY else ""
         print("  skipped %-28s %s%s" % (dungeon, why, note))

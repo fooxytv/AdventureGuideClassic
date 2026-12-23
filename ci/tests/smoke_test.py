@@ -2063,13 +2063,31 @@ PROBE = """
         clients list at least one of them today, so the -1 branch below is a guard
         rather than a path any of them takes: a client that listed none would
         otherwise record a pass for a rule it never checked.
+
+        The one chosen has to have a quest this level-30 character can pick up, or
+        there is nothing for the quest term to count. Season of Discovery's first
+        dungeon with quests is Blackrock Depths, which only qualified while Rocknot's
+        Ale carried the raw database's required level of 1; corrected to 42, none
+        of its quests is in reach at 30 and the pair has to come from further down.
+
+        Which quests are in reach is the service's own count, asked for with the
+        door lifted the way the assertions below lift it, rather than the rule
+        written out again here: a copy by level alone would call a quest for the
+        other faction a reason to go.
     ]]
     WishlistService.ClearAll()
     ProgressService.ClearAll()
+    local function hasQuestInReach(dungeon)
+        local doorWas = dungeon.minLevel
+        dungeon.minLevel = 1
+        local suggestion = suggestionFor(dungeon)
+        dungeon.minLevel = doorWas
+        return suggestion ~= nil and suggestion.quests > 0
+    end
     local questInstance, plainInstance
     for _, dungeon in ipairs(InstanceService.GetDungeons()) do
         if #dungeon > 0 then
-            if not questInstance and #QuestService.GetQuests(dungeon.name) > 0 then
+            if not questInstance and hasQuestInReach(dungeon) then
                 questInstance = dungeon
             elseif not plainInstance then
                 plainInstance = dungeon
@@ -5318,6 +5336,672 @@ PROBE = """
         _G.__ResetLFG(retailShaped)
     end
 
+    --[[
+        Quest help data, checked on every quest of both factions. A point is a
+        percentage beside the map it is on; one without a map, or outside 0..100,
+        is a pin in the wrong place.
+    ]]
+    do
+        local problems, seen = { }, { }
+        local points, objectives, turnIns = 0, 0, 0
+        -- The largest number in any point. Percentages reach well past 1; a set that
+        -- never does was written as fractions, and every pin would land in a corner.
+        local largest = 0
+        local function isPoint(value)
+            if not (type(value) == "table" and #value == 2
+                and type(value[1]) == "number" and type(value[2]) == "number"
+                and value[1] >= 0 and value[1] <= 100 and value[2] >= 0 and value[2] <= 100) then
+                return false
+            end
+            largest = math.max(largest, value[1], value[2])
+            return true
+        end
+        local function isSide(value) return value == nil or value == "Alliance" or value == "Horde" end
+        local function isMap(value) return type(value) == "number" and value > 0 end
+        local function named(list)
+            if list == nil then return true end
+            if type(list) ~= "table" or #list == 0 then return false end
+            for _, entry in ipairs(list) do
+                if type(entry.id) ~= "number" or type(entry.name) ~= "string"
+                    or entry.name == "" then return false end
+            end
+            return true
+        end
+        local function inspect(quest)
+            if seen[quest] then return end
+            seen[quest] = true
+            local function bad(why) problems[#problems + 1] = tostring(quest.id) .. " " .. why end
+            if quest.startAt ~= nil then
+                points = points + 1
+                if not isPoint(quest.startAt) then bad("startAt") end
+                if not isMap(quest.startZoneMap) then bad("startAt without a map") end
+                if quest.startsInside then bad("startAt and startsInside") end
+            end
+            if quest.endAt ~= nil then
+                if not isPoint(quest.endAt) then bad("endAt") end
+                if not isMap(quest.endZoneMap) then bad("endAt without a map") end
+                if quest.endsInside then bad("endAt and endsInside") end
+            end
+            if quest.endsInside ~= nil and not (quest.endsInside == true and quest.endedBy) then bad("endsInside") end
+            if quest.startsInside ~= nil and quest.startsInside ~= true then bad("startsInside") end
+            if not isSide(quest.startSide) then bad("startSide") end
+            if quest.startSide and (quest.startKind or not quest.startedBy) then bad("startSide without an NPC") end
+            if quest.otherStarts ~= nil then
+                if type(quest.otherStarts) ~= "table" or #quest.otherStarts == 0 then bad("otherStarts") end
+                if quest.startKind or not quest.startedBy then bad("otherStarts without an NPC") end
+                for index, other in ipairs(type(quest.otherStarts) == "table" and quest.otherStarts or { }) do
+                    local which = "otherStarts[" .. index .. "] "
+                    if type(other.startedBy) ~= "string" or other.startedBy == "" then bad(which .. "startedBy") end
+                    if not isSide(other.startSide) then bad(which .. "startSide") end
+                    if other.startAt ~= nil then
+                        if not isPoint(other.startAt) then bad(which .. "startAt") end
+                        if not isMap(other.startZoneMap) then bad(which .. "startAt without a map") end
+                        if other.startsInside then bad(which .. "startAt and startsInside") end
+                    end
+                end
+            end
+            if quest.startKind ~= nil and quest.startKind ~= "object" and quest.startKind ~= "item" then bad("startKind") end
+            if quest.startKind ~= nil and not quest.startedBy then bad("startKind without startedBy") end
+            if quest.endKind ~= nil and quest.endKind ~= "object" then bad("endKind") end
+            if quest.endedBy ~= nil then turnIns = turnIns + 1 end
+            if (quest.endZone or quest.endZoneMap or quest.endAt or quest.endKind) and not quest.endedBy then bad("end fields without endedBy") end
+            if quest.objective ~= nil then
+                objectives = objectives + 1
+                if type(quest.objective) ~= "string" or quest.objective == "" then bad("objective") end
+            end
+            if not named(quest.requires) then bad("requires") end
+            if not named(quest.requiresAll) then bad("requiresAll") end
+        end
+        local factionWas = _G.UnitFactionGroup
+        for _, side in ipairs({ "Alliance", "Horde" }) do
+            _G.UnitFactionGroup = function() return side, side end
+            for _, entry in ipairs(QuestService.GetAllQuests()) do inspect(entry.quest) end
+        end
+        _G.UnitFactionGroup = factionWas
+        table.sort(problems)
+        out.questDataProblems = table.concat(problems, "; ")
+        out.questDataHasPoints = points > 0 and 1 or 0
+        out.questDataPointsArePercent = largest > 1 and 1 or 0
+        out.questDataHasObjectives = objectives > 0 and 1 or 0
+        out.questDataHasTurnIns = turnIns > 0 and 1 or 0
+    end
+
+    --[[
+        What QuestService says about one quest: where it starts, where it is handed in
+        and what comes first. The fields are percentages and raw map ids; the answers
+        are fractions, and a map id only where this client knows the map.
+    ]]
+    do
+        local quest = {
+            id = 990001, name = "Probe Quest", side = "Horde",
+            startedBy = "Giver", startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endKind = "object", endZone = "Zone B", endZoneMap = 1457,
+            endAt = { 35.2, 8.4 },
+            requires = { { id = 990002, name = "One" }, { id = 990003, name = "Other" } },
+            requiresAll = { { id = 990004, name = "Both" } },
+        }
+        local inside = { id = 990005, name = "Inside", startedBy = "Rocknot", startZone = "Depths",
+            startZoneMap = 243, startsInside = true,
+            endedBy = "Plugger", endZone = "Depths", endZoneMap = 243, endsInside = true }
+        local fromItem = { id = 990006, name = "Item", startedBy = "A Note", startKind = "item" }
+        local bare = { id = 990007, name = "Bare" }
+        -- Three givers: the first is the Horde's, the second the Alliance's, the third
+        -- anyone's. And one whose every giver is the Horde's.
+        local heralds = { id = 990008, name = "Heralds",
+            startedBy = "Horde Herald", startedById = 11, startedByDisplay = 21, startSide = "Horde",
+            startZone = "Zone A", startZoneMap = 1456, startAt = { 10, 20 },
+            otherStarts = {
+                { startedBy = "Alliance Herald", startedById = 12, startedByDisplay = 22,
+                    startSide = "Alliance", startZone = "Zone B", startZoneMap = 1457, startAt = { 30, 40 } },
+                { startedBy = "Either Herald", startedById = 13, startZone = "Depths",
+                    startZoneMap = 243, startsInside = true },
+            } }
+        local hordeOnly = { id = 990009, name = "Horde Only Givers",
+            startedBy = "First", startSide = "Horde",
+            otherStarts = { { startedBy = "Second", startSide = "Horde" } } }
+        local neutralFirst = { id = 990014, name = "Either First", startedBy = "Anyone",
+            otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance" } } }
+        local eitherNext = { id = 990015, name = "Either Next", startedBy = "First", startSide = "Horde",
+            otherStarts = { { startedBy = "Anyone", startZone = "Depths", startsInside = true },
+                { startedBy = "Alliance Herald", startSide = "Alliance" } } }
+        -- Prerequisites: two quests of one name, and one for each faction.
+        local chained = { id = 990016, name = "Chained",
+            requires = { { id = 990010, name = "Twin" }, { id = 990011, name = "Twin" },
+                { id = 990012, name = "For the Horde" }, { id = 990013, name = "For the Alliance" } },
+            requiresAll = { { id = 990011, name = "Twin" } } }
+        local forHorde = { id = 990012, name = "For the Horde", side = "Horde" }
+        local forAlliance = { id = 990013, name = "For the Alliance", side = "Alliance" }
+        QuestService.Register("__QuestHelpProbe", { quest, inside, fromItem, bare, heralds,
+            hordeOnly, neutralFirst, eitherNext, chained, forHorde, forAlliance })
+
+        local function place(p)
+            if not p then return "nil" end
+            return ("%s|%s|%s|%s|%s|%s"):format(p.name, p.kind, tostring(p.zone), tostring(p.mapID),
+                p.x and ("%.3f"):format(p.x) or "nil", p.y and ("%.3f"):format(p.y) or "nil")
+        end
+        out.questStart = place(QuestService.GetStart(quest))
+        out.questTurnIn = place(QuestService.GetTurnIn(quest))
+            .. "|" .. tostring(QuestService.GetTurnIn(quest).inside)
+        out.questStartInside = place(QuestService.GetStart(inside))
+            .. "|" .. tostring(QuestService.GetStart(inside).inside)
+        out.questTurnInInside = place(QuestService.GetTurnIn(inside))
+            .. "|" .. tostring(QuestService.GetTurnIn(inside).inside)
+        out.questStartItem = place(QuestService.GetStart(fromItem))
+        out.questStartBare = place(QuestService.GetStart(bare)) .. "," .. place(QuestService.GetTurnIn(bare))
+
+        local getMapInfo = C_Map.GetMapInfo
+        C_Map.GetMapInfo = function() return nil end
+        out.questStartNoMap = place(QuestService.GetStart(quest))
+        out.mapUsableNo = Compat.IsMapUsable(1456) and 1 or 0
+        C_Map.GetMapInfo = function() error("raised, as these clients do") end
+        out.mapUsableRaise = Compat.IsMapUsable(1456) and 1 or 0
+        C_Map.GetMapInfo = getMapInfo
+        out.mapUsableYes = (Compat.IsMapUsable(1456) and not Compat.IsMapUsable(nil)) and 1 or 0
+
+        _G.AGC_TEST_COMPLETED_QUESTS[990003] = true
+        local function prerequisites(of)
+            local parts = { }
+            for _, p in ipairs(QuestService.GetPrerequisites(of)) do
+                parts[#parts + 1] = ("%d:%s:%d:%s"):format(p.id, p.name, p.done and 1 or 0, p.all and "all" or "any")
+            end
+            return table.concat(parts, ",")
+        end
+        out.questPrerequisites = prerequisites(quest)
+        _G.AGC_TEST_COMPLETED_QUESTS[990003] = nil
+        out.questNoPrerequisites = #QuestService.GetPrerequisites(bare)
+
+        --[[
+            The giver for the player's faction, with the id and model that go with
+            it, and the prerequisites that are theirs to do. The stub's player is
+            Alliance; the same questions are asked again as Horde, and as a character
+            whose faction the client does not say.
+        ]]
+        local function giver(of)
+            local p = QuestService.GetStart(of)
+            return place(p) .. "|" .. tostring(p.id) .. "|" .. tostring(p.display)
+                .. "|" .. tostring(p.side) .. "|" .. tostring(p.inside)
+        end
+        local factionWas = _G.UnitFactionGroup
+        local asked = { }
+        for _, side in ipairs({ "Alliance", "Horde", "none" }) do
+            if side == "none" then
+                _G.UnitFactionGroup = function() return nil end
+            else
+                _G.UnitFactionGroup = function() return side, side end
+            end
+            asked[side] = {
+                heralds = giver(heralds),
+                hordeOnly = place(QuestService.GetStart(hordeOnly)),
+                neutralFirst = place(QuestService.GetStart(neutralFirst)),
+                eitherNext = giver(eitherNext),
+                prerequisites = prerequisites(chained),
+            }
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS[990011] = true
+        _G.UnitFactionGroup = function() return "Alliance", "Alliance" end
+        out.questPrerequisitesTwinDone = prerequisites(chained)
+        _G.AGC_TEST_COMPLETED_QUESTS[990011] = nil
+        _G.UnitFactionGroup = factionWas
+
+        out.questStartAlliance = asked.Alliance.heralds
+        out.questStartHorde = asked.Horde.heralds
+        out.questStartNoFaction = asked.none.heralds
+        out.questStartNoneFits = asked.Alliance.hordeOnly .. "," .. asked.Horde.hordeOnly
+        out.questStartEitherFirst = asked.Alliance.neutralFirst .. "," .. asked.Horde.neutralFirst
+        out.questStartEitherNext = asked.Alliance.eitherNext .. "," .. asked.Horde.eitherNext
+        out.questPrerequisitesAlliance = asked.Alliance.prerequisites
+        out.questPrerequisitesHorde = asked.Horde.prerequisites
+        out.questPrerequisitesNoFaction = asked.none.prerequisites
+
+        local found, where = QuestService.GetByID(990001)
+        out.questByID = (found == quest and where == "__QuestHelpProbe"
+            and QuestService.GetByID(123456789) == nil) and 1 or 0
+        QuestService.Register("__QuestHelpProbe", nil)
+        out.questByIDForgets = QuestService.GetByID(990001) == nil and 1 or 0
+    end
+
+    --[[
+        What an open quest row draws, as data: the objective, where it starts, where
+        it is handed in, what comes first. A pin is offered (`role`) only where there
+        is both a map this client can open and a point on it.
+    ]]
+    do
+        local quest = {
+            id = 990011, name = "Probe Quest", objective = "Speak with the giver.",
+            startedBy = "Giver", startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.25 },
+            endedBy = "Crate", endKind = "object", endZone = "Zone B",
+            requires = { { id = 990012, name = "One" }, { id = 990013, name = "Other" } },
+            requiresAll = { { id = 990014, name = "Both" } },
+        }
+        local function lines(q)
+            local parts = { }
+            for _, line in ipairs(QuestService.GetDetailLines(q)) do
+                parts[#parts + 1] = table.concat({ line.kind, tostring(line.label), line.text,
+                    tostring(line.role), tostring(line.done), tostring(line.mapID), tostring(line.zone) }, "|")
+            end
+            return table.concat(parts, " ; ")
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS[990013] = true
+        out.questDetailLines = lines(quest)
+        _G.AGC_TEST_COMPLETED_QUESTS[990013] = nil
+
+        -- A hand-in with a map and a point is pinned as the hand-in, on its own map.
+        out.questDetailTurnInPinned = lines({ id = 990020, name = "x", endedBy = "Crate",
+            endKind = "object", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } })
+
+        local getMapInfo = C_Map.GetMapInfo
+        C_Map.GetMapInfo = function() return nil end
+        out.questDetailNoMap = lines({ id = 990015, name = "x", startedBy = "Giver",
+            startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.2 } })
+        C_Map.GetMapInfo = getMapInfo
+
+        out.questDetailInside = lines({ id = 990016, name = "x", startedBy = "Rocknot",
+            startZone = "Depths", startZoneMap = 243, startsInside = true })
+        out.questDetailTurnInInside = lines({ id = 990018, name = "x", endedBy = "Plugger",
+            endZone = "Depths", endZoneMap = 243, endsInside = true })
+        out.questDetailItem = lines({ id = 990017, name = "x", startedBy = "A Note",
+            startKind = "item", objective = "Read it." })
+
+        -- The first giver is the Horde's and has no point; the stub's player is
+        -- Alliance, whose giver has one. Both the line and whether there is anything
+        -- to open follow the giver this player is sent to.
+        local twoSided = { id = 990019, name = "x", startedBy = "Horde Herald", startSide = "Horde",
+            startZone = "Zone A",
+            otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance",
+                startZone = "Zone B", startZoneMap = 1457, startAt = { 30, 40 } } } }
+        local factionWas = _G.UnitFactionGroup
+        out.questDetailPicked = lines(twoSided)
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.questDetailPickedHorde = lines(twoSided) .. "/" .. (QuestService.HasDetails(twoSided) and 1 or 0)
+        _G.UnitFactionGroup = factionWas
+
+        out.questHasDetails = table.concat({
+            QuestService.HasDetails(quest) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", startedBy = "Giver", startZone = "Zone A" }) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", requires = { } }) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", startsInside = true, startedBy = "G" }) and 1 or 0,
+            QuestService.HasDetails(nil) and 1 or 0,
+        }, ",")
+        out.questNoDetailLines = #QuestService.GetDetailLines({ id = 1, name = "x", startedBy = "Giver" })
+            + #QuestService.GetDetailLines(nil)
+
+        --[[
+            Data that is wrong in ways the generator should never write, and that
+            must cost a line rather than raise: a giver with no name, a place said
+            to be both inside the dungeon and at a point on a map, and a
+            prerequisite missing its id or its name.
+        ]]
+        local nameless = { id = 990021, name = "x", startedBy = "Horde Herald", startSide = "Horde",
+            otherStarts = { { startSide = "Alliance", startZone = "Zone B",
+                startZoneMap = 1457, startAt = { 30, 40 } } } }
+        local ok, got = pcall(lines, nameless)
+        out.questDetailNameless = tostring(ok) .. ":" .. tostring(got) .. ":"
+            .. (QuestService.HasDetails(nameless) and 1 or 0)
+        nameless.objective = "Do it."
+        ok, got = pcall(lines, nameless)
+        out.questDetailNamelessObjective = tostring(ok) .. ":" .. tostring(got)
+        out.questDetailInsideWithPoint = lines({ id = 990022, name = "x", startedBy = "Rocknot",
+            startZone = "Depths", startZoneMap = 1456, startAt = { 10, 20 }, startsInside = true })
+        local broken = { id = 990023, name = "x",
+            requires = { { id = 990024 }, { name = "No Id" }, { id = 990012, name = "One" } },
+            requiresAll = { { name = "No Id Either" }, { id = 990025 } } }
+        local parts = { }
+        local fine, prerequisites = pcall(QuestService.GetPrerequisites, broken)
+        for _, p in ipairs(fine and prerequisites or { }) do
+            parts[#parts + 1] = tostring(p.id) .. ":" .. tostring(p.name)
+        end
+        out.questPrerequisitesMalformed = tostring(fine) .. ":" .. table.concat(parts, ",")
+
+        -- The words for where a place is, shared by the row and the search results.
+        out.questPlaceZone = table.concat({
+            tostring(QuestService.GetPlaceZone({ zone = "Zone A" })),
+            tostring(QuestService.GetPlaceZone({ zone = "Depths Sub Area", inside = true })),
+            tostring(QuestService.GetPlaceZone({ })),
+            tostring(QuestService.GetPlaceZone(nil)),
+        }, ",")
+    end
+
+    --[[
+        Search names the giver this player is sent to, and where, in the same words
+        the Quests tab uses -- not the first giver the data lists, who may be the
+        other faction's, and not the sub-area name of a giver inside the dungeon.
+    ]]
+    do
+        QuestService.Register("__QuestHelpProbe", {
+            { id = 990030, name = "Probe Errand", startedBy = "Horde Herald", startSide = "Horde",
+                startZone = "Zone A",
+                otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance", startZone = "Zone B" } } },
+            { id = 990031, name = "Probe Cellar", startedBy = "Probe Cellarman",
+                startZone = "Depths Sub Area", startsInside = true },
+            { id = 990032, name = "Probe Orphan" },
+        })
+        local byNameWas = InstanceService.GetInstanceByName
+        InstanceService.GetInstanceByName = function(name)
+            if name == "__QuestHelpProbe" then return { name = name } end
+            return byNameWas(name)
+        end
+        local function found(text)
+            local parts = { }
+            for _, result in ipairs(SearchService.SearchQuests(text)) do
+                parts[#parts + 1] = table.concat({ result.name, tostring(result.giver),
+                    tostring(result.giverZone) }, ":")
+            end
+            return table.concat(parts, ",")
+        end
+        local factionWas = _G.UnitFactionGroup
+        out.searchQuestGiver = found("alliance herald") .. "/" .. found("horde herald")
+            .. "/" .. found("probe errand")
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.searchQuestGiverHorde = found("alliance herald") .. "/" .. found("horde herald")
+        _G.UnitFactionGroup = factionWas
+        out.searchQuestGiverInside = found("probe cellarman")
+        out.searchQuestNoGiver = found("probe orphan")
+        InstanceService.GetInstanceByName = byNameWas
+        QuestService.Register("__QuestHelpProbe", nil)
+    end
+
+    -- Whether to keep the scroll position is the client's constant where it has one.
+    do
+        local was = _G.ScrollBoxConstants
+        _G.ScrollBoxConstants = nil
+        local absent = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = { }
+        local without = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = { RetainScrollPosition = "retain" }
+        local present = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = was
+        out.retainScrollPosition = tostring(absent) .. "," .. tostring(without) .. "," .. tostring(present)
+    end
+
+    -- The waypoint accessors and the mark. The stub has no waypoint API, because which
+    -- clients have one is not known; each case installs the fakes it needs and the
+    -- block removes them all on the way out.
+    do
+        local calls, current = { }, nil
+        local function log() local s = table.concat(calls, ","); calls = { }; return s end
+        local getMapInfo = C_Map.GetMapInfo
+
+        -- The stub as it stands: no waypoint API at all.
+        out.waypointPlanBare = tostring(Compat.PlanWaypoint(1456))
+        out.waypointSetBare = tostring(Compat.SetWaypoint(1456, 0.756, 0.312))
+        out.waypointClearBare = Compat.ClearWaypoint() and 1 or 0
+        C_Map.GetMapInfo = function() return nil end
+        out.waypointPlanNoMap = tostring(Compat.PlanWaypoint(1456))
+        out.waypointSetNoMap = tostring(Compat.SetWaypoint(1456, 0.5, 0.5))
+        C_Map.GetMapInfo = getMapInfo
+
+        C_Map.CanSetUserWaypointOnMap = function(mapID) return mapID ~= 999 end
+        C_Map.SetUserWaypoint = function(point)
+            current = point
+            calls[#calls + 1] = ("set %d %.3f %.3f"):format(point.uiMapID, point.position.x, point.position.y)
+        end
+        C_Map.GetUserWaypoint = function() return current end
+        C_Map.ClearUserWaypoint = function() current = nil; calls[#calls + 1] = "clear" end
+        _G.UiMapPoint = { CreateFromCoordinates = function(mapID, x, y)
+            return { uiMapID = mapID, position = { x = x, y = y } }
+        end }
+
+        -- Without C_SuperTrack the waypoint is still set.
+        out.waypointSetNoTrack = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+        Compat.ClearWaypoint(); log()
+
+        _G.C_SuperTrack = { SetSuperTrackedUserWaypoint = function(on)
+            calls[#calls + 1] = "track " .. tostring(on)
+        end }
+        out.waypointPlanNative = tostring(Compat.PlanWaypoint(1456)) .. "," .. tostring(Compat.PlanWaypoint(999))
+        out.waypointSetNative = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+        out.waypointClearOurs = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        out.waypointClearTwice = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- The player places their own after ours: ours is forgotten, theirs is left.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456, position = { x = 0.1, y = 0.9 } }
+        out.waypointLeavesForeign = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
+        current = nil
+
+        -- The player removed ours themselves: nothing is left to clear.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = nil
+        out.waypointClearGone = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- A client that cannot read the waypoint back: there is no telling whether the
+        -- one on the map is still ours, so it is left where it is and ours is forgotten.
+        local getWas = C_Map.GetUserWaypoint
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        C_Map.GetUserWaypoint = nil
+        out.waypointClearUnreadable = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
+        C_Map.GetUserWaypoint = getWas
+        out.waypointUnreadableForgotten = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        current = nil
+
+        -- Read back a hair off, as floats are: still ours.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456, position = { x = 0.7565, y = 0.3115 } }
+        out.waypointNearEnough = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+
+        -- Read back in a shape with no position: not ours, and nothing raises.
+        Compat.SetWaypoint(1456, 0.756, 0.312); log()
+        current = { uiMapID = 1456 }
+        out.waypointNoPosition = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+            .. ":" .. (current and 1 or 0)
+        current = nil
+
+        -- A raise inside the client call degrades rather than escaping.
+        local setWas = C_Map.SetUserWaypoint
+        C_Map.SetUserWaypoint = function() error("raised") end
+        out.waypointSetRaises = tostring(Compat.SetWaypoint(1456, 0.5, 0.5))
+        C_Map.SetUserWaypoint = setWas
+        log()
+
+        -- So does making the point: our marker alone, nothing set, nothing to clear.
+        local makeWas = _G.UiMapPoint.CreateFromCoordinates
+        _G.UiMapPoint.CreateFromCoordinates = function() error("raised") end
+        out.waypointMakeRaises = tostring(Compat.SetWaypoint(1456, 0.5, 0.5)) .. ":" .. log()
+            .. ":" .. (Compat.ClearWaypoint() and 1 or 0)
+        _G.UiMapPoint.CreateFromCoordinates = makeWas
+
+        -- The arrow failing does not undo the waypoint: it is set, and it is ours.
+        local trackWas = _G.C_SuperTrack.SetSuperTrackedUserWaypoint
+        _G.C_SuperTrack.SetSuperTrackedUserWaypoint = function() error("raised") end
+        out.waypointTrackRaises = tostring(Compat.SetWaypoint(1456, 0.756, 0.312)) .. ":" .. log()
+            .. ":" .. (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
+        _G.C_SuperTrack.SetSuperTrackedUserWaypoint = trackWas
+
+        -- The mark.
+        local quest = { id = 990021, name = "Marked", startedBy = "Giver", startZone = "Zone A",
+            startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } }
+        local other = { id = 990022, name = "Other", startedBy = "Elder", startZone = "Zone C",
+            startZoneMap = 1458, startAt = { 10, 20 } }
+        local pointless = { id = 990023, name = "No point", startedBy = "Ghost", startZone = "Zone A",
+            startZoneMap = 1456 }
+        local changes = 0
+        QuestService.RegisterMarkListener(function() changes = changes + 1 end)
+
+        local mark = QuestService.SetMark(quest, "start")
+        out.markSet = ("%d|%s|%d|%.3f|%.3f|%s|%s"):format(mark.questID, mark.role, mark.mapID,
+            mark.x, mark.y, mark.title, tostring(mark.waypoint)) .. ":" .. log()
+        local onSet = changes
+        out.markOn =((QuestService.GetMarkOn(1456) == QuestService.GetMark()) and 1 or 0)
+            .. "," .. (QuestService.GetMarkOn(1457) == nil and 1 or 0)
+
+        -- Previewing quest states must not clear it.
+        QuestService.SetPreviewState("completed")
+        _G.__FireEvent("QUEST_LOG_UPDATE")
+        out.markSurvivesPreview = QuestService.GetMark() ~= nil and 1 or 0
+        QuestService.SetPreviewState(nil)
+
+        -- Accepted, with Era's argument order and then the mainline family's.
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markStaysUntilAccepted = QuestService.GetMark() ~= nil and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990021] = true
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markClearedOnAccept = (QuestService.GetMark() == nil and 1 or 0) .. ":" .. log()
+        QuestService.SetMark(other, "start"); log()
+        _G.AGC_TEST_ON_QUESTS[990022] = true
+        _G.__FireEvent("QUEST_ACCEPTED", 990022)
+        out.markClearedOnAcceptMainline = QuestService.GetMark() == nil and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990022] = nil
+        log()
+
+        -- A hand-in mark outlives accepting and goes on turn-in.
+        QuestService.SetMark(quest, "turnin"); log()
+        _G.__FireEvent("QUEST_ACCEPTED", 3, 990021)
+        out.markTurnInSurvivesAccept = QuestService.GetMark() ~= nil and 1 or 0
+        _G.AGC_TEST_COMPLETED_QUESTS[990021] = true
+        _G.__FireEvent("QUEST_TURNED_IN", 990021, 0, 0)
+        out.markClearedOnTurnIn = (QuestService.GetMark() == nil and 1 or 0) .. ":" .. log()
+        _G.AGC_TEST_ON_QUESTS[990021], _G.AGC_TEST_COMPLETED_QUESTS[990021] = nil, nil
+
+        -- Picking another clears the old waypoint before setting the new one.
+        QuestService.SetMark(quest, "start"); log()
+        local beforeReplace = changes
+        QuestService.SetMark(other, "start")
+        out.markReplaceCalls = log() .. "|" .. QuestService.GetMark().questID
+        -- Listeners hear once for a set and once for a replace, not once per step.
+        out.markNotifiesOnce = onSet .. "," .. (changes - beforeReplace)
+
+        -- A quest already taken has no start left to mark. Asking anyway changes
+        -- nothing: not our mark, and not the waypoint the player placed themselves.
+        do
+            local held = QuestService.GetMark()
+            local theirs = { uiMapID = 1456, position = { x = 0.2, y = 0.8 } }
+            local ours = current
+            current = theirs
+            _G.AGC_TEST_ON_QUESTS[990021] = true
+            local refused = QuestService.SetMark(quest, "start") == nil
+            _G.AGC_TEST_ON_QUESTS[990021] = nil
+            _G.AGC_TEST_COMPLETED_QUESTS[990021] = true
+            refused = refused and QuestService.SetMark(quest, "turnin") == nil
+            _G.AGC_TEST_COMPLETED_QUESTS[990021] = nil
+            out.markSatisfiedLeavesWaypoint = ((refused and QuestService.GetMark() == held
+                and current == theirs) and 1 or 0) .. ":" .. log() .. ":" .. (changes - beforeReplace)
+            current = ours
+        end
+
+        -- A quest with no point, or on a map this client lacks, changes nothing.
+        out.markRefusesPointless = (QuestService.SetMark(pointless, "start") == nil
+            and QuestService.GetMark().questID == 990022) and 1 or 0
+        C_Map.GetMapInfo = function() return nil end
+        out.markRefusesUnusableMap = (QuestService.SetMark(quest, "start") == nil
+            and QuestService.GetMark().questID == 990022) and 1 or 0
+        C_Map.GetMapInfo = getMapInfo
+
+        local before = changes
+        out.markDismiss = (QuestService.ClearMark() and 1 or 0) .. ":" .. log()
+            .. ":" .. (QuestService.GetMark() == nil and 1 or 0) .. ":" .. (changes - before)
+        out.markDismissTwice = QuestService.ClearMark() and 1 or 0
+
+        local at = QuestService.SetMarkAt(1456, 0.25, 0.75, "Here")
+        out.markAt = ("%s|%s|%d|%s"):format(tostring(at.questID), tostring(at.role), at.mapID, at.title)
+        _G.__FireEvent("QUEST_LOG_UPDATE")
+        out.markAtSurvivesEvents = QuestService.GetMark() ~= nil and 1 or 0
+        QuestService.ClearMark()
+
+        C_Map.CanSetUserWaypointOnMap, C_Map.SetUserWaypoint = nil, nil
+        C_Map.GetUserWaypoint, C_Map.ClearUserWaypoint = nil, nil
+        _G.UiMapPoint, _G.C_SuperTrack = nil, nil
+    end
+
+    -- Which end of a quest may be marked: the start until the quest is taken, the
+    -- hand-in until it is done. The game is asked, not the previewed state, because
+    -- that is what clears a mark again.
+    do
+        local quest = { id = 990031, name = "Markable", startedBy = "Giver", startZone = "Zone A",
+            startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } }
+        local function can()
+            return (QuestService.CanMark(quest, "start") and 1 or 0) .. ","
+                .. (QuestService.CanMark(quest, "turnin") and 1 or 0)
+        end
+        out.canMarkFresh = can() .. "," .. (QuestService.CanMark(quest, "other") and 1 or 0)
+            .. "," .. (QuestService.CanMark(nil, "start") and 1 or 0)
+        QuestService.SetPreviewState("completed")
+        out.canMarkIgnoresPreview = can()
+        QuestService.SetPreviewState(nil)
+
+        _G.AGC_TEST_ON_QUESTS[990031] = true
+        out.canMarkTaken = can()
+        out.markRefusesTaken = (QuestService.SetMark(quest, "start") == nil
+            and QuestService.GetMark() == nil) and 1 or 0
+        out.markTurnInWhileTaken = QuestService.SetMark(quest, "turnin") ~= nil and 1 or 0
+        QuestService.ClearMark()
+
+        _G.AGC_TEST_COMPLETED_QUESTS[990031] = true
+        out.canMarkDone = can()
+        out.markRefusesDone = (QuestService.SetMark(quest, "turnin") == nil
+            and QuestService.GetMark() == nil) and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990031], _G.AGC_TEST_COMPLETED_QUESTS[990031] = nil, nil
+    end
+
+    -- The world map pieces the marker stands on. Every one is looked for, so a client
+    -- whose map lacks a piece gets nil or false and never an error.
+    do
+        local mapWas, hookWas = _G.WorldMapFrame, _G.hooksecurefunc
+        local function canvas()
+            local c, w, h, s = Compat.GetWorldMapCanvas()
+            if not c then return "nil" end
+            return ("%s|%s|%s"):format(tostring(w), tostring(h), tostring(s))
+        end
+        local function all()
+            return canvas() .. "," .. tostring(Compat.GetWorldMapID())
+                .. "," .. tostring(Compat.HookWorldMap(function() end))
+        end
+
+        _G.WorldMapFrame, _G.hooksecurefunc = nil, nil
+        out.worldMapAbsent = all()
+        _G.WorldMapFrame = { }
+        out.worldMapBare = all()
+
+        local size, scale = { 1002, 668 }, 0.5
+        local sheet = {
+            GetWidth = function() return size[1] end,
+            GetHeight = function() return size[2] end,
+            GetScale = function() return scale end,
+        }
+        local hooked, fired = { }, 0
+        _G.WorldMapFrame = {
+            GetCanvas = function() return sheet end,
+            GetMapID = function() return 1456 end,
+            OnMapChanged = function() end,
+            OnCanvasScaleChanged = "not a function",
+            HookScript = function(self, script, fn) hooked[#hooked + 1] = script; hooked[script] = fn end,
+        }
+        out.worldMapCanvas = canvas() .. "," .. tostring(Compat.GetWorldMapID())
+        scale = 0
+        out.worldMapCanvasNoScale = canvas()
+        sheet.GetScale = nil
+        out.worldMapCanvasScaleMissing = canvas()
+        size[1] = 0
+        out.worldMapCanvasUnsized = canvas()
+        size[1] = 1002
+        _G.WorldMapFrame.GetCanvas = function() error("raised") end
+        _G.WorldMapFrame.GetMapID = function() error("raised") end
+        out.worldMapRaises = canvas() .. "," .. tostring(Compat.GetWorldMapID())
+        _G.WorldMapFrame.GetMapID = function() return "not an id" end
+        out.worldMapIDNotNumber = tostring(Compat.GetWorldMapID())
+
+        -- Without hooksecurefunc only the script hook is left.
+        out.worldMapHookScriptOnly = tostring(Compat.HookWorldMap(function() fired = fired + 1 end))
+            .. ":" .. table.concat(hooked, ",")
+        hooked = { }
+        _G.hooksecurefunc = function(owner, method, fn)
+            hooked[#hooked + 1] = method; hooked[method] = fn
+        end
+        out.worldMapHook = tostring(Compat.HookWorldMap(function(...)
+            fired = fired + 1 + select("#", ...)
+        end)) .. ":" .. table.concat(hooked, ",")
+        fired = 0
+        -- The callback is told nothing, whatever the map passes its own method.
+        hooked.OnMapChanged(_G.WorldMapFrame, 1456)
+        hooked.OnShow(_G.WorldMapFrame)
+        out.worldMapHookFires = fired
+
+        _G.WorldMapFrame, _G.hooksecurefunc = mapWas, hookWas
+    end
+
     return out
 
 """
@@ -5360,6 +6044,122 @@ GUIDE_EXPECTED = {
     "guideFallback": "model/false/true",
     # a miss is probed once, then remembered; a good file still draws.
     "guideTryFile": "false/false/true/1",
+}
+
+# Quest help data. Every client loads every quest file, so the answers are the same
+# on all five.
+QUEST_HELP_EXPECTED = {
+    "questDataProblems": "",
+    "questDataHasPoints": 1,
+    "questDataPointsArePercent": 1,
+    "questDataHasObjectives": 1,
+    "questDataHasTurnIns": 1,
+    "questStart": "Giver|npc|Zone A|1456|0.756|0.312",
+    "questTurnIn": "Crate|object|Zone B|1457|0.352|0.084|false",
+    "questStartInside": "Rocknot|npc|Depths|243|nil|nil|true",
+    "questTurnInInside": "Plugger|npc|Depths|243|nil|nil|true",
+    "questStartItem": "A Note|item|nil|nil|nil|nil",
+    "questStartBare": "nil,nil",
+    "questStartNoMap": "Giver|npc|Zone A|nil|0.756|0.312",
+    "mapUsableNo": 0, "mapUsableRaise": 0, "mapUsableYes": 1,
+    "questPrerequisites": "990002:One:0:any,990003:Other:1:any,990004:Both:0:all",
+    "questNoPrerequisites": 0,
+    # name|kind|zone|map|x|y, then the giver's id, model, side and whether it is inside.
+    "questStartAlliance": "Alliance Herald|npc|Zone B|1457|0.300|0.400|12|22|Alliance|false",
+    "questStartHorde": "Horde Herald|npc|Zone A|1456|0.100|0.200|11|21|Horde|false",
+    "questStartNoFaction": "Horde Herald|npc|Zone A|1456|0.100|0.200|11|21|Horde|false",
+    "questStartNoneFits": "First|npc|nil|nil|nil|nil,First|npc|nil|nil|nil|nil",
+    "questStartEitherFirst": "Anyone|npc|nil|nil|nil|nil,Anyone|npc|nil|nil|nil|nil",
+    "questStartEitherNext": "Anyone|npc|Depths|nil|nil|nil|nil|nil|nil|true,"
+                            "First|npc|nil|nil|nil|nil|nil|nil|Horde|false",
+    "questPrerequisitesAlliance": "990010:Twin:0:any,990013:For the Alliance:0:any,990011:Twin:0:all",
+    "questPrerequisitesHorde": "990010:Twin:0:any,990012:For the Horde:0:any,990011:Twin:0:all",
+    "questPrerequisitesNoFaction": "990010:Twin:0:any,990012:For the Horde:0:any,"
+                                   "990013:For the Alliance:0:any,990011:Twin:0:all",
+    "questPrerequisitesTwinDone": "990010:Twin:1:any,990013:For the Alliance:0:any,990011:Twin:1:all",
+    "questByID": 1, "questByIDForgets": 1,
+    # kind|label|text|role|done|mapID|zone. A role is what a pin acts on, and the map
+    # id is the map it opens: both or neither.
+    "questDetailLines": "objective|nil|Speak with the giver.|nil|nil|nil|nil"
+                        " ; start|Start|Giver, Zone A 75.6, 31.2|start|nil|1456|Zone A"
+                        " ; turnin|Hand in|Crate, Zone B|nil|nil|nil|Zone B"
+                        " ; requires|First|One or Other|nil|true|nil|nil"
+                        " ; requires|First|Both|nil|false|nil|nil",
+    "questDetailTurnInPinned": "turnin|Hand in|Crate, Zone B 35.2, 8.4|turnin|nil|1457|Zone B",
+    "questDetailNoMap": "start|Start|Giver, Zone A 75.6, 31.2|nil|nil|nil|Zone A",
+    "questDetailInside": "start|Start|Rocknot, inside the dungeon|nil|nil|nil|Depths",
+    "questDetailTurnInInside": "turnin|Hand in|Plugger, inside the dungeon|nil|nil|nil|Depths",
+    "questDetailItem": "objective|nil|Read it.|nil|nil|nil|nil ; start|Start|A Note (item)|nil|nil|nil|nil",
+    "questDetailPicked": "start|Start|Alliance Herald, Zone B 30.0, 40.0|start|nil|1457|Zone B",
+    "questDetailPickedHorde": "/0",
+    "questHasDetails": "1,0,0,1,0",
+    "questNoDetailLines": 0,
+    "questDetailNameless": "true::0",
+    "questDetailNamelessObjective": "true:objective|nil|Do it.|nil|nil|nil|nil",
+    "questDetailInsideWithPoint": "start|Start|Rocknot, inside the dungeon|nil|nil|nil|Depths",
+    "questPrerequisitesMalformed": "true:990012:One",
+    "questPlaceZone": "Zone A,inside the dungeon,nil,nil",
+    # name:giver:where, for three searches as Alliance, then two as Horde.
+    "searchQuestGiver": "Probe Errand:Alliance Herald:Zone B//Probe Errand:Alliance Herald:Zone B",
+    "searchQuestGiverHorde": "/Probe Errand:Horde Herald:Zone A",
+    "searchQuestGiverInside": "Probe Cellar:Probe Cellarman:inside the dungeon",
+    "searchQuestNoGiver": "Probe Orphan:nil:nil",
+    "retainScrollPosition": "nil,nil,retain",
+    # Waypoints: the word is the route taken, and what follows the colon is every call
+    # that reached the client, in order.
+    "waypointPlanBare": "marker", "waypointSetBare": "marker", "waypointClearBare": 0,
+    "waypointPlanNoMap": "nil", "waypointSetNoMap": "nil",
+    "waypointSetNoTrack": "native:set 1456 0.756 0.312",
+    "waypointPlanNative": "native,marker",
+    "waypointSetNative": "native:set 1456 0.756 0.312,track true",
+    "waypointClearOurs": "1:clear",
+    "waypointClearTwice": "0:",
+    "waypointLeavesForeign": "0::1",
+    "waypointClearGone": "0:",
+    "waypointClearUnreadable": "0::1",
+    "waypointUnreadableForgotten": "0:",
+    "waypointNearEnough": "1:clear",
+    "waypointNoPosition": "0::1",
+    "waypointSetRaises": "marker",
+    "waypointMakeRaises": "marker::0",
+    "waypointTrackRaises": "native:set 1456 0.756 0.312:1:clear",
+    "markNotifiesOnce": "1,1",
+    "markSatisfiedLeavesWaypoint": "1::1",
+    "markSet": "990021|start|1456|0.756|0.312|Giver|native:set 1456 0.756 0.312,track true",
+    "markOn": "1,1",
+    "markSurvivesPreview": 1,
+    "markStaysUntilAccepted": 1,
+    "markClearedOnAccept": "1:clear",
+    "markClearedOnAcceptMainline": 1,
+    "markTurnInSurvivesAccept": 1,
+    "markClearedOnTurnIn": "1:clear",
+    "markReplaceCalls": "clear,set 1458 0.100 0.200,track true|990022",
+    "markRefusesPointless": 1,
+    "markRefusesUnusableMap": 1,
+    "markDismiss": "1:clear:1:1",
+    "markDismissTwice": 0,
+    "markAt": "nil|nil|1456|Here",
+    "markAtSurvivesEvents": 1,
+    # start,turnin, then an unknown role and no quest.
+    "canMarkFresh": "1,1,0,0",
+    "canMarkIgnoresPreview": "1,1",
+    "canMarkTaken": "0,1",
+    "markRefusesTaken": 1,
+    "markTurnInWhileTaken": 1,
+    "canMarkDone": "0,0",
+    "markRefusesDone": 1,
+    # canvas as width|height|scale, then the map id, then whether anything was hooked.
+    "worldMapAbsent": "nil,nil,false",
+    "worldMapBare": "nil,nil,false",
+    "worldMapCanvas": "1002|668|0.5,1456",
+    "worldMapCanvasNoScale": "1002|668|1",
+    "worldMapCanvasScaleMissing": "1002|668|1",
+    "worldMapCanvasUnsized": "nil",
+    "worldMapRaises": "nil,nil",
+    "worldMapIDNotNumber": "nil",
+    "worldMapHookScriptOnly": "true:OnShow",
+    "worldMapHook": "true:OnMapChanged,OnShow",
+    "worldMapHookFires": 2,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
@@ -5864,6 +6664,7 @@ EXPECTED = {
         **TEXT_WIDGET_EXPECTED,
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -6007,6 +6808,7 @@ EXPECTED = {
         **TEXT_WIDGET_EXPECTED,
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -6150,6 +6952,7 @@ EXPECTED = {
         **TEXT_WIDGET_EXPECTED,
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -6312,6 +7115,7 @@ EXPECTED = {
         **TEXT_WIDGET_EXPECTED,
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -6459,6 +7263,7 @@ EXPECTED = {
         **TEXT_WIDGET_EXPECTED,
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
+        **QUEST_HELP_EXPECTED,
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.

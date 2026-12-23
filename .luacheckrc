@@ -96,8 +96,8 @@ globals = {
     -- data/PortraitGuideCatalog.lua: every retail boss portrait, for the studio's
     -- guide picker. Read guarded from ui/PortraitGuide.lua and ui/PortraitStudio.lua.
     "PortraitGuideCatalog",
-    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
-    "AGC_ProbeLFG",
+    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_QuestHelp", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_ProbeLFG", "AGC_ProbeWaypoint", "AGC_Waypoint",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
@@ -130,7 +130,7 @@ read_globals = {
 
     -- Mixins and helpers
     "Mixin", "CreateFromMixins", "CreateColor", "AutoScalingFontStringMixin",
-    "ScrollUtil", "CreateDataProvider", "CreateScrollBoxListLinearView",
+    "ScrollUtil", "ScrollBoxConstants", "CreateDataProvider", "CreateScrollBoxListLinearView",
     "CreateScrollBoxListGridView", "ScrollFrame_OnLoad",
     "PanelTemplates_SetTab", "PanelTemplates_TabResize",
     "PanelTemplates_Tab_OnClick",
@@ -151,6 +151,9 @@ read_globals = {
 
     -- Encounter journal, quest log, map and lockout APIs
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",
+    -- The game's own waypoint. Not on every client, so Compat.SetWaypoint tests for
+    -- each call; C_Navigation is only reported by AGC_ProbeWaypoint.
+    "UiMapPoint", "C_SuperTrack", "C_Navigation",
     "EJ_GetInstanceByIndex", "EJ_GetNumTiers",
     "GetNumSavedInstances", "GetSavedInstanceInfo", "INSTANCE_RESET_SUCCESS",
     -- Asks the server for the saved list again. Read through _G in Compat, which
@@ -161,6 +164,8 @@ read_globals = {
     -- tests for them.
     "GetNumQuestLogEntries", "GetQuestLogTitle",
     "WorldMapFrame", "OpenWorldMap", "ShowUIPanel",
+    -- Compat.HookWorldMap, to be told after the fact that the world map changed.
+    "hooksecurefunc",
 
     -- Project constants. Only Compat.lua and Probe.lua should read these
     -- directly; everything else asks Compat. Declared because those two do.
