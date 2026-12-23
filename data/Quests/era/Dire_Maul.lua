@@ -26,6 +26,11 @@ QuestService.Register("Dire Maul", {
 		startedById = 10879,
 		startedByDisplay = 10187,
 		startAt = { 63.9, 44.08 },
+		startSide = "Horde",
+		otherStarts = {
+			{ startedBy = "Warcaller Gorlach", startZone = "Orgrimmar", startZoneMap = 1454, startedById = 10880, startedByDisplay = 10186, startAt = { 37.68, 75.16 }, startSide = "Horde" },
+			{ startedBy = "Bluff Runner Windstrider", startZone = "Thunder Bluff", startZoneMap = 1456, startedById = 10881, startedByDisplay = 10188, startAt = { 44.33, 58.76 }, startSide = "Horde" },
+		},
 		objective = "Speak with Talo Thornhoof at Camp Mojache in Feralas.",
 		endedBy = "Talo Thornhoof",
 		endZone = "Feralas",
@@ -44,6 +49,11 @@ QuestService.Register("Dire Maul", {
 		startedById = 2198,
 		startedByDisplay = 1525,
 		startAt = { 47.45, 64.17 },
+		startSide = "Alliance",
+		otherStarts = {
+			{ startedBy = "Courier Hammerfall", startZone = "Ironforge", startZoneMap = 1455, startedById = 10877, startedByDisplay = 10184, startAt = { 55.92, 81.39 }, startSide = "Alliance" },
+			{ startedBy = "Herald Moonstalker", startZone = "Darnassus", startZoneMap = 1457, startedById = 10878, startedByDisplay = 10185, startAt = { 47.81, 81.97 }, startSide = "Alliance" },
+		},
 		objective = "Speak with Latronicus Moonspear at the Feathermoon Stronghold in Feralas.",
 		endedBy = "Latronicus Moonspear",
 		endZone = "Feralas",
@@ -62,6 +72,7 @@ QuestService.Register("Dire Maul", {
 		startedById = 7877,
 		startedByDisplay = 6988,
 		startAt = { 30.38, 46.17 },
+		startSide = "Alliance",
 		objective = "Bring Lethtendris' Web to Latronicus Moonspear at the Feathermoon Stronghold in Feralas.",
 		endedBy = "Latronicus Moonspear",
 		endZone = "Feralas",
@@ -81,6 +92,7 @@ QuestService.Register("Dire Maul", {
 		startedById = 7776,
 		startedByDisplay = 6996,
 		startAt = { 76.18, 43.83 },
+		startSide = "Horde",
 		objective = "Bring Lethtendris's Web to Talo Thornhoof at Camp Mojache in Feralas.",
 		endedBy = "Talo Thornhoof",
 		endZone = "Feralas",
@@ -120,6 +132,7 @@ QuestService.Register("Dire Maul", {
 		endKind = "object",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 	},
 	{
 		id = 8948,
@@ -136,6 +149,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Falrin Treeshaper",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 8947, name = "Anthion's Strange Request" } },
 	},
 	{
@@ -153,6 +167,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 	},
 	{
 		id = 7499,
@@ -165,6 +180,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Kildrath",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18466 },
 	},
 	{
@@ -179,6 +195,7 @@ QuestService.Register("Dire Maul", {
 		startedById = 14373,
 		startedByDisplay = 14427,
 		startAt = { 74.4, 44 },
+		startSide = "Horde",
 		objective = "Search Dire Maul for Telmius Dreamseeker. Report back to Sage Korolusk at Camp Mojache with whatever information that you may find.",
 		endedBy = "Sage Korolusk",
 		endZone = "Feralas",
@@ -197,6 +214,7 @@ QuestService.Register("Dire Maul", {
 		startedById = 14374,
 		startedByDisplay = 14426,
 		startAt = { 31.65, 43.45 },
+		startSide = "Alliance",
 		objective = "Search Dire Maul for Telmius Dreamseeker. Report back to Scholar Runethorn at Feathermoon with whatever information that you may find.",
 		endedBy = "Scholar Runethorn",
 		endZone = "Feralas",
@@ -218,6 +236,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Falrin Treeshaper",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 8948, name = "Anthion's Old Friend" } },
 		rewards = { 22149, 22150 },
 	},
@@ -235,6 +254,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Knot Thimblejack",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 	},
 	{
 		id = 7429,
@@ -250,6 +270,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Knot Thimblejack",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 5525, name = "Free Knot!" } },
 	},
 	{
@@ -263,6 +284,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Javon",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18471 },
 	},
 	{
@@ -276,6 +298,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Kildrath",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18465 },
 	},
 	{
@@ -289,6 +312,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Mykos",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18467 },
 	},
 	{
@@ -302,6 +326,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Javon",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18469 },
 	},
 	{
@@ -319,6 +344,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7481, name = "Elven Legends" }, { id = 7482, name = "Elven Legends" } },
 		rewards = { 18330 },
 	},
@@ -337,6 +363,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7481, name = "Elven Legends" }, { id = 7482, name = "Elven Legends" } },
 		rewards = { 18331 },
 	},
@@ -355,6 +382,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7481, name = "Elven Legends" }, { id = 7482, name = "Elven Legends" } },
 		rewards = { 18329 },
 	},
@@ -369,6 +397,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 	},
 	{
 		id = 7500,
@@ -381,6 +410,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Kildrath",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18468 },
 	},
 	{
@@ -394,6 +424,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Javon",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18470 },
 	},
 	{
@@ -407,6 +438,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Lydros",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7507, name = "Nostro's Compendium" } },
 	},
 	{
@@ -424,6 +456,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Knot Thimblejack",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18258 },
 	},
 	{
@@ -440,6 +473,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Knot Thimblejack",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 5518, name = "The Gordok Ogre Suit" } },
 		rewards = { 18258 },
 	},
@@ -457,6 +491,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Stomper Kreeg",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18269, 18284 },
 	},
 	{
@@ -470,6 +505,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Mykos",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18473 },
 	},
 	{
@@ -487,6 +523,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Falrin Treeshaper",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 8949, name = "Falrin's Vendetta" } },
 	},
 	{
@@ -512,6 +549,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Lorekeeper Mykos",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18472 },
 	},
 	{
@@ -529,6 +567,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Shen'dralar Ancient",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 	},
 	{
 		id = 8990,
@@ -559,6 +598,7 @@ QuestService.Register("Dire Maul", {
 		endKind = "object",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7461, name = "The Madness Within" } },
 		rewards = { 18420, 18421, 18424 },
 	},
@@ -578,6 +618,7 @@ QuestService.Register("Dire Maul", {
 		endKind = "object",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		requires = { { id = 7461, name = "The Madness Within" } },
 		rewards = { 18420, 18421, 18424 },
 	},
@@ -604,6 +645,7 @@ QuestService.Register("Dire Maul", {
 		endedBy = "Captain Kromcrush",
 		endZone = "Dire Maul",
 		endZoneMap = 234,
+		endsInside = true,
 		rewards = { 18366, 18367, 18368, 18369 },
 	},
 })
