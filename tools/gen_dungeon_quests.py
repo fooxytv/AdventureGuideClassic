@@ -118,9 +118,46 @@ def rows(path, root=None):
     full = os.path.join(root or QDB_ROOT, path)
     if not os.path.exists(full):
         sys.exit("QuestieDB file not found: %s" % full)
-    text = io.open(full, encoding="utf-8", errors="replace").read()
-    for m in re.finditer(r"^\[(\d+)\] = (\{.*\}),\s*$", text, re.M):
-        yield int(m.group(1)), split_fields(m.group(2), 0)[0]
+    lines = io.open(full, encoding="utf-8", errors="replace").read().splitlines()
+    # The data is one long-string table, `[[return {` to `}]]`, a row to a line. A file
+    # without that opening is rows from its first line, which is what the tests write.
+    start = next((i + 1 for i, line in enumerate(lines) if ROWS_OPEN.search(line)), 0)
+    unread = []
+    for number, line in enumerate(lines[start:], start + 1):
+        stripped = line.strip()
+        if stripped.startswith("}]]"):
+            break
+        if not stripped or stripped.startswith("--"):
+            continue
+        row = read_row(line)
+        if row:
+            yield row
+        else:
+            unread.append((number, stripped))
+    # Every other line in the table is a row this tool did not understand. Dropping it
+    # would lose a quest, an NPC or an item without a word, so stop instead.
+    if unread:
+        sys.exit("%s: %d line(s) in the table are not rows this tool can read, the first "
+                 "at line %d: %s" % (full, len(unread), unread[0][0], unread[0][1][:160]))
+
+
+ROWS_OPEN = re.compile(r"\[\[return \{\s*$")
+ROW = re.compile(r"\s*\[(\d+)\] = \{")
+ROW_END = re.compile(r"\s*,?\s*(--.*)?$")
+
+
+def read_row(line):
+    """(id, fields) for one `[id] = {...},` line, with or without a comment after it."""
+    m = ROW.match(line)
+    if not m:
+        return None
+    try:
+        pieces, end = split_fields(line, m.end() - 1)
+    except SystemExit:
+        return None
+    if not ROW_END.match(line, end):
+        return None
+    return int(m.group(1)), pieces
 
 
 def field(fields, index):
@@ -188,15 +225,20 @@ QUEST_KEYS = {
     "requiredRaces": 6, "objectivesText": 8, "preQuestGroup": 12, "preQuestSingle": 13,
     "zoneOrSort": 17,
 }
-NPC_KEYS = {"name": 1, "spawns": 7, "zoneID": 9}
+NPC_KEYS = {"name": 1, "spawns": 7, "zoneID": 9, "friendlyToFaction": 13}
 OBJECT_KEYS = {"name": 1, "spawns": 4, "zoneID": 5}
 ITEM_KEYS = {"name": 1, "questRewards": 6}
 
 ERA = "src/corrections/Era/"
 ERA_ZONES = "support/Zones/"
 # Each Era fixes file is a Load() returning one table, then a LoadFactionFixes() with a
-# table per faction. Our files are not per-faction, so only the first half is read.
+# table per faction. Our files are not per-faction, so only the first half is folded.
+# The second half is read for one thing: which faction each of a quest's givers serves.
 FACTION_FIXES = r"function \w+:LoadFactionFixes"
+FACTION_TABLE = r"local \w+%s\s*=\s*\{"
+SIDES = ("Alliance", "Horde")
+# An NPC's `friendlyToFaction`: "AH", or none at all, says nothing about who it serves.
+FRIENDLY_SIDES = {"A": "Alliance", "H": "Horde"}
 
 FOREVER = "src/corrections/Forever/"
 FOREVER_ZONES = "support/Forever/Zones/"
@@ -265,6 +307,30 @@ def corrections(path, stop_at=None):
         cut = re.search(stop_at, text)
         if cut:
             text = text[:cut.start()]
+    return entries(text)
+
+
+def faction_corrections(path, start_at=FACTION_FIXES):
+    """
+    {"Alliance": layer, "Horde": layer} from the per-faction half of an Era fixes file:
+    the `local ...Horde = {` and `local ...Alliance = {` tables after `start_at`. A
+    side the file has no table for is an empty layer.
+    """
+    text = LUA_COMMENT.sub(lambda m: m.group(1) or "", qdb_text(path))
+    cut = re.search(start_at, text)
+    halves = {}
+    for side in SIDES:
+        opening = cut and re.compile(FACTION_TABLE % side).search(text, cut.start())
+        if not opening:
+            halves[side] = {}
+            continue
+        _, end = split_fields(text, opening.end() - 1)
+        halves[side] = entries(text[opening.end():end])
+    return halves
+
+
+def entries(text):
+    """id -> {key: raw value} for each `[id] = { [xKeys.key] = value, ... }` in text."""
     layer, pos = {}, 0
     while True:
         m = ENTRY.search(text, pos)
@@ -402,11 +468,17 @@ def mark_inside(quests, dungeon_areas):
     """
     Set `startsInside` on each quest whose starter is in one of the dungeon's own areas,
     and drop its `startAt`: QuestieDB records no real coordinates inside an instance.
+    The same for each further starter, and `endsInside` and `endAt` for the turn-in.
+    The zone and its map stay on both ends; only the point goes.
     """
     for quest in quests:
-        if quest.get("_startArea") in dungeon_areas:
-            quest["startsInside"] = True
-            quest.pop("startAt", None)
+        for start in [quest] + (quest.get("otherStarts") or []):
+            if start.get("_startArea") in dungeon_areas:
+                start["startsInside"] = True
+                start.pop("startAt", None)
+        if quest.get("_endArea") in dungeon_areas:
+            quest["endsInside"] = True
+            quest.pop("endAt", None)
 
 
 class Source(object):
@@ -415,13 +487,17 @@ class Source(object):
 
     `quests`, `npcs`, `objects` and `items` are each a list of layers, later ones
     overriding. `symbols` is `zoneIDs.NAME` -> area id, `zone_names` area id -> name,
-    `area_maps` area id -> uiMapID, `displays` NPC id -> display id.
+    `area_maps` area id -> uiMapID, `displays` NPC id -> display id. `faction_quests`
+    is {"Alliance": layer, "Horde": layer}, what QuestieDB changes for one faction
+    only; it is never folded into the entry, only asked who a giver serves.
     """
 
-    def __init__(self, quests, npcs, objects, items, symbols, zone_names, area_maps, displays):
+    def __init__(self, quests, npcs, objects, items, symbols, zone_names, area_maps, displays,
+                 faction_quests=None):
         self.quests, self.npcs, self.objects, self.items = quests, npcs, objects, items
         self.symbols, self.zone_names, self.area_maps = symbols, zone_names, area_maps
         self.displays = displays
+        self.faction_quests = faction_quests or {}
         self.rewards = {}
         for item in sorted(set().union(*items)):
             for quest in fold_ids(items, item, "questRewards")[0]:
@@ -470,6 +546,48 @@ class Source(object):
                 named.append((other, name))
         return named
 
+    def starters_for(self, quest_id, side):
+        """The NPCs that start a quest for one faction: the shared list, then that faction's fix."""
+        layers = self.quests + [self.faction_quests.get(side, {})]
+        return fold_ids(layers, quest_id, "startedBy", 3)[0]
+
+    def starter_side(self, quest_id, npc):
+        """
+        Alliance, Horde or None: the one faction this NPC gives this quest to.
+
+        QuestieDB's per-faction fixes decide where they give the quest to one faction
+        through this NPC and not the other. Failing that, an NPC friendly to one
+        faction only serves that one. None is both, or not known.
+        """
+        serves = [side for side in SIDES if npc in self.starters_for(quest_id, side)]
+        if len(serves) == 1:
+            return serves[0]
+        return FRIENDLY_SIDES.get(unquote(last(self.npcs, npc, "friendlyToFaction")))
+
+    def other_starts(self, quest_id, first, npc_ids):
+        """
+        An entry for each NPC that starts the quest besides `first`, in the order
+        QuestieDB lists them, then any a per-faction fix adds. One we cannot name is
+        left out. Zone, map and point follow the same rules as the first starter's.
+        """
+        every = list(npc_ids)
+        for side in SIDES:
+            every += self.starters_for(quest_id, side)
+        others = []
+        for npc in dict.fromkeys(every):
+            name = unquote(last(self.npcs, npc, "name"))
+            if npc == first or not name:
+                continue
+            area, zone, zone_map, point = self.place(self.npcs, npc)
+            other = {"startedBy": name, "startedById": npc,
+                     "startedByDisplay": self.displays.get(npc),
+                     "startZone": zone, "startZoneMap": zone_map,
+                     "startSide": self.starter_side(quest_id, npc), "_startArea": area}
+            if point:
+                other["startAt"] = point
+            others.append(other)
+        return others
+
     def quest(self, quest_id):
         """
         The entry for one quest. Keys the generated file does not write are still
@@ -498,6 +616,8 @@ class Source(object):
 
         # Starter: the first NPC, else the first object, else the first item. Only the
         # first NPC is asked for, as before; an object or item is the first we can name.
+        # The NPCs after the first go in `otherStarts`, each with the faction it serves,
+        # because the first of several is often the other faction's.
         npc_ids, object_ids, item_ids = fold_ids(quests, quest_id, "startedBy", 3)
         npc, npc_name = self.first_named(self.npcs, npc_ids[:1])
         thing, thing_name = self.first_named(self.objects, object_ids)
@@ -505,7 +625,9 @@ class Source(object):
         where = None
         if npc_name:
             quest.update(startedBy=npc_name, startedById=npc,
-                         startedByDisplay=self.displays.get(npc))
+                         startedByDisplay=self.displays.get(npc),
+                         startSide=self.starter_side(quest_id, npc),
+                         otherStarts=self.other_starts(quest_id, npc, npc_ids))
             where = self.place(self.npcs, npc)
         elif thing_name:
             quest.update(startedBy=thing_name, startKind="object")
@@ -530,8 +652,8 @@ class Source(object):
             quest.update(endedBy=thing_name, endKind="object")
             where = self.place(self.objects, thing)
         if where:
-            _, zone, zone_map, point = where
-            quest.update(endZone=zone, endZoneMap=zone_map)
+            area, zone, zone_map, point = where
+            quest.update(_endArea=area, endZone=zone, endZoneMap=zone_map)
             if point:
                 quest["endAt"] = point
         return quest
@@ -688,6 +810,7 @@ def load_era(displays):
         items=layers("Item", "Item", ITEM_KEYS),
         symbols=symbols, zone_names=zone_names, displays=displays,
         area_maps=load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua")),
+        faction_quests=faction_corrections(ERA + "classicQuestFixes.lua"),
     )
 
     areas = load_era_areas()
@@ -729,11 +852,34 @@ def coverage(quests):
                                     if q.get("requires") or q.get("requiresAll"))),
         ("started inside", sum(1 for q in quests if q.get("startsInside"))),
         ("started by an object or item", sum(1 for q in quests if q.get("startKind"))),
+        ("giver serves one faction", sum(1 for q in quests if q.get("startSide"))),
+        ("with other givers", sum(1 for q in quests if q.get("otherStarts"))),
+        ("handed in inside", sum(1 for q in quests if q.get("endsInside"))),
     ]
 
 
 def lua_point(point):
     return "{ %s, %s }" % (fmt_coord(point[0]), fmt_coord(point[1]))
+
+
+def lua_other_start(start):
+    """One further starter as a one-line table, with the keys the top level uses."""
+    parts = ["startedBy = %s" % lua_string(start["startedBy"])]
+    if start.get("startZone"):
+        parts.append("startZone = %s" % lua_string(start["startZone"]))
+    if start.get("startZoneMap"):
+        parts.append("startZoneMap = %d" % start["startZoneMap"])
+    if start.get("startedById"):
+        parts.append("startedById = %d" % start["startedById"])
+    if start.get("startedByDisplay"):
+        parts.append("startedByDisplay = %d" % start["startedByDisplay"])
+    if start.get("startsInside"):
+        parts.append("startsInside = true")
+    elif start.get("startAt") and start.get("startZoneMap"):
+        parts.append("startAt = %s" % lua_point(start["startAt"]))
+    if start.get("startSide"):
+        parts.append("startSide = %s" % lua_string(start["startSide"]))
+    return "{ %s }" % ", ".join(parts)
 
 
 def lua_quest_list(named):
@@ -786,6 +932,11 @@ def render(dungeon_name, quests):
             parts.append("startsInside = true")
         elif q.get("startAt") and q["startZoneMap"]:
             parts.append("startAt = %s" % lua_point(q["startAt"]))
+        if q.get("startSide"):
+            parts.append("startSide = %s" % lua_string(q["startSide"]))
+        if q.get("otherStarts"):
+            parts.append("otherStarts = {\r\n%s\r\n\t\t}" % "\r\n".join(
+                "\t\t\t%s," % lua_other_start(start) for start in q["otherStarts"]))
         if q.get("objective"):
             parts.append("objective = %s" % lua_string(q["objective"]))
         if q.get("endedBy"):
@@ -796,8 +947,10 @@ def render(dungeon_name, quests):
                 parts.append("endZone = %s" % lua_string(q["endZone"]))
             if q.get("endZoneMap"):
                 parts.append("endZoneMap = %d" % q["endZoneMap"])
-                if q.get("endAt"):
-                    parts.append("endAt = %s" % lua_point(q["endAt"]))
+            if q.get("endsInside"):
+                parts.append("endsInside = true")
+            elif q.get("endAt") and q.get("endZoneMap"):
+                parts.append("endAt = %s" % lua_point(q["endAt"]))
         if q.get("requires"):
             parts.append("requires = %s" % lua_quest_list(q["requires"]))
         if q.get("requiresAll"):

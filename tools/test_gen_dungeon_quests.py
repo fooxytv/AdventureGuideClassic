@@ -147,6 +147,32 @@ class Rows(unittest.TestCase):
         self.assertEqual(gen.field(f, 8), '{"Kill one, then {two.","Rest."}')
         self.assertEqual(gen.field(f, 10), "5")
 
+    def test_a_row_with_a_comment_after_it_is_read(self):
+        root = tree({"db.lua": '[1] = {"One",1}, -- a note, with {braces}\n[2] = {"Two",2},\n'})
+        read = dict(gen.rows("db.lua", root))
+        self.assertEqual(sorted(read), [1, 2])
+        self.assertEqual(read[1], ['"One"', "1"])
+
+    def test_only_the_table_is_read(self):
+        # The real files: a key table, then the data as `[[return {` ... `}]]`.
+        root = tree({"db.lua": "-- AUTO GENERATED\n\nDB.keys = {\n    ['name'] = 1, -- string\n}\n\n"
+                               "DB.data = [[return {\n"
+                               '[1] = {"One",1},\n\n-- a comment\n[2] = {"Two",2},\n}]]\n'})
+        self.assertEqual(sorted(dict(gen.rows("db.lua", root))), [1, 2])
+
+    def test_a_line_that_is_not_a_row_stops_the_tool(self):
+        for bad in ('[2] = {"Two",2}, oops',          # something after the row
+                    '[2] = {"Two",{2},',              # never closed
+                    '["two"] = {"Two",2},',           # not an id
+                    '[2] = {"Two",\n2},'):            # a row over two lines
+            root = tree({"db.lua": '[1] = {"One",1},\n%s\n[3] = {"Three",3},\n' % bad})
+            with self.assertRaises(SystemExit) as stopped:
+                list(gen.rows("db.lua", root))
+            message = str(stopped.exception)
+            self.assertIn(os.path.join(root, "db.lua"), message, bad)
+            self.assertIn("line 2", message, bad)
+            self.assertIn(bad.split("\n")[0], message, bad)
+
     def test_a_quest_with_a_comma_in_its_name_is_loaded(self):
         gen.QDB_ROOT = era({
             "data/Classic/classicQuestDB.lua":
@@ -221,14 +247,15 @@ class EraLayers(unittest.TestCase):
                 gen.QDB_ROOT = era({"src/corrections/Era/classicQuestFixes.lua": refiled % target})
                 by_area = gen.load_era({})[1]
                 self.assertEqual([q["id"] for q in by_area[1337]], [17, 18, 19], target)
+                # The same refiling with the quest not in the table: it is gone.
+                gen.ALSO_UNDER = {}
+                self.assertEqual([q["id"] for q in gen.load_era({})[1][1337]], [18, 19], target)
+                gen.ALSO_UNDER = {17: "uldaman"}
             gen.ALSO_UNDER = {17: "No Such Dungeon"}
             with self.assertRaises(SystemExit):
                 gen.load_era({})
         finally:
             gen.ALSO_UNDER = was
-
-    def test_also_under_is_only_the_two_ruled_on(self):
-        self.assertEqual(gen.ALSO_UNDER, {7463: "Dire Maul", 4146: "The Temple of Atal'Hakkar"})
 
     def test_a_continent_is_not_a_start_zone(self):
         gen.QDB_ROOT = era({
@@ -273,13 +300,13 @@ class Render(unittest.TestCase):
 
     def test_body_shape_is_unchanged(self):
         # The quest help fields add lines; with those taken out the body is what it was.
-        new = ("startAt", "objective", "endedBy", "endKind", "endZone", "endZoneMap",
-               "endAt", "requires")
+        new = ("startAt", "startSide", "objective", "endedBy", "endKind", "endZone",
+               "endZoneMap", "endAt", "requires")
         body = gen.render("Uldaman", [self.quest()]).split(
             "select(2, ...).SetupGlobalFacade()\r\n", 1)[1]
         kept = [line for line in body.split("\r\n")
                 if line.strip().split(" = ")[0] not in new]
-        self.assertEqual(len(body.split("\r\n")) - len(kept), 8)
+        self.assertEqual(len(body.split("\r\n")) - len(kept), 9)
         self.assertEqual("\r\n".join(kept), BODY)
 
     def test_header_credits_questiedb_and_gpl(self):
@@ -298,7 +325,8 @@ class Render(unittest.TestCase):
             ("quests", 3), ("with a giver", 3), ("with a start map", 2),
             ("with a start point", 2), ("with an objective", 1), ("with a turn-in", 3),
             ("with a turn-in point", 3), ("with a prerequisite", 1), ("started inside", 0),
-            ("started by an object or item", 2)])
+            ("started by an object or item", 2), ("giver serves one faction", 1),
+            ("with other givers", 0), ("handed in inside", 0)])
 
 
 class Spawns(unittest.TestCase):
@@ -376,6 +404,25 @@ class Small(unittest.TestCase):
         self.assertNotIn("startAt", quests[0])
         self.assertNotIn("startsInside", quests[1])
         self.assertEqual(quests[1]["startAt"], (3.0, 4.0))
+
+    def test_mark_inside_the_turn_in_and_the_other_starters(self):
+        quests = [
+            {"_startArea": 1, "startAt": (1.0, 2.0), "_endArea": 1517, "endAt": (5.0, 6.0),
+             "endZone": "Uldaman", "endZoneMap": 230,
+             "otherStarts": [{"_startArea": 1337, "startAt": (7.0, 8.0)},
+                             {"_startArea": 1, "startAt": (9.0, 9.0)}]},
+            {"_startArea": 1517, "_endArea": 1, "endAt": (3.0, 4.0)},
+        ]
+        gen.mark_inside(quests, [1337, 1517])
+        first, second = quests
+        self.assertTrue(first["endsInside"])
+        self.assertNotIn("endAt", first)
+        self.assertEqual((first["endZone"], first["endZoneMap"]), ("Uldaman", 230))    # kept
+        self.assertNotIn("startsInside", first)
+        self.assertEqual(first["otherStarts"][0], {"_startArea": 1337, "startsInside": True})
+        self.assertEqual(first["otherStarts"][1], {"_startArea": 1, "startAt": (9.0, 9.0)})
+        self.assertNotIn("endsInside", second)
+        self.assertEqual(second["endAt"], (3.0, 4.0))
 
 
 class NewFields(unittest.TestCase):
@@ -464,6 +511,135 @@ class NewFields(unittest.TestCase):
         self.assertIsNone(quests[17].get("startAt"))
         self.assertIsNone(quests[18].get("startsInside"))   # the poster is in Dun Morogh
 
+    def test_a_turn_in_inside_the_dungeon(self):
+        # Quest 18 is handed to the Giver, who is now inside; quest 17 to the poster outside.
+        quests = self.quests({
+            "data/Classic/classicNpcDB.lua":
+                "[1000] = {'Giver',1,1,1,1,0,{[1337]={{-1,-1}}},nil,1337,nil,nil,35,\"A\",nil,0},\n",
+            "support/Zones/areaIdToUiMapId.lua": "    [1] = 1426,\n    [1337] = 230,\n",
+        })
+        gen.mark_inside(list(quests.values()), [1337, 1517])
+        self.assertTrue(quests[18]["endsInside"])
+        self.assertIsNone(quests[18].get("endAt"))
+        self.assertEqual((quests[18]["endZone"], quests[18]["endZoneMap"]), ("Uldaman", 230))
+        self.assertIsNone(quests[17].get("endsInside"))
+        self.assertEqual(quests[17]["endAt"], (30.5, 71.0))
+
+
+# Quest 17 with four givers: 1000 is the Horde's by QuestieDB's per-faction fixes, 1001
+# the Alliance's by the same, 1002 is friendly to the Horde only, 1003 to both. 1004 has
+# no name. 1005 is in neither list but the Alliance fix adds it.
+GIVERS = {
+    "data/Classic/classicQuestDB.lua":
+        '[17] = {"Uldaman Reagent Run",{{1000,1001,1002,1004,1003}},{{1000}},30,42,0,'
+        'nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,1337},\n',
+    "data/Classic/classicNpcDB.lua":
+        "[1000] = {'Giver',1,1,1,1,0,{[1]={{47.2,52.1}}},nil,1,nil,nil,35,\"AH\",nil,0},\n"
+        "[1001] = {'Second',1,1,1,1,0,{[2]={{10,20}},[1]={{1,1}}},nil,2,nil,nil,35,\"AH\",nil,0},\n"
+        "[1002] = {'Third',1,1,1,1,0,{[10074]={{5,5}}},nil,10074,nil,nil,35,\"H\",nil,0},\n"
+        "[1003] = {'Fourth',1,1,1,1,0,{[1337]={{-1,-1}}},nil,1337,nil,nil,35,\"AH\",nil,0},\n"
+        "[1004] = {nil,1,1,1,1,0,nil,nil,1,nil,nil,35,\"A\",nil,0},\n"
+        "[1005] = {'Fifth',1,1,1,1,0,nil,nil,2,nil,nil,35,nil,nil,0},\n",
+    "src/corrections/Era/classicQuestFixes.lua":
+        "function X:Load()\n    return {\n    }\nend\n\n"
+        "function X:LoadFactionFixes()\n"
+        "    local questFixesHorde = {\n        [17] = { -- a note\n"
+        "            [questKeys.startedBy] = {{1000, 1002, 1003}},\n        },\n    }\n\n"
+        "    local questFixesAlliance = {\n        [17] = {\n"
+        "            [questKeys.startedBy] = {{1001, 1003, 1005}},\n        },\n"
+        "        [18] = {\n            [questKeys.requiredLevel] = 99,\n        },\n    }\n\n"
+        "    if UnitFactionGroup('Player') == 'Horde' then\n        return questFixesHorde\n"
+        "    else\n        return questFixesAlliance\n    end\nend\n",
+    "support/Zones/areaIdToUiMapId.lua":
+        "    [1] = 1426,\n    [2] = 1427,\n    [10074] = 1415,\n    [1337] = 230,\n",
+    "src/corrections/enum/zones.lua":
+        "  DUN_MOROGH = 1,\n  BADLANDS = 2,\n  EASTERN_KINGDOMS = 10074,\n  ULDAMAN = 1337,\n",
+}
+
+
+class Givers(unittest.TestCase):
+    def quest(self, changes=None):
+        gen.QDB_ROOT = era(dict(GIVERS, **(changes or {})))
+        return gen.load_era({1000: 4242, 1001: 4343})[1][1337][0]
+
+    def test_the_faction_halves_are_read_apart(self):
+        gen.QDB_ROOT = era(GIVERS)
+        halves = gen.faction_corrections("src/corrections/Era/classicQuestFixes.lua")
+        self.assertEqual(halves["Horde"], {17: {"startedBy": "{{1000, 1002, 1003}}"}})
+        self.assertEqual(sorted(halves["Alliance"]), [17, 18])
+        gen.QDB_ROOT = tree({"fixes.lua": EMPTY_FIXES})
+        self.assertEqual(gen.faction_corrections("fixes.lua"), {"Alliance": {}, "Horde": {}})
+
+    def test_the_first_starter_stays_and_says_who_it_serves(self):
+        q = self.quest()
+        for key, value in dict(BASE, minLevel=30, side=None).items():
+            self.assertEqual(q[key], value, key)
+        self.assertEqual(q["startAt"], (47.2, 52.1))
+        self.assertEqual(q["startSide"], "Horde")
+
+    def test_the_other_starters(self):
+        others = self.quest()["otherStarts"]
+        for other in others:
+            other.pop("_startArea")
+        self.assertEqual(others, [
+            # In its own zone, with the first spawn there; the Alliance's by the fixes.
+            {"startedBy": "Second", "startedById": 1001, "startedByDisplay": 4343,
+             "startZone": "Badlands", "startZoneMap": 1427, "startAt": (10.0, 20.0),
+             "startSide": "Alliance"},
+            # On a continent: no zone, no point. The Horde's by the fixes.
+            {"startedBy": "Third", "startedById": 1002, "startedByDisplay": None,
+             "startZone": None, "startZoneMap": None, "startSide": "Horde"},
+            # An instance placeholder is no point. In both halves: either faction.
+            {"startedBy": "Fourth", "startedById": 1003, "startedByDisplay": None,
+             "startZone": "Uldaman", "startZoneMap": 230, "startSide": None},
+            # Only in the Alliance half.
+            {"startedBy": "Fifth", "startedById": 1005, "startedByDisplay": None,
+             "startZone": "Badlands", "startZoneMap": 1427, "startSide": "Alliance"},
+        ])
+
+    def test_without_faction_fixes_the_npc_says_who_it_serves(self):
+        q = self.quest({"src/corrections/Era/classicQuestFixes.lua": EMPTY_FIXES})
+        self.assertIsNone(q["startSide"])                       # 1000 is friendly to both
+        self.assertEqual([(o["startedById"], o["startSide"]) for o in q["otherStarts"]],
+                         [(1001, None), (1002, "Horde"), (1003, None)])
+
+    def test_one_starter_has_no_others(self):
+        gen.QDB_ROOT = tree(ERA)
+        q = gen.load_era({})[1][1337][0]
+        self.assertEqual(q["startSide"], "Alliance")            # the fixture's Giver is "A"
+        self.assertEqual(q["otherStarts"], [])
+
+    def test_an_object_starter_has_neither(self):
+        gen.QDB_ROOT = tree(ERA)
+        q = gen.load_era({})[1][1337][1]
+        self.assertEqual(q["startKind"], "object")
+        self.assertIsNone(q.get("startSide"))
+        self.assertIsNone(q.get("otherStarts"))
+
+    def test_the_faction_half_is_still_not_folded(self):
+        # The Alliance half sets quest 18's level to 99; the entry keeps its own.
+        gen.QDB_ROOT = era(GIVERS)
+        self.assertEqual(gen.corrections("src/corrections/Era/classicQuestFixes.lua",
+                                         stop_at=gen.FACTION_FIXES), {})
+
+    def test_rendered(self):
+        q = self.quest()
+        gen.mark_inside([q], [1337])
+        lines = gen.render("Uldaman", [q]).split("\r\n")
+        at = lines.index('\t\tstartSide = "Horde",')
+        self.assertEqual(lines[at - 1], "\t\tstartAt = { 47.2, 52.1 },")
+        self.assertEqual(lines[at + 1:at + 8], [
+            "\t\totherStarts = {",
+            '\t\t\t{ startedBy = "Second", startZone = "Badlands", startZoneMap = 1427, '
+            'startedById = 1001, startedByDisplay = 4343, startAt = { 10, 20 }, startSide = "Alliance" },',
+            '\t\t\t{ startedBy = "Third", startedById = 1002, startSide = "Horde" },',
+            '\t\t\t{ startedBy = "Fourth", startZone = "Uldaman", startZoneMap = 230, '
+            'startedById = 1003, startsInside = true },',
+            '\t\t\t{ startedBy = "Fifth", startZone = "Badlands", startZoneMap = 1427, '
+            'startedById = 1005, startSide = "Alliance" },',
+            "\t\t},",
+            '\t\tendedBy = "Giver",'])
+
 
 class RenderNew(unittest.TestCase):
     def test_new_lines_in_order_before_rewards(self):
@@ -494,6 +670,22 @@ class RenderNew(unittest.TestCase):
         out = gen.render("Uldaman", [dict(BASE, startsInside=True)])
         self.assertIn("\t\tstartsInside = true,", out)
         self.assertNotIn("startAt", out)
+
+    def test_handed_in_inside_has_no_point_and_keeps_its_zone(self):
+        q = dict(BASE, endedBy="Rocknot", endZone="Uldaman", endZoneMap=230, endsInside=True,
+                 endAt=(1.0, 2.0))
+        lines = gen.render("Uldaman", [q]).split("\r\n")
+        at = lines.index('\t\tendedBy = "Rocknot",')
+        self.assertEqual(lines[at + 1:at + 5], ['\t\tendZone = "Uldaman",', "\t\tendZoneMap = 230,",
+                                                "\t\tendsInside = true,", "\t\trewards = { 5000 },"])
+        # With no map for the dungeon the flag is still written.
+        out = gen.render("Uldaman", [dict(q, endZoneMap=None)])
+        self.assertIn("\t\tendsInside = true,", out)
+        self.assertNotIn("endAt", out)
+
+    def test_no_side_and_no_others_writes_neither(self):
+        out = gen.render("Uldaman", [dict(BASE, startSide=None, otherStarts=[])])
+        self.assertEqual(out.split("select(2, ...).SetupGlobalFacade()\r\n", 1)[1], BODY)
 
     def test_no_point_without_a_map(self):
         q = dict(BASE, startZoneMap=None, startAt=(1.0, 2.0), endedBy="Crate", endAt=(3.0, 4.0))
