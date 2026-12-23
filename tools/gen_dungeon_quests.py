@@ -52,23 +52,6 @@ RACES_ALLIANCE = 1 | 4 | 8 | 64      # Human, Dwarf, Night Elf, Gnome
 RACES_HORDE = 2 | 16 | 32 | 128      # Orc, Undead, Tauren, Troll
 
 
-def split_top(row):
-    """Split a Lua table body on top-level commas only."""
-    out, depth, cur = [], 0, ""
-    for ch in row:
-        if ch == "{":
-            depth += 1
-        elif ch == "}":
-            depth -= 1
-        if ch == "," and depth == 0:
-            out.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    out.append(cur)
-    return out
-
-
 def checkout_commit(root):
     """
     The commit a checkout is at, or None when that cannot be read.
@@ -112,13 +95,18 @@ def require_pin(root):
 
 
 def rows(path, root=None):
-    """Yield (id, fields) for each `[id] = {...},` line of a QuestieDB database file."""
+    """
+    Yield (id, fields) for each `[id] = {...},` line of a QuestieDB database file.
+
+    Split by split_fields, the same way a corrections entry is, so a comma inside a
+    name ("Going, Going, Guano!") does not shift every field after it.
+    """
     full = os.path.join(root or QDB_ROOT, path)
     if not os.path.exists(full):
         sys.exit("QuestieDB file not found: %s" % full)
     text = io.open(full, encoding="utf-8", errors="replace").read()
-    for m in re.finditer(r"^\[(\d+)\] = \{(.*)\},\s*$", text, re.M):
-        yield int(m.group(1)), split_top(m.group(2))
+    for m in re.finditer(r"^\[(\d+)\] = (\{.*\}),\s*$", text, re.M):
+        yield int(m.group(1)), split_fields(m.group(2), 0)[0]
 
 
 def field(fields, index):

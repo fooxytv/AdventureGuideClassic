@@ -103,6 +103,43 @@ class Pin(unittest.TestCase):
         gen.require_pin(tree({".git/HEAD": gen.PINNED_QUESTIEDB + "\n"}))
 
 
+class Rows(unittest.TestCase):
+    """A comma, brace or quote inside a string is text, not structure."""
+
+    def fields(self, row):
+        root = tree({"db.lua": row + "\n"})
+        return dict(gen.rows("db.lua", root))
+
+    def test_comma_inside_a_name(self):
+        f = self.fields('[1109] = {"Going, Going, Guano!",{{1000}},nil,30,33},')[1109]
+        self.assertEqual(len(f), 5)
+        self.assertEqual(gen.unquote(gen.field(f, 1)), "Going, Going, Guano!")
+        self.assertEqual(gen.field(f, 5), "33")
+
+    def test_escaped_quote_inside_a_name(self):
+        f = self.fields("[7] = {'Zaetar\\'s Spirit, Freed',1,2},")[7]
+        self.assertEqual(len(f), 3)
+        self.assertEqual(gen.unquote(gen.field(f, 1)), "Zaetar's Spirit, Freed")
+        f = self.fields('[8] = {"Say \\"hi\\", twice",1,2},')[8]
+        self.assertEqual(gen.unquote(gen.field(f, 1)), 'Say "hi", twice')
+        self.assertEqual(gen.field(f, 3), "2")
+
+    def test_comma_and_brace_inside_a_nested_table_string(self):
+        f = self.fields('[9] = {"Name",{{1000}},nil,1,2,0,nil,{"Kill one, then {two.","Rest."},nil,5},')[9]
+        self.assertEqual(len(f), 10)
+        self.assertEqual(gen.field(f, 8), '{"Kill one, then {two.","Rest."}')
+        self.assertEqual(gen.field(f, 10), "5")
+
+    def test_a_quest_with_a_comma_in_its_name_is_loaded(self):
+        gen.QDB_ROOT = era({
+            "data/Classic/classicQuestDB.lua":
+                '[17] = {"Going, Going, Guano!",{{1000}},{{1000}},30,42,77,'
+                'nil,nil,nil,nil,nil,nil,nil,nil,nil,nil,1337},\n',
+        })
+        q = gen.load_era({})[1][1337][0]
+        self.assertEqual((q["name"], q["level"], q["minLevel"]), ("Going, Going, Guano!", 42, 38))
+
+
 class EraLayers(unittest.TestCase):
     def test_faction_fixes_are_not_folded(self):
         gen.QDB_ROOT = tree({"fixes.lua": FIXES})
