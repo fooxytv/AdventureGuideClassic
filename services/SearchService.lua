@@ -157,6 +157,11 @@ end
 	Quests matched on their own name, and on the name of whoever gives them -- someone
 	looking for "Gryan Stoutmantle" wants the quest he hands out as much as someone
 	typing its title does.
+
+	The giver is the one QuestService sends this player to, which is the one the Quests
+	tab shows: a quest given on both sides lists one faction's giver first. Each result
+	carries that giver and where they are (`giver`, `giverZone`, either may be nil), in
+	the tab's own words, so the two never name different people for one quest.
 ]]
 function SearchService.SearchQuests(searchText)
 	local results = {}
@@ -166,7 +171,8 @@ function SearchService.SearchQuests(searchText)
 	for _, entry in ipairs(QuestService.GetAllQuests()) do
 		local quest = entry.quest
 		local name = quest.name or ""
-		local giver = quest.startedBy or ""
+		local start = QuestService.GetStart(quest)
+		local giver = start and start.name or ""
 		if name:lower():find(searchLower, 1, true)
 			or giver:lower():find(searchLower, 1, true) then
 			local instance = InstanceService.GetInstanceByName(entry.instanceName)
@@ -177,6 +183,8 @@ function SearchService.SearchQuests(searchText)
 					quest = quest,
 					instance = instance,
 					sourceName = entry.instanceName,
+					giver = start and start.name or nil,
+					giverZone = QuestService.GetPlaceZone(start),
 				})
 			end
 		end

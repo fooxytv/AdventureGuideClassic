@@ -2979,13 +2979,17 @@ PROBE = """
             local parts = { }
             for _, line in ipairs(QuestService.GetDetailLines(q)) do
                 parts[#parts + 1] = table.concat({ line.kind, tostring(line.label), line.text,
-                    tostring(line.role), tostring(line.done) }, "|")
+                    tostring(line.role), tostring(line.done), tostring(line.mapID), tostring(line.zone) }, "|")
             end
             return table.concat(parts, " ; ")
         end
         _G.AGC_TEST_COMPLETED_QUESTS[990013] = true
         out.questDetailLines = lines(quest)
         _G.AGC_TEST_COMPLETED_QUESTS[990013] = nil
+
+        -- A hand-in with a map and a point is pinned as the hand-in, on its own map.
+        out.questDetailTurnInPinned = lines({ id = 990020, name = "x", endedBy = "Crate",
+            endKind = "object", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } })
 
         local getMapInfo = C_Map.GetMapInfo
         C_Map.GetMapInfo = function() return nil end
@@ -3022,6 +3026,93 @@ PROBE = """
         }, ",")
         out.questNoDetailLines = #QuestService.GetDetailLines({ id = 1, name = "x", startedBy = "Giver" })
             + #QuestService.GetDetailLines(nil)
+
+        --[[
+            Data that is wrong in ways the generator should never write, and that
+            must cost a line rather than raise: a giver with no name, a place said
+            to be both inside the dungeon and at a point on a map, and a
+            prerequisite missing its id or its name.
+        ]]
+        local nameless = { id = 990021, name = "x", startedBy = "Horde Herald", startSide = "Horde",
+            otherStarts = { { startSide = "Alliance", startZone = "Zone B",
+                startZoneMap = 1457, startAt = { 30, 40 } } } }
+        local ok, got = pcall(lines, nameless)
+        out.questDetailNameless = tostring(ok) .. ":" .. tostring(got) .. ":"
+            .. (QuestService.HasDetails(nameless) and 1 or 0)
+        nameless.objective = "Do it."
+        ok, got = pcall(lines, nameless)
+        out.questDetailNamelessObjective = tostring(ok) .. ":" .. tostring(got)
+        out.questDetailInsideWithPoint = lines({ id = 990022, name = "x", startedBy = "Rocknot",
+            startZone = "Depths", startZoneMap = 1456, startAt = { 10, 20 }, startsInside = true })
+        local broken = { id = 990023, name = "x",
+            requires = { { id = 990024 }, { name = "No Id" }, { id = 990012, name = "One" } },
+            requiresAll = { { name = "No Id Either" }, { id = 990025 } } }
+        local parts = { }
+        local fine, prerequisites = pcall(QuestService.GetPrerequisites, broken)
+        for _, p in ipairs(fine and prerequisites or { }) do
+            parts[#parts + 1] = tostring(p.id) .. ":" .. tostring(p.name)
+        end
+        out.questPrerequisitesMalformed = tostring(fine) .. ":" .. table.concat(parts, ",")
+
+        -- The words for where a place is, shared by the row and the search results.
+        out.questPlaceZone = table.concat({
+            tostring(QuestService.GetPlaceZone({ zone = "Zone A" })),
+            tostring(QuestService.GetPlaceZone({ zone = "Depths Sub Area", inside = true })),
+            tostring(QuestService.GetPlaceZone({ })),
+            tostring(QuestService.GetPlaceZone(nil)),
+        }, ",")
+    end
+
+    --[[
+        Search names the giver this player is sent to, and where, in the same words
+        the Quests tab uses -- not the first giver the data lists, who may be the
+        other faction's, and not the sub-area name of a giver inside the dungeon.
+    ]]
+    do
+        QuestService.Register("__QuestHelpProbe", {
+            { id = 990030, name = "Probe Errand", startedBy = "Horde Herald", startSide = "Horde",
+                startZone = "Zone A",
+                otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance", startZone = "Zone B" } } },
+            { id = 990031, name = "Probe Cellar", startedBy = "Probe Cellarman",
+                startZone = "Depths Sub Area", startsInside = true },
+            { id = 990032, name = "Probe Orphan" },
+        })
+        local byNameWas = InstanceService.GetInstanceByName
+        InstanceService.GetInstanceByName = function(name)
+            if name == "__QuestHelpProbe" then return { name = name } end
+            return byNameWas(name)
+        end
+        local function found(text)
+            local parts = { }
+            for _, result in ipairs(SearchService.SearchQuests(text)) do
+                parts[#parts + 1] = table.concat({ result.name, tostring(result.giver),
+                    tostring(result.giverZone) }, ":")
+            end
+            return table.concat(parts, ",")
+        end
+        local factionWas = _G.UnitFactionGroup
+        out.searchQuestGiver = found("alliance herald") .. "/" .. found("horde herald")
+            .. "/" .. found("probe errand")
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.searchQuestGiverHorde = found("alliance herald") .. "/" .. found("horde herald")
+        _G.UnitFactionGroup = factionWas
+        out.searchQuestGiverInside = found("probe cellarman")
+        out.searchQuestNoGiver = found("probe orphan")
+        InstanceService.GetInstanceByName = byNameWas
+        QuestService.Register("__QuestHelpProbe", nil)
+    end
+
+    -- Whether to keep the scroll position is the client's constant where it has one.
+    do
+        local was = _G.ScrollBoxConstants
+        _G.ScrollBoxConstants = nil
+        local absent = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = { }
+        local without = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = { RetainScrollPosition = "retain" }
+        local present = Compat.RetainScrollPosition()
+        _G.ScrollBoxConstants = was
+        out.retainScrollPosition = tostring(absent) .. "," .. tostring(without) .. "," .. tostring(present)
     end
 
     return out
@@ -3060,20 +3151,33 @@ QUEST_HELP_EXPECTED = {
                                    "990013:For the Alliance:0:any,990011:Twin:0:all",
     "questPrerequisitesTwinDone": "990010:Twin:1:any,990013:For the Alliance:0:any,990011:Twin:1:all",
     "questByID": 1, "questByIDForgets": 1,
-    # kind|label|text|role|done. A role is what a pin acts on.
-    "questDetailLines": "objective|nil|Speak with the giver.|nil|nil"
-                        " ; start|Start|Giver, Zone A 75.6, 31.2|start|nil"
-                        " ; turnin|Hand in|Crate, Zone B|nil|nil"
-                        " ; requires|First|One or Other|nil|true"
-                        " ; requires|First|Both|nil|false",
-    "questDetailNoMap": "start|Start|Giver, Zone A 75.6, 31.2|nil|nil",
-    "questDetailInside": "start|Start|Rocknot, inside the dungeon|nil|nil",
-    "questDetailTurnInInside": "turnin|Hand in|Plugger, inside the dungeon|nil|nil",
-    "questDetailItem": "objective|nil|Read it.|nil|nil ; start|Start|A Note (item)|nil|nil",
-    "questDetailPicked": "start|Start|Alliance Herald, Zone B 30.0, 40.0|start|nil",
+    # kind|label|text|role|done|mapID|zone. A role is what a pin acts on, and the map
+    # id is the map it opens: both or neither.
+    "questDetailLines": "objective|nil|Speak with the giver.|nil|nil|nil|nil"
+                        " ; start|Start|Giver, Zone A 75.6, 31.2|start|nil|1456|Zone A"
+                        " ; turnin|Hand in|Crate, Zone B|nil|nil|nil|Zone B"
+                        " ; requires|First|One or Other|nil|true|nil|nil"
+                        " ; requires|First|Both|nil|false|nil|nil",
+    "questDetailTurnInPinned": "turnin|Hand in|Crate, Zone B 35.2, 8.4|turnin|nil|1457|Zone B",
+    "questDetailNoMap": "start|Start|Giver, Zone A 75.6, 31.2|nil|nil|nil|Zone A",
+    "questDetailInside": "start|Start|Rocknot, inside the dungeon|nil|nil|nil|Depths",
+    "questDetailTurnInInside": "turnin|Hand in|Plugger, inside the dungeon|nil|nil|nil|Depths",
+    "questDetailItem": "objective|nil|Read it.|nil|nil|nil|nil ; start|Start|A Note (item)|nil|nil|nil|nil",
+    "questDetailPicked": "start|Start|Alliance Herald, Zone B 30.0, 40.0|start|nil|1457|Zone B",
     "questDetailPickedHorde": "/0",
     "questHasDetails": "1,0,0,1,0",
     "questNoDetailLines": 0,
+    "questDetailNameless": "true::0",
+    "questDetailNamelessObjective": "true:objective|nil|Do it.|nil|nil|nil|nil",
+    "questDetailInsideWithPoint": "start|Start|Rocknot, inside the dungeon|nil|nil|nil|Depths",
+    "questPrerequisitesMalformed": "true:990012:One",
+    "questPlaceZone": "Zone A,inside the dungeon,nil,nil",
+    # name:giver:where, for three searches as Alliance, then two as Horde.
+    "searchQuestGiver": "Probe Errand:Alliance Herald:Zone B//Probe Errand:Alliance Herald:Zone B",
+    "searchQuestGiverHorde": "/Probe Errand:Horde Herald:Zone A",
+    "searchQuestGiverInside": "Probe Cellar:Probe Cellarman:inside the dungeon",
+    "searchQuestNoGiver": "Probe Orphan:nil:nil",
+    "retainScrollPosition": "nil,nil,retain",
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the

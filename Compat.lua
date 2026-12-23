@@ -301,6 +301,17 @@ function Compat.IsMapUsable(mapID)
 end
 
 --[[
+What to hand a scroll box's `SetDataProvider` so the list stays where it is scrolled to
+instead of returning to the top: the client's own constant, or nil where it has none.
+
+nil is a valid second argument and means "from the top", so a caller passes the answer
+straight through and a client without the constant simply behaves as it always did.
+]]
+function Compat.RetainScrollPosition()
+	return ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition or nil
+end
+
+--[[
 	The tab button template differs by client.
 
 	Era and TBC have CharacterFrameTabButtonTemplate. On Forever the file defining it

@@ -194,12 +194,12 @@ function component.Init(components_)
 			end)
 			button:SetScript("OnEnter", function(self)
 				self:GetHighlightTexture():Show()
-				if result.quest.startedBy then
+				if result.giver then
 					GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 					GameTooltip:SetText(result.name, 1, 0.82, 0)
-					local source = result.quest.startedBy
-					if result.quest.startZone then
-						source = source .. " - " .. result.quest.startZone
+					local source = result.giver
+					if result.giverZone then
+						source = source .. " - " .. result.giverZone
 					end
 					GameTooltip:AddLine(source, 0.62, 0.57, 0.5)
 					GameTooltip:Show()

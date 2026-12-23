@@ -280,8 +280,9 @@ local function BuildRow(row)
 	level, with a plus or minus sign at its right end. Shown only for a quest that has
 	something to open, so a title that does nothing never takes a click.
 
-	It reaches a little below the title, into the top of the giver's line. The giver and
-	the zone are lifted above it further down so that strip stays theirs.
+	It reaches a little below the title, into the top of whatever comes next: the
+	giver's line, or the first reward on a quest with no giver. InitRow lifts those
+	above it so that strip stays theirs.
 	]]
 	row.toggle = CreateFrame("Button", nil, row)
 	row.toggle:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
@@ -327,9 +328,6 @@ local function BuildRow(row)
 	row.zoneText:SetPoint("RIGHT")
 	row.zoneText:SetWordWrap(false)
 	row.zone:SetFontString(row.zoneText)
-
-	row.giver:SetFrameLevel(row.toggle:GetFrameLevel() + 1)
-	row.zone:SetFrameLevel(row.toggle:GetFrameLevel() + 1)
 
 	--[[
 	Clicking the zone opens the world map there, which is the question the line exists
@@ -714,8 +712,8 @@ local function InitRow(row, quest)
 	there is no outdoor map to open for it.
 	]]
 	local start = QuestService.GetStart(quest)
-	local hasGiver = start ~= nil
-	local zoneName = hasGiver and (start.inside and "inside the dungeon" or start.zone) or nil
+	local hasGiver = start ~= nil and start.name ~= nil
+	local zoneName = hasGiver and QuestService.GetPlaceZone(start) or nil
 	row.giver:SetShown(hasGiver)
 	row.zone:SetShown(zoneName ~= nil)
 	if hasGiver then
@@ -752,6 +750,19 @@ local function InitRow(row, quest)
 	SetRewards(row, quest.rewards, anchor)
 	for _, reward in ipairs(row.rewards) do
 		reward:SetAlpha(dim)
+	end
+
+	--[[
+	The title button overlaps the top few pixels of the line beneath it, so everything
+	with a click of its own is kept one level above it. Set here rather than once when
+	the row is built: rewards are made as quests need them, and a recycled row is not
+	promised the levels it was given the first time.
+	]]
+	local lifted = row.toggle:GetFrameLevel() + 1
+	row.giver:SetFrameLevel(lifted)
+	row.zone:SetFrameLevel(lifted)
+	for _, reward in ipairs(row.rewards) do
+		reward:SetFrameLevel(lifted)
 	end
 
 	--[[
@@ -938,8 +949,7 @@ local function SetList(retainScroll)
 	for _, quest in ipairs(quests) do
 		dataProvider:Insert(quest)
 	end
-	local retain = retainScroll and ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition
-	scrollbox:SetDataProvider(dataProvider, retain or nil)
+	scrollbox:SetDataProvider(dataProvider, retainScroll and Compat.RetainScrollPosition() or nil)
 	return #quests
 end
 
