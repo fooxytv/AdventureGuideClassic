@@ -50,25 +50,26 @@ end
 local function BuildMarker(canvas)
 	marker = CreateFrame("Button", nil, canvas)
 	marker:SetSize(SIZE, SIZE)
-	-- Either button: the map itself takes a left click to zoom and a right click to
-	-- step back out, and neither should reach it through the marker.
-	marker:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	-- The right button only: a right click takes the mark away, and a left click does
+	-- nothing to it. A left click is still stopped here, because a frame that takes the
+	-- mouse takes every button, so the map does not zoom through the marker either.
+	marker:RegisterForClicks("RightButtonUp")
 
 	marker.icon = marker:CreateTexture(nil, "ARTWORK")
 	marker.icon:SetAllPoints()
 	marker:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
 
-	marker:SetScript("OnClick", function()
-		QuestService.ClearMark()
+	marker:SetScript("OnClick", function(_, button)
+		if button == "RightButton" then QuestService.ClearMark() end
 	end)
 	marker:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(self.title or "Marked place", 1, 0.82, 0)
-		GameTooltip:AddLine("Click to remove the mark.", 1, 1, 1)
+		GameTooltip:AddLine("Right-click to remove the mark.", 1, 1, 1)
 		GameTooltip:Show()
 	end)
 	marker:SetScript("OnLeave", GameTooltip_Hide)
-	-- The mark can go while the cursor is on it -- by this click, or by the quest
+	-- The mark can go while the cursor is on it -- by this right click, or by the quest
 	-- being accepted -- and a hidden frame is not always told the cursor has left.
 	marker:SetScript("OnHide", function(self)
 		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
