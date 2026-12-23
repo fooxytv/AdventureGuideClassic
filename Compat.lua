@@ -393,6 +393,77 @@ function Compat.ClearWaypoint()
 end
 
 --[[
+	The world map, for the one marker we draw on it (ui/MapMarker.lua).
+
+	The marker is a frame of our own standing on the map's canvas -- the sheet that
+	carries the map art and is scaled as the map zooms. Each piece of that is looked for
+	here, because the world map is not the same frame on every client: without the
+	frame, its canvas, or a size to place against, the answer is nil and the marker
+	simply never shows. Nothing here adds to the map's own pins or providers.
+
+	GetWorldMapCanvas returns the canvas, its width and height, and its scale. The
+	scale is 1 where the client cannot say, which leaves the marker the size it was
+	drawn at.
+]]
+function Compat.GetWorldMapCanvas()
+	local frame = WorldMapFrame
+	if not frame or type(frame.GetCanvas) ~= "function" then return nil end
+	local ok, canvas = pcall(frame.GetCanvas, frame)
+	if not ok or not canvas then return nil end
+	if type(canvas.GetWidth) ~= "function" or type(canvas.GetHeight) ~= "function" then return nil end
+
+	local sized, width, height = pcall(function() return canvas:GetWidth(), canvas:GetHeight() end)
+	if not sized or type(width) ~= "number" or type(height) ~= "number" then return nil end
+	if width <= 0 or height <= 0 then return nil end
+
+	local scale = 1
+	if type(canvas.GetScale) == "function" then
+		local scaled, answer = pcall(canvas.GetScale, canvas)
+		if scaled and type(answer) == "number" and answer > 0 then scale = answer end
+	end
+	return canvas, width, height, scale
+end
+
+-- The map the world map is showing, or nil when it cannot be asked.
+function Compat.GetWorldMapID()
+	local frame = WorldMapFrame
+	if not frame or type(frame.GetMapID) ~= "function" then return nil end
+	local ok, mapID = pcall(frame.GetMapID, frame)
+	if ok and type(mapID) == "number" then return mapID end
+	return nil
+end
+
+--[[
+	Calls `callback`, with no arguments, whenever what the world map shows may have
+	changed: another map, another zoom, another size, or the map being opened. true
+	when at least one of those could be watched.
+
+	After the fact and from outside, with hooksecurefunc and HookScript, so the map's
+	own code runs exactly as it did. The caller installs this once; nothing here
+	remembers.
+]]
+local WORLD_MAP_CHANGES = { "OnMapChanged", "OnCanvasScaleChanged", "OnCanvasSizeChanged" }
+
+function Compat.HookWorldMap(callback)
+	local frame = WorldMapFrame
+	if not frame then return false end
+	local function changed() callback() end
+
+	local hooked = false
+	if type(hooksecurefunc) == "function" then
+		for _, method in ipairs(WORLD_MAP_CHANGES) do
+			if type(frame[method]) == "function" and pcall(hooksecurefunc, frame, method, changed) then
+				hooked = true
+			end
+		end
+	end
+	if type(frame.HookScript) == "function" and pcall(frame.HookScript, frame, "OnShow", changed) then
+		hooked = true
+	end
+	return hooked
+end
+
+--[[
 What to hand a scroll box's `SetDataProvider` so the list stays where it is scrolled to
 instead of returning to the top: the client's own constant, or nil where it has none.
 

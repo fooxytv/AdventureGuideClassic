@@ -3255,6 +3255,103 @@ PROBE = """
         _G.UiMapPoint, _G.C_SuperTrack = nil, nil
     end
 
+    -- Which end of a quest may be marked: the start until the quest is taken, the
+    -- hand-in until it is done. The game is asked, not the previewed state, because
+    -- that is what clears a mark again.
+    do
+        local quest = { id = 990031, name = "Markable", startedBy = "Giver", startZone = "Zone A",
+            startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endZone = "Zone B", endZoneMap = 1457, endAt = { 35.2, 8.4 } }
+        local function can()
+            return (QuestService.CanMark(quest, "start") and 1 or 0) .. ","
+                .. (QuestService.CanMark(quest, "turnin") and 1 or 0)
+        end
+        out.canMarkFresh = can() .. "," .. (QuestService.CanMark(quest, "other") and 1 or 0)
+            .. "," .. (QuestService.CanMark(nil, "start") and 1 or 0)
+        QuestService.SetPreviewState("completed")
+        out.canMarkIgnoresPreview = can()
+        QuestService.SetPreviewState(nil)
+
+        _G.AGC_TEST_ON_QUESTS[990031] = true
+        out.canMarkTaken = can()
+        out.markRefusesTaken = (QuestService.SetMark(quest, "start") == nil
+            and QuestService.GetMark() == nil) and 1 or 0
+        out.markTurnInWhileTaken = QuestService.SetMark(quest, "turnin") ~= nil and 1 or 0
+        QuestService.ClearMark()
+
+        _G.AGC_TEST_COMPLETED_QUESTS[990031] = true
+        out.canMarkDone = can()
+        out.markRefusesDone = (QuestService.SetMark(quest, "turnin") == nil
+            and QuestService.GetMark() == nil) and 1 or 0
+        _G.AGC_TEST_ON_QUESTS[990031], _G.AGC_TEST_COMPLETED_QUESTS[990031] = nil, nil
+    end
+
+    -- The world map pieces the marker stands on. Every one is looked for, so a client
+    -- whose map lacks a piece gets nil or false and never an error.
+    do
+        local mapWas, hookWas = _G.WorldMapFrame, _G.hooksecurefunc
+        local function canvas()
+            local c, w, h, s = Compat.GetWorldMapCanvas()
+            if not c then return "nil" end
+            return ("%s|%s|%s"):format(tostring(w), tostring(h), tostring(s))
+        end
+        local function all()
+            return canvas() .. "," .. tostring(Compat.GetWorldMapID())
+                .. "," .. tostring(Compat.HookWorldMap(function() end))
+        end
+
+        _G.WorldMapFrame, _G.hooksecurefunc = nil, nil
+        out.worldMapAbsent = all()
+        _G.WorldMapFrame = { }
+        out.worldMapBare = all()
+
+        local size, scale = { 1002, 668 }, 0.5
+        local sheet = {
+            GetWidth = function() return size[1] end,
+            GetHeight = function() return size[2] end,
+            GetScale = function() return scale end,
+        }
+        local hooked, fired = { }, 0
+        _G.WorldMapFrame = {
+            GetCanvas = function() return sheet end,
+            GetMapID = function() return 1456 end,
+            OnMapChanged = function() end,
+            OnCanvasScaleChanged = "not a function",
+            HookScript = function(self, script, fn) hooked[#hooked + 1] = script; hooked[script] = fn end,
+        }
+        out.worldMapCanvas = canvas() .. "," .. tostring(Compat.GetWorldMapID())
+        scale = 0
+        out.worldMapCanvasNoScale = canvas()
+        sheet.GetScale = nil
+        out.worldMapCanvasScaleMissing = canvas()
+        size[1] = 0
+        out.worldMapCanvasUnsized = canvas()
+        size[1] = 1002
+        _G.WorldMapFrame.GetCanvas = function() error("raised") end
+        _G.WorldMapFrame.GetMapID = function() error("raised") end
+        out.worldMapRaises = canvas() .. "," .. tostring(Compat.GetWorldMapID())
+        _G.WorldMapFrame.GetMapID = function() return "not an id" end
+        out.worldMapIDNotNumber = tostring(Compat.GetWorldMapID())
+
+        -- Without hooksecurefunc only the script hook is left.
+        out.worldMapHookScriptOnly = tostring(Compat.HookWorldMap(function() fired = fired + 1 end))
+            .. ":" .. table.concat(hooked, ",")
+        hooked = { }
+        _G.hooksecurefunc = function(owner, method, fn)
+            hooked[#hooked + 1] = method; hooked[method] = fn
+        end
+        out.worldMapHook = tostring(Compat.HookWorldMap(function(...)
+            fired = fired + 1 + select("#", ...)
+        end)) .. ":" .. table.concat(hooked, ",")
+        fired = 0
+        -- The callback is told nothing, whatever the map passes its own method.
+        hooked.OnMapChanged(_G.WorldMapFrame, 1456)
+        hooked.OnShow(_G.WorldMapFrame)
+        out.worldMapHookFires = fired
+
+        _G.WorldMapFrame, _G.hooksecurefunc = mapWas, hookWas
+    end
+
     return out
 
 """
@@ -3346,6 +3443,26 @@ QUEST_HELP_EXPECTED = {
     "markDismissTwice": 0,
     "markAt": "nil|nil|1456|Here",
     "markAtSurvivesEvents": 1,
+    # start,turnin, then an unknown role and no quest.
+    "canMarkFresh": "1,1,0,0",
+    "canMarkIgnoresPreview": "1,1",
+    "canMarkTaken": "0,1",
+    "markRefusesTaken": 1,
+    "markTurnInWhileTaken": 1,
+    "canMarkDone": "0,0",
+    "markRefusesDone": 1,
+    # canvas as width|height|scale, then the map id, then whether anything was hooked.
+    "worldMapAbsent": "nil,nil,false",
+    "worldMapBare": "nil,nil,false",
+    "worldMapCanvas": "1002|668|0.5,1456",
+    "worldMapCanvasNoScale": "1002|668|1",
+    "worldMapCanvasScaleMissing": "1002|668|1",
+    "worldMapCanvasUnsized": "nil",
+    "worldMapRaises": "nil,nil",
+    "worldMapIDNotNumber": "nil",
+    "worldMapHookScriptOnly": "true:OnShow",
+    "worldMapHook": "true:OnMapChanged,OnShow",
+    "worldMapHookFires": 2,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the

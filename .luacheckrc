@@ -85,7 +85,7 @@ globals = {
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
     "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_QuestHelp", "AGC_Probe", "AGC_ProbeEvents",
-    "AGC_ProbeWaypoint",
+    "AGC_ProbeWaypoint", "AGC_Waypoint",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
@@ -148,6 +148,8 @@ read_globals = {
     -- tests for them.
     "GetNumQuestLogEntries", "GetQuestLogTitle",
     "WorldMapFrame", "OpenWorldMap", "ShowUIPanel",
+    -- Compat.HookWorldMap, to be told after the fact that the world map changed.
+    "hooksecurefunc",
 
     -- Project constants. Only Compat.lua and Probe.lua should read these
     -- directly; everything else asks Compat. Declared because those two do.

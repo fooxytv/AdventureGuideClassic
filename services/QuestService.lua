@@ -461,13 +461,30 @@ local function PlaceMark(questID, role, mapID, x, y, title)
 end
 
 --[[
+	Whether that end of a quest is still worth marking: where it starts until the quest
+	is taken, where it is handed in until it is done.
+
+	The other side of ReconcileMark, further down, and asked of the game in the same
+	way rather than through GetState. A mark that would be cleared again the next time
+	the quest log stirs is not one to offer, and a previewed state must not offer it.
+]]
+function QuestService.CanMark(quest, role)
+	if not quest or not quest.id then return false end
+	if IsCompleted(quest.id) then return false end
+	if role == "start" then return not IsOnQuest(quest.id) end
+	return role == "turnin"
+end
+
+--[[
 	Marks where a quest starts (`role` "start") or is handed in ("turnin"), replacing
 	any mark there was, and returns the new mark.
 
-	nil, with the old mark left exactly as it was, when that place has no point or is on
-	a map this client does not know: there is nothing to pin.
+	nil, with the old mark left exactly as it was, when that place has no point, is on
+	a map this client does not know, or is an end of the quest already behind the
+	player (see CanMark): there is nothing to pin.
 ]]
 function QuestService.SetMark(quest, role)
+	if not QuestService.CanMark(quest, role) then return nil end
 	local place
 	if role == "start" then
 		place = QuestService.GetStart(quest)
