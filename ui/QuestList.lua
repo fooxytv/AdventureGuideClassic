@@ -187,29 +187,74 @@ local function RowHeight(quest)
 end
 
 --[[
-Opens the world map at a zone. Not through OpenWorldMap, even though it exists
-everywhere. It is a one-line wrapper for WorldMapFrame:HandleUserActionOpenSelf, which
-Era's world map does not have, so on Era the call got past the guard and then raised
-inside Blizzard's own file.
+Marking a place on the map: what a pin says it will do, and what it does.
 
-SetMapID comes from MapCanvasMixin and is there on every client this addon supports,
-so it is the one asked first, with OpenWorldMap kept only as a fallback.
+QuestService holds the one mark and ui/MapMarker.lua draws it and opens the map; a pin
+only asks. Its tooltip says beforehand what the click will do, because on a client with
+its own waypoint the click replaces whichever waypoint the player had set.
+
+A pin whose place is the one marked is drawn lit, and clicking it again takes the mark
+away instead.
 ]]
-local function OpenMapAt(mapID)
-	if not mapID then return end
-	local frame = WorldMapFrame
-	if frame and type(frame.SetMapID) == "function" then
-		if not frame:IsShown() then
-			if type(ShowUIPanel) == "function" then
-				ShowUIPanel(frame)
-			else
-				frame:Show()
-			end
-		end
-		if pcall(frame.SetMapID, frame, mapID) then return end
+local MARK_AND_WAYPOINT = "Mark on the map and set a waypoint."
+local MARK_REPLACES = "This replaces your own waypoint."
+local MARK_ONLY = "Mark on the map."
+local MARK_REMOVE = "Remove the mark."
+
+local function MarkWording(mapID)
+	local plan = Compat.PlanWaypoint(mapID)
+	if plan == "native" then return MARK_AND_WAYPOINT, MARK_REPLACES end
+	if plan == "marker" then return MARK_ONLY end
+	return nil
+end
+
+local function PinIsOn(pin)
+	local mark = QuestService.GetMark()
+	return mark ~= nil and mark.questID ~= nil and pin.quest ~= nil
+		and mark.questID == pin.quest.id and mark.role == pin.role
+end
+
+local function ShowPinTooltip(pin)
+	local first, second
+	if PinIsOn(pin) then
+		first = MARK_REMOVE
+	else
+		first, second = MarkWording(pin.mapID)
 	end
-	if type(OpenWorldMap) == "function" then
-		pcall(OpenWorldMap, mapID)
+	GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+	GameTooltip:SetText(first or ("Open the map at " .. (pin.zoneName or "this place")), 1, 1, 1)
+	if second then GameTooltip:AddLine(second, 1, 0.82, 0) end
+	GameTooltip:Show()
+end
+
+-- Lit or not, and the tooltip reworded if the cursor is on it: the click that sets a
+-- mark leaves the cursor on a pin that now does the opposite.
+local function UpdatePin(pin)
+	pin.on:SetShown(PinIsOn(pin))
+	if GameTooltip:IsOwned(pin) then ShowPinTooltip(pin) end
+end
+
+local function ClickPin(pin)
+	if PinIsOn(pin) then
+		QuestService.ClearMark()
+		return
+	end
+	-- nil where there is nothing to mark, and then the map simply opens at the zone.
+	local mark = pin.quest and QuestService.SetMark(pin.quest, pin.role)
+	components.MapMarker.OpenMap((mark and mark.mapID) or pin.mapID)
+end
+
+local function UpdateRowPins(row)
+	if not (row.detail and row.detail:IsShown()) then return end
+	for _, line in ipairs(row.detail.lines) do
+		UpdatePin(line.pin)
+	end
+end
+
+-- The mark changed, here or anywhere else. Registered once for the list, not per row.
+local function OnMarkChanged()
+	if scrollbox and type(scrollbox.ForEachFrame) == "function" then
+		scrollbox:ForEachFrame(UpdateRowPins)
 	end
 end
 
@@ -332,17 +377,27 @@ local function BuildRow(row)
 	--[[
 	Clicking the zone opens the world map there, which is the question the line exists
 	to answer: where do I go to pick this up. Only where the zone resolved to a map id,
-	so the name never looks clickable when nothing would happen. See OpenMapAt.
+	so the name never looks clickable when nothing would happen.
+
+	Where the giver's own spot is known and the quest is still to be picked up, the
+	click marks it as well, as the Start pin of the open row does, and the tooltip says
+	so first. Otherwise SetMark answers nil and the map opens at the zone.
 	]]
 	row.zone:SetScript("OnClick", function(self)
-		OpenMapAt(self.mapID)
+		local mark = self.quest and QuestService.SetMark(self.quest, "start")
+		components.MapMarker.OpenMap((mark and mark.mapID) or self.mapID)
 	end)
 	row.zone:SetScript("OnEnter", function(self)
 		HighlightRow(self)
 		if not self.mapID then return end
 		row.zoneText:SetTextColor(unpack(GOLD))
+		local first, second
+		if self.hasPoint and QuestService.CanMark(self.quest, "start") then
+			first, second = MarkWording(self.mapID)
+		end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText("Open the map at " .. (self.zoneName or ""), 1, 1, 1)
+		GameTooltip:SetText(first or ("Open the map at " .. (self.zoneName or "")), 1, 1, 1)
+		if second then GameTooltip:AddLine(second, 1, 0.82, 0) end
 		GameTooltip:Show()
 	end)
 	row.zone:SetScript("OnLeave", function(self)
@@ -418,8 +473,7 @@ One line of the open row: what it is ("Start"), the text, and a pin at the right
 a place that can be shown on the map. Made the first time a row needs that many and kept
 with the row afterwards, like the rewards.
 
-For now the pin opens the world map at the place's zone, which is what clicking the zone
-name does.
+The pin marks the place on the world map and opens the map there; see ClickPin.
 ]]
 local function DetailLine(row, index)
 	local detail = row.detail
@@ -446,15 +500,18 @@ local function DetailLine(row, index)
 	line.pin.icon:SetTexture("Interface/Icons/INV_Misc_Map_01")
 	line.pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	line.pin:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
-	line.pin:SetScript("OnClick", function(self)
-		OpenMapAt(self.mapID)
-	end)
+	-- Shown while this pin's place is the one marked.
+	line.pin.on = line.pin:CreateTexture(nil, "OVERLAY")
+	line.pin.on:SetPoint("TOPLEFT", -3, 3)
+	line.pin.on:SetPoint("BOTTOMRIGHT", 3, -3)
+	line.pin.on:SetTexture("Interface/Buttons/CheckButtonHilight")
+	line.pin.on:SetBlendMode("ADD")
+	line.pin.on:Hide()
+	line.pin:SetScript("OnClick", ClickPin)
 	-- The pin's parent is the detail, not the row, so the row is named outright.
 	line.pin:SetScript("OnEnter", function(self)
 		HighlightRow(row)
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText("Open the map at " .. (self.zoneName or "this place"), 1, 1, 1)
-		GameTooltip:Show()
+		ShowPinTooltip(self)
 	end)
 	line.pin:SetScript("OnLeave", function()
 		GameTooltip_Hide()
@@ -508,9 +565,14 @@ local function FillDetail(row, quest)
 			drawn.pin.mapID = line.mapID
 			drawn.pin.zoneName = line.zone
 			drawn.pin.role = line.role
+			drawn.pin.quest = quest
 			drawn.pin:ClearAllPoints()
 			drawn.pin:SetPoint("TOPRIGHT", detail, "TOPRIGHT", 0, -y)
-			drawn.pin:SetShown(line.role ~= nil)
+			-- Only an end of the quest still ahead of the player: where it starts
+			-- until it is taken, where it is handed in until it is done. The line
+			-- keeps its text either way.
+			drawn.pin:SetShown(line.role ~= nil and QuestService.CanMark(quest, line.role))
+			UpdatePin(drawn.pin)
 		end
 		y = y + heights[index]
 	end
@@ -735,6 +797,8 @@ local function InitRow(row, quest)
 		-- one that does not. See Compat.IsMapUsable.
 		row.zone.mapID = not start.inside and start.mapID or nil
 		row.zone.zoneName = start.zone
+		row.zone.quest = quest
+		row.zone.hasPoint = (start.x and start.y) and true or false
 		row.zone:EnableMouse(row.zone.mapID ~= nil)
 		--[[
 		Only a giver we have a model for is worth hovering. Without one the name still
@@ -783,6 +847,7 @@ end
 
 function component.Init(components_)
 	components = components_
+	QuestService.RegisterMarkListener(OnMarkChanged)
 
 	local quests = CreateFrame("Frame", nil, EncounterJournal.encounter)
 	component.frame = quests
@@ -1093,4 +1158,33 @@ _G.AGC_QuestHelp = function(questID)
 			entry.all and "required" or "any one of",
 			tostring(entry.name), entry.id, entry.done and "done" or "not done"))
 	end
+end
+
+--[[
+	Marks a point on a map the way a pin does, without needing a quest that starts
+	there: the same mark, the same marker, and the game's waypoint where a pin would
+	set one. x and y are 0..1 across and down the map. No arguments takes the mark away.
+
+	  /run AGC_Waypoint(1453, 0.5, 0.5)   the middle of Stormwind
+	  /run AGC_Waypoint()                 clear it
+]]
+_G.AGC_Waypoint = function(mapID, x, y)
+	if mapID == nil then
+		print("|cff00ff00[AGC]|r " .. (QuestService.ClearMark() and "Mark removed" or "There was no mark to remove"))
+		return
+	end
+	local mark = QuestService.SetMarkAt(mapID, x, y, "AGC_Waypoint")
+	if not mark then
+		local why = "x and y must be numbers from 0 to 1"
+		if type(x) == "number" and type(y) == "number" then
+			why = "this client does not know map " .. tostring(mapID)
+		end
+		print("|cffff9900[AGC]|r AGC_Waypoint(mapID, x, y): not marked, " .. why)
+		return
+	end
+	local opened = components and components.MapMarker.OpenMap(mark.mapID)
+	print(("|cff00ff00[AGC]|r Marked map %d at %.3f, %.3f: %s%s"):format(
+		mark.mapID, mark.x, mark.y,
+		mark.waypoint == "native" and "our marker and the game's waypoint" or "our marker only",
+		opened and "" or "; the map could not be opened"))
 end
