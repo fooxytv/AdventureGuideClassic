@@ -274,6 +274,112 @@ function QuestService.GetPrerequisites(quest)
 	return result
 end
 
+--[[
+	Whether opening a quest's row would show anything the closed row does not: an
+	objective, a hand-in, a point or "inside the dungeon" for the start, or something
+	to do first.
+
+	A giver and a zone alone are not a detail, because the closed row already says
+	both. The start and the prerequisites are asked the way they are drawn, so a row
+	never offers to open on a point that belongs to the other faction's giver.
+]]
+function QuestService.HasDetails(quest)
+	if not quest then return false end
+	if quest.objective then return true end
+	if QuestService.GetTurnIn(quest) then return true end
+	local start = QuestService.GetStart(quest)
+	if start and (start.inside or (start.x and start.y)) then return true end
+	return #QuestService.GetPrerequisites(quest) > 0
+end
+
+--[[
+	A place in words: "Scout Riell, Westfall 56.7, 47.4".
+
+	Inside the dungeon is said in those words and nothing else. The source names a
+	sub-area there ("Blackrock Depths Shadowforge City") and records no real point,
+	and neither helps someone who is already through the door. An item has no place
+	at all, so it is named as what it is.
+
+	Coordinates are shown whenever they are known, including on a client that cannot
+	open the map they are on: the numbers are still worth reading.
+]]
+local function PlaceText(place)
+	if place.kind == "item" then return place.name .. " (item)" end
+	if place.inside then return place.name .. ", inside the dungeon" end
+	local text = place.name
+	if place.zone then text = text .. ", " .. place.zone end
+	if place.x and place.y then
+		local point = ("%.1f, %.1f"):format(place.x * 100, place.y * 100)
+		text = text .. (place.zone and " " or ", ") .. point
+	end
+	return text
+end
+
+-- A line can be pinned only where there is both a map to open and a point on it.
+local function PlaceLine(kind, label, role, place)
+	local pinned = place.mapID and place.x and place.y
+	return {
+		kind = kind,
+		label = label,
+		text = PlaceText(place),
+		role = pinned and role or nil,
+		mapID = pinned and place.mapID or nil,
+		zone = place.zone,
+	}
+end
+
+--[[
+	What an open row draws, top to bottom, as data so it can be checked without the
+	game. Empty when HasDetails is false.
+
+	  { kind = "objective", text }
+	  { kind = "start",    label = "Start",   text, role = "start"  | nil, mapID, zone }
+	  { kind = "turnin",   label = "Hand in", text, role = "turnin" | nil, mapID, zone }
+	  { kind = "requires", label = "First",   text, done }
+
+	`role` is set where the place can be pinned, and `mapID` with it. Quests of which
+	any one will do share a single line, joined with "or" and done when one of them
+	is; a quest that must be done whatever else is has a line to itself.
+]]
+function QuestService.GetDetailLines(quest)
+	local lines = { }
+	if not QuestService.HasDetails(quest) then return lines end
+
+	if quest.objective then
+		table.insert(lines, { kind = "objective", text = quest.objective })
+	end
+
+	local start = QuestService.GetStart(quest)
+	if start then
+		table.insert(lines, PlaceLine("start", "Start", "start", start))
+	end
+
+	local turnIn = QuestService.GetTurnIn(quest)
+	if turnIn then
+		table.insert(lines, PlaceLine("turnin", "Hand in", "turnin", turnIn))
+	end
+
+	local anyOne, anyDone = { }, false
+	local prerequisites = QuestService.GetPrerequisites(quest)
+	for _, entry in ipairs(prerequisites) do
+		if not entry.all then
+			table.insert(anyOne, entry.name)
+			anyDone = anyDone or entry.done
+		end
+	end
+	if #anyOne > 0 then
+		table.insert(lines, { kind = "requires", label = "First",
+			text = table.concat(anyOne, " or "), done = anyDone })
+	end
+	for _, entry in ipairs(prerequisites) do
+		if entry.all then
+			table.insert(lines, { kind = "requires", label = "First", text = entry.name, done = entry.done })
+		end
+	end
+
+	return lines
+end
+
 function QuestService.HasQuests(instanceName)
 	if not instanceName then return false end
 	local quests = byInstance[instanceName]

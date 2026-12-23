@@ -86,13 +86,135 @@ local ZONE_MIN = 70
 -- measured while still narrowed by the previous quest would ratchet smaller on reuse.
 local MEASURE_W = 600
 
+--[[
+The open row. One quest at a time, remembered by its id rather than by its row: rows are
+recycled as the list scrolls, so a row cannot be what is open, only a quest can.
+]]
+local expandedQuestID
+
+local GREEN = { 0.25, 0.85, 0.3 }
+local CHEVRON = 14
+-- How far the level number moves left to leave the plus sign its own space. It moves on
+-- every row, with or without a plus sign, so the numbers stay in one column.
+local CHEVRON_ROOM = 18
+local PLUS = "Interface\\Buttons\\UI-PlusButton-Up"
+local MINUS = "Interface\\Buttons\\UI-MinusButton-Up"
+
+-- The detail lines up under the title, not under the state icon.
+local DETAIL_INDENT = PAD_X + ICON + 6
+-- Space above the hairline, and between it and the first line beneath.
+local DETAIL_LEAD = 5
+local DETAIL_GAP = 5
+local OBJECTIVE_GAP = 4
+local LABEL_W = 48
+local PIN = 14
+-- The scroll box is 360 wide once the panel is laid out; used only if a height is asked
+-- for before that has happened.
+local FALLBACK_ROW_W = 360
+
+local function DetailWidth()
+	local width = scrollbox and scrollbox:GetWidth() or 0
+	if not width or width <= 0 then width = FALLBACK_ROW_W end
+	return width - DETAIL_INDENT - PAD_X
+end
+
+--[[
+How tall a piece of text is once wrapped to a width.
+
+Asked of one string the component owns rather than of a row's own, because the height is
+needed before there is a row: the scroll box asks how tall every quest is in order to lay
+the list out, and only then hands out frames. Drawn at no opacity rather than hidden, so
+there is no question of whether a hidden string still measures.
+]]
+local measure
+
+local function MeasureText(text, width)
+	if not measure then
+		if not component.frame then return SOURCE_H end
+		measure = component.frame:CreateFontString(nil, "BACKGROUND", "GameFontHighlightSmall")
+		measure:SetPoint("TOPLEFT")
+		measure:SetJustifyH("LEFT")
+		measure:SetWordWrap(true)
+		measure:SetAlpha(0)
+	end
+	measure:SetWidth(width)
+	measure:SetText(text or "")
+	local height = measure:GetStringHeight()
+	if not height or height <= 0 then return SOURCE_H end
+	return math.ceil(height)
+end
+
+--[[
+The open row's detail, measured: its whole height, the lines QuestService says to draw,
+and how tall each is. RowHeight and the row itself both ask here, so the space the list
+leaves and the space the detail fills cannot disagree.
+
+Every line may wrap. A hand-in with a long name in a long zone, or three quests of which
+any one will do, is wider than the row, and cutting it short loses the very thing the
+row was opened for.
+]]
+local function LayoutDetail(quest)
+	local width = DetailWidth()
+	local textWidth = width - LABEL_W - PIN - 4
+	local lines = QuestService.GetDetailLines(quest)
+	local heights = { }
+	local height = DETAIL_LEAD + 1 + DETAIL_GAP
+	for index, line in ipairs(lines) do
+		if line.kind == "objective" then
+			heights[index] = MeasureText(line.text, width) + OBJECTIVE_GAP
+		else
+			heights[index] = math.max(SOURCE_H, MeasureText(line.text, textWidth) + 2)
+		end
+		height = height + heights[index]
+	end
+	return height, lines, heights, width, textWidth
+end
+
+local function IsOpen(quest)
+	return quest.id ~= nil and quest.id == expandedQuestID and QuestService.HasDetails(quest)
+end
+
 local function RowHeight(quest)
 	local rewards = quest.rewards and #quest.rewards or 0
-	return PAD_Y + TITLE_H
+	local height = PAD_Y + TITLE_H
 		+ (quest.startedBy and SOURCE_H or 0)
 		+ rewards * REWARD_H
 		+ PAD_Y
+	if IsOpen(quest) then
+		height = height + (LayoutDetail(quest))
+	end
+	return height
 end
+
+--[[
+Opens the world map at a zone. Not through OpenWorldMap, even though it exists
+everywhere. It is a one-line wrapper for WorldMapFrame:HandleUserActionOpenSelf, which
+Era's world map does not have, so on Era the call got past the guard and then raised
+inside Blizzard's own file.
+
+SetMapID comes from MapCanvasMixin and is there on every client this addon supports,
+so it is the one asked first, with OpenWorldMap kept only as a fallback.
+]]
+local function OpenMapAt(mapID)
+	if not mapID then return end
+	local frame = WorldMapFrame
+	if frame and type(frame.SetMapID) == "function" then
+		if not frame:IsShown() then
+			if type(ShowUIPanel) == "function" then
+				ShowUIPanel(frame)
+			else
+				frame:Show()
+			end
+		end
+		if pcall(frame.SetMapID, frame, mapID) then return end
+	end
+	if type(OpenWorldMap) == "function" then
+		pcall(OpenWorldMap, mapID)
+	end
+end
+
+-- Set further down, once the list can be rebuilt; a row's title calls it when clicked.
+local ToggleQuest
 
 --[[
 Quests are separated by a hairline rather than boxed.
@@ -144,7 +266,7 @@ local function BuildRow(row)
 
 	row.level = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 	row.level:SetJustifyH("RIGHT")
-	row.level:SetPoint("TOPRIGHT", -PAD_X, -PAD_Y)
+	row.level:SetPoint("TOPRIGHT", -(PAD_X + CHEVRON_ROOM), -PAD_Y)
 
 	row.title = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	row.title:SetJustifyH("LEFT")
@@ -152,6 +274,31 @@ local function BuildRow(row)
 	row.title:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, 1)
 	row.title:SetPoint("RIGHT", row.level, "LEFT", -6, 0)
 	row.title:SetTextColor(unpack(GOLD))
+
+	--[[
+	The title line is what opens the row: a button laid over the icon, the title and the
+	level, with a plus or minus sign at its right end. Shown only for a quest that has
+	something to open, so a title that does nothing never takes a click.
+
+	It reaches a little below the title, into the top of the giver's line. The giver and
+	the zone are lifted above it further down so that strip stays theirs.
+	]]
+	row.toggle = CreateFrame("Button", nil, row)
+	row.toggle:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+	row.toggle:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+	row.toggle:SetHeight(PAD_Y + TITLE_H + 2)
+	row.toggle:RegisterForClicks("LeftButtonUp")
+	row.toggle:SetScript("OnClick", function(self)
+		if ToggleQuest then ToggleQuest(self.questID) end
+	end)
+	row.toggle:SetScript("OnEnter", HighlightRow)
+	row.toggle:SetScript("OnLeave", UnhighlightRow)
+	row.toggle:Hide()
+
+	row.chevron = row.toggle:CreateTexture(nil, "ARTWORK")
+	row.chevron:SetSize(CHEVRON, CHEVRON)
+	row.chevron:SetPoint("TOPRIGHT", -PAD_X, -PAD_Y)
+	row.chevron:SetTexture(PLUS)
 
 	--[[
 	The quest giver is its own small button rather than a hyperlink inside a sentence.
@@ -181,34 +328,16 @@ local function BuildRow(row)
 	row.zoneText:SetWordWrap(false)
 	row.zone:SetFontString(row.zoneText)
 
+	row.giver:SetFrameLevel(row.toggle:GetFrameLevel() + 1)
+	row.zone:SetFrameLevel(row.toggle:GetFrameLevel() + 1)
+
 	--[[
 	Clicking the zone opens the world map there, which is the question the line exists
 	to answer: where do I go to pick this up. Only where the zone resolved to a map id,
-	so the name never looks clickable when nothing would happen.
-
-	Not through OpenWorldMap, even though it exists everywhere. It is a one-line wrapper
-	for WorldMapFrame:HandleUserActionOpenSelf, which Era's world map does not have, so
-	on Era the call got past the guard and then raised inside Blizzard's own file.
-
-	SetMapID comes from MapCanvasMixin and is there on every client this addon supports,
-	so it is the one asked first, with OpenWorldMap kept only as a fallback.
+	so the name never looks clickable when nothing would happen. See OpenMapAt.
 	]]
 	row.zone:SetScript("OnClick", function(self)
-		if not self.mapID then return end
-		local frame = WorldMapFrame
-		if frame and type(frame.SetMapID) == "function" then
-			if not frame:IsShown() then
-				if type(ShowUIPanel) == "function" then
-					ShowUIPanel(frame)
-				else
-					frame:Show()
-				end
-			end
-			if pcall(frame.SetMapID, frame, self.mapID) then return end
-		end
-		if type(OpenWorldMap) == "function" then
-			pcall(OpenWorldMap, self.mapID)
-		end
+		OpenMapAt(self.mapID)
 	end)
 	row.zone:SetScript("OnEnter", function(self)
 		HighlightRow(self)
@@ -253,7 +382,149 @@ local function BuildRow(row)
 	end)
 
 	row.rewards = { }
+
+	--[[
+	What an open row adds, in the space RowHeight leaves at the bottom of the row: a
+	hairline, the objective, then a line each for the start, the hand-in and whatever
+	has to be done first.
+
+	Anchored to the bottom of the row rather than under the last reward. The row is
+	exactly as much taller as the detail is high, so the two come to the same place, and
+	the detail does not have to know whether a giver line or any rewards sit above it.
+
+	It takes no mouse input itself, so hovering it still lifts the row.
+	]]
+	row.detail = CreateFrame("Frame", nil, row)
+	row.detail:SetPoint("BOTTOMLEFT", DETAIL_INDENT, PAD_Y)
+	row.detail:SetPoint("BOTTOMRIGHT", -PAD_X, PAD_Y)
+	row.detail:SetHeight(1)
+	row.detail:Hide()
+
+	row.detail.hairline = row.detail:CreateTexture(nil, "ARTWORK")
+	row.detail.hairline:SetHeight(1)
+	row.detail.hairline:SetPoint("TOPLEFT", 0, -DETAIL_LEAD)
+	row.detail.hairline:SetPoint("TOPRIGHT", 0, -DETAIL_LEAD)
+	row.detail.hairline:SetColorTexture(1, 0.92, 0.75, 0.1)
+
+	row.detail.objective = row.detail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.detail.objective:SetJustifyH("LEFT")
+	row.detail.objective:SetJustifyV("TOP")
+	row.detail.objective:SetWordWrap(true)
+
+	row.detail.lines = { }
 	row.initialized = true
+end
+
+--[[
+One line of the open row: what it is ("Start"), the text, and a pin at the right end for
+a place that can be shown on the map. Made the first time a row needs that many and kept
+with the row afterwards, like the rewards.
+
+For now the pin opens the world map at the place's zone, which is what clicking the zone
+name does.
+]]
+local function DetailLine(row, index)
+	local detail = row.detail
+	local line = detail.lines[index]
+	if line then return line end
+
+	line = { }
+	line.label = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	line.label:SetJustifyH("LEFT")
+	line.label:SetWordWrap(false)
+	line.label:SetWidth(LABEL_W)
+	line.label:SetTextColor(unpack(SUBTLE))
+
+	line.text = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	line.text:SetJustifyH("LEFT")
+	line.text:SetJustifyV("TOP")
+	line.text:SetWordWrap(true)
+
+	line.pin = CreateFrame("Button", nil, detail)
+	line.pin:SetSize(PIN, PIN)
+	line.pin:RegisterForClicks("LeftButtonUp")
+	line.pin.icon = line.pin:CreateTexture(nil, "ARTWORK")
+	line.pin.icon:SetAllPoints()
+	line.pin.icon:SetTexture("Interface/Icons/INV_Misc_Map_01")
+	line.pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	line.pin:SetHighlightTexture("Interface/Buttons/ButtonHilight-Square", "ADD")
+	line.pin:SetScript("OnClick", function(self)
+		OpenMapAt(self.mapID)
+	end)
+	-- The pin's parent is the detail, not the row, so the row is named outright.
+	line.pin:SetScript("OnEnter", function(self)
+		HighlightRow(row)
+		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+		GameTooltip:SetText("Open the map at " .. (self.zoneName or "this place"), 1, 1, 1)
+		GameTooltip:Show()
+	end)
+	line.pin:SetScript("OnLeave", function()
+		GameTooltip_Hide()
+		UnhighlightRow(row)
+	end)
+	line.pin:Hide()
+
+	detail.lines[index] = line
+	return line
+end
+
+--[[
+Draws the open row's detail from what QuestService says it holds.
+
+Rows are recycled, so everything a previous quest left here is either rewritten or
+hidden: the objective when this quest has none, and every pooled line past the ones this
+quest uses. Only the surplus is hidden, for the reason SetRewards gives -- hiding a pin
+under the cursor and showing it again would put it through leave and enter on every
+refresh.
+]]
+local function FillDetail(row, quest)
+	local detail = row.detail
+	local height, lines, heights, width, textWidth = LayoutDetail(quest)
+	detail:SetHeight(height)
+
+	local y = DETAIL_LEAD + 1 + DETAIL_GAP
+	local used = 0
+	local hasObjective = false
+	for index, line in ipairs(lines) do
+		if line.kind == "objective" then
+			hasObjective = true
+			detail.objective:SetWidth(width)
+			detail.objective:SetText(line.text)
+			detail.objective:ClearAllPoints()
+			detail.objective:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, -y)
+		else
+			used = used + 1
+			local drawn = DetailLine(row, used)
+			drawn.label:SetText(line.label or "")
+			drawn.label:ClearAllPoints()
+			drawn.label:SetPoint("TOPLEFT", detail, "TOPLEFT", 0, -y)
+			drawn.label:Show()
+
+			drawn.text:SetWidth(textWidth)
+			drawn.text:SetText(line.text or "")
+			drawn.text:SetTextColor(unpack(line.done and GREEN or WHITE))
+			drawn.text:ClearAllPoints()
+			drawn.text:SetPoint("TOPLEFT", detail, "TOPLEFT", LABEL_W, -y)
+			drawn.text:Show()
+
+			drawn.pin.mapID = line.mapID
+			drawn.pin.zoneName = line.zone
+			drawn.pin.role = line.role
+			drawn.pin:ClearAllPoints()
+			drawn.pin:SetPoint("TOPRIGHT", detail, "TOPRIGHT", 0, -y)
+			drawn.pin:SetShown(line.role ~= nil)
+		end
+		y = y + heights[index]
+	end
+	detail.objective:SetShown(hasObjective)
+
+	for index = used + 1, #detail.lines do
+		local surplus = detail.lines[index]
+		surplus.label:Hide()
+		surplus.text:Hide()
+		surplus.pin:Hide()
+	end
+	detail:Show()
 end
 
 --[[
@@ -412,7 +683,7 @@ local function SetRewards(row, rewards, anchor)
 	end
 end
 
-local function Initializer(row, quest)
+local function InitRow(row, quest)
 	if not row.initialized then
 		BuildRow(row)
 	end
@@ -434,35 +705,45 @@ local function Initializer(row, quest)
 	row.level:SetText(quest.level and tostring(quest.level) or "")
 	row.level:SetAlpha(1)
 
-	local hasGiver = quest.startedBy ~= nil
+	--[[
+	The giver this player is sent to, which is not always the first the data names: a
+	quest given on both sides lists one faction's giver first, and QuestService picks.
+
+	A giver inside the dungeon is said to be just that. The source's name for where it
+	stands is a sub-area of the instance, which reads as a place to travel to, and
+	there is no outdoor map to open for it.
+	]]
+	local start = QuestService.GetStart(quest)
+	local hasGiver = start ~= nil
+	local zoneName = hasGiver and (start.inside and "inside the dungeon" or start.zone) or nil
 	row.giver:SetShown(hasGiver)
-	row.zone:SetShown(hasGiver and quest.startZone ~= nil)
+	row.zone:SetShown(zoneName ~= nil)
 	if hasGiver then
 		-- Widened before measuring so each string reports its natural width and not the
 		-- cap left behind by whichever quest last used this recycled row.
 		row.giver:SetWidth(MEASURE_W)
 		row.zone:SetWidth(MEASURE_W)
-		row.giverText:SetText(quest.startedBy)
+		row.giverText:SetText(start.name)
 		-- White for a giver there is a model for, which brightens to gold on hover;
 		-- subdued for one there is not, so the difference still reads before hovering.
-		row.giverIsPreviewable = quest.startedByDisplay and true or false
-		row.giverText:SetTextColor(unpack(quest.startedByDisplay and WHITE or SUBTLE))
+		row.giverIsPreviewable = start.display and true or false
+		row.giverText:SetTextColor(unpack(start.display and WHITE or SUBTLE))
 		row.giver:SetAlpha(dim)
-		row.zoneText:SetText(quest.startZone and (" \226\128\162 " .. quest.startZone) or "")
+		row.zoneText:SetText(zoneName and (" \226\128\162 " .. zoneName) or "")
 		row.zoneText:SetTextColor(unpack(SUBTLE))
 		row.zone:SetAlpha(dim)
 		FitSourceLine(row)
-		-- Not every start zone resolves on every client; see Compat.IsMapUsable.
-		row.zone.mapID = Compat.IsMapUsable(quest.startZoneMap) and quest.startZoneMap or nil
-		row.zone.zoneName = quest.startZone
+		-- Not every start zone resolves on every client; GetStart drops the map id of
+		-- one that does not. See Compat.IsMapUsable.
+		row.zone.mapID = not start.inside and start.mapID or nil
+		row.zone.zoneName = start.zone
 		row.zone:EnableMouse(row.zone.mapID ~= nil)
 		--[[
 		Only a giver we have a model for is worth hovering. Without one the name still
 		shows, in the plain colour, so the row never offers a link that does nothing.
 		]]
-		row.giver.npc = quest.startedByDisplay
-			and { name = quest.startedBy, display = quest.startedByDisplay,
-				zone = quest.startZone }
+		row.giver.npc = start.display
+			and { name = start.name, display = start.display, zone = zoneName }
 			or nil
 		row.giver:EnableMouse(row.giver.npc ~= nil)
 	end
@@ -473,6 +754,20 @@ local function Initializer(row, quest)
 		reward:SetAlpha(dim)
 	end
 
+	--[[
+	Asked of the quest every time, never left over from the last one: this row was
+	some other quest's a moment ago. The plus sign shows only where opening would show
+	something, and the detail only on the one quest that is open.
+	]]
+	local open = IsOpen(quest)
+	row.toggle.questID = quest.id
+	row.toggle:SetShown(quest.id ~= nil and QuestService.HasDetails(quest))
+	row.chevron:SetTexture(open and MINUS or PLUS)
+	if open then
+		FillDetail(row, quest)
+	else
+		row.detail:Hide()
+	end
 end
 
 function component.Init(components_)
@@ -581,7 +876,7 @@ function component.Init(components_)
 	scrollbar:SetPoint("BOTTOMLEFT", scrollbox, "BOTTOMRIGHT", 6, 0)
 
 	local view = CreateScrollBoxListLinearView()
-	view:SetElementInitializer("Frame", Initializer)
+	view:SetElementInitializer("Frame", InitRow)
 	view:SetElementExtentCalculator(function(_, quest) return RowHeight(quest) end)
 	view:SetPadding(2, 2, 0, 0, 4)
 	ScrollUtil.InitScrollBoxWithScrollBar(scrollbox, scrollbar, view)
@@ -629,20 +924,49 @@ function component.Init(components_)
 	quests:Hide()
 end
 
-function component.Show(instance)
-	currentInstance = instance
-	EncounterJournal.encounter.info.encounterTitle:SetText("")
+--[[
+Hands the scroll box the current instance's quests, and returns how many there are.
 
-	local quests = QuestService.GetQuests(instance and instance.name)
+A fresh data provider is how the list is told a row's height changed: the view asks
+RowHeight again for every quest and lays them out afresh. Opening or closing a row keeps
+the scroll position while it does, where the client's scroll box can; showing an
+instance starts from the top, as it always has.
+]]
+local function SetList(retainScroll)
+	local quests = QuestService.GetQuests(currentInstance and currentInstance.name)
 	local dataProvider = CreateDataProvider()
 	for _, quest in ipairs(quests) do
 		dataProvider:Insert(quest)
 	end
-	scrollbox:SetDataProvider(dataProvider)
+	local retain = retainScroll and ScrollBoxConstants and ScrollBoxConstants.RetainScrollPosition
+	scrollbox:SetDataProvider(dataProvider, retain or nil)
+	return #quests
+end
 
-	component.frame.empty:SetShown(#quests == 0)
+-- One row open at a time: opening another closes the first, and clicking the open one
+-- closes it.
+ToggleQuest = function(questID)
+	if not questID or not scrollbox then return end
+	expandedQuestID = (expandedQuestID ~= questID) and questID or nil
+	SetList(true)
+end
+
+function component.Show(instance)
+	-- A row left open belongs to the instance it was opened in.
+	if instance ~= currentInstance then expandedQuestID = nil end
+	currentInstance = instance
+	EncounterJournal.encounter.info.encounterTitle:SetText("")
+
+	local count = SetList(false)
+
+	component.frame.empty:SetShown(count == 0)
 	components.EncounterFrame.SetCurrentView(component.frame)
 end
+
+-- For other views that draw quests the same way.
+component.BuildRow = BuildRow
+component.InitRow = InitRow
+component.RowHeight = RowHeight
 
 --[[
 Quest state changes while the guide is open -- picking one up, handing it in -- and item
@@ -676,7 +1000,7 @@ local function RefreshVisibleRows()
 	if not scrollbox or type(scrollbox.ForEachFrame) ~= "function" then
 		return false
 	end
-	scrollbox:ForEachFrame(Initializer)
+	scrollbox:ForEachFrame(InitRow)
 	return true
 end
 
@@ -727,5 +1051,36 @@ _G.AGC_PreviewQuests = function(state)
 	end
 	if component.frame and component.frame:IsShown() and currentInstance then
 		component.Show(currentInstance)
+	end
+end
+
+--[[
+	Everything an open row would say about a quest, and where each thing it must follow
+	stands, without finding the quest in the list. The id is the game's quest id.
+
+	  /run AGC_QuestHelp(214)
+]]
+_G.AGC_QuestHelp = function(questID)
+	local quest, instanceName = QuestService.GetByID(questID)
+	if not quest then
+		print("|cffff9900[AGC]|r AGC_QuestHelp(questID): no dungeon quest is known with id " .. tostring(questID))
+		return
+	end
+	print(("|cff00ff00[AGC]|r %s (%d), %s"):format(tostring(quest.name), questID, tostring(instanceName)))
+
+	local lines = QuestService.GetDetailLines(quest)
+	if #lines == 0 then print("  nothing to open: no objective, place or prerequisite is recorded") end
+	for _, line in ipairs(lines) do
+		print(("  %s%s%s%s"):format(
+			line.label and (line.label .. ": ") or "",
+			tostring(line.text),
+			line.role and "  [pin]" or "",
+			line.done and "  (done)" or ""))
+	end
+
+	for _, entry in ipairs(QuestService.GetPrerequisites(quest)) do
+		print(("  first, %s: %s (%d) - %s"):format(
+			entry.all and "required" or "any one of",
+			tostring(entry.name), entry.id, entry.done and "done" or "not done"))
 	end
 end

@@ -84,7 +84,7 @@ globals = {
     "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
     "AGC_ModelDump", "AGC_ModelPoke",
-    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_QuestHelp", "AGC_Probe", "AGC_ProbeEvents",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
@@ -116,7 +116,7 @@ read_globals = {
 
     -- Mixins and helpers
     "Mixin", "CreateFromMixins", "CreateColor", "AutoScalingFontStringMixin",
-    "ScrollUtil", "CreateDataProvider", "CreateScrollBoxListLinearView",
+    "ScrollUtil", "ScrollBoxConstants", "CreateDataProvider", "CreateScrollBoxListLinearView",
     "CreateScrollBoxListGridView", "ScrollFrame_OnLoad",
     "PanelTemplates_SetTab", "PanelTemplates_TabResize",
     "PanelTemplates_Tab_OnClick",

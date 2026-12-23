@@ -2962,6 +2962,68 @@ PROBE = """
         out.questByIDForgets = QuestService.GetByID(990001) == nil and 1 or 0
     end
 
+    --[[
+        What an open quest row draws, as data: the objective, where it starts, where
+        it is handed in, what comes first. A pin is offered (`role`) only where there
+        is both a map this client can open and a point on it.
+    ]]
+    do
+        local quest = {
+            id = 990011, name = "Probe Quest", objective = "Speak with the giver.",
+            startedBy = "Giver", startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.25 },
+            endedBy = "Crate", endKind = "object", endZone = "Zone B",
+            requires = { { id = 990012, name = "One" }, { id = 990013, name = "Other" } },
+            requiresAll = { { id = 990014, name = "Both" } },
+        }
+        local function lines(q)
+            local parts = { }
+            for _, line in ipairs(QuestService.GetDetailLines(q)) do
+                parts[#parts + 1] = table.concat({ line.kind, tostring(line.label), line.text,
+                    tostring(line.role), tostring(line.done) }, "|")
+            end
+            return table.concat(parts, " ; ")
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS[990013] = true
+        out.questDetailLines = lines(quest)
+        _G.AGC_TEST_COMPLETED_QUESTS[990013] = nil
+
+        local getMapInfo = C_Map.GetMapInfo
+        C_Map.GetMapInfo = function() return nil end
+        out.questDetailNoMap = lines({ id = 990015, name = "x", startedBy = "Giver",
+            startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.2 } })
+        C_Map.GetMapInfo = getMapInfo
+
+        out.questDetailInside = lines({ id = 990016, name = "x", startedBy = "Rocknot",
+            startZone = "Depths", startZoneMap = 243, startsInside = true })
+        out.questDetailTurnInInside = lines({ id = 990018, name = "x", endedBy = "Plugger",
+            endZone = "Depths", endZoneMap = 243, endsInside = true })
+        out.questDetailItem = lines({ id = 990017, name = "x", startedBy = "A Note",
+            startKind = "item", objective = "Read it." })
+
+        -- The first giver is the Horde's and has no point; the stub's player is
+        -- Alliance, whose giver has one. Both the line and whether there is anything
+        -- to open follow the giver this player is sent to.
+        local twoSided = { id = 990019, name = "x", startedBy = "Horde Herald", startSide = "Horde",
+            startZone = "Zone A",
+            otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance",
+                startZone = "Zone B", startZoneMap = 1457, startAt = { 30, 40 } } } }
+        local factionWas = _G.UnitFactionGroup
+        out.questDetailPicked = lines(twoSided)
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.questDetailPickedHorde = lines(twoSided) .. "/" .. (QuestService.HasDetails(twoSided) and 1 or 0)
+        _G.UnitFactionGroup = factionWas
+
+        out.questHasDetails = table.concat({
+            QuestService.HasDetails(quest) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", startedBy = "Giver", startZone = "Zone A" }) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", requires = { } }) and 1 or 0,
+            QuestService.HasDetails({ id = 1, name = "x", startsInside = true, startedBy = "G" }) and 1 or 0,
+            QuestService.HasDetails(nil) and 1 or 0,
+        }, ",")
+        out.questNoDetailLines = #QuestService.GetDetailLines({ id = 1, name = "x", startedBy = "Giver" })
+            + #QuestService.GetDetailLines(nil)
+    end
+
     return out
 
 """
@@ -2998,6 +3060,20 @@ QUEST_HELP_EXPECTED = {
                                    "990013:For the Alliance:0:any,990011:Twin:0:all",
     "questPrerequisitesTwinDone": "990010:Twin:1:any,990013:For the Alliance:0:any,990011:Twin:1:all",
     "questByID": 1, "questByIDForgets": 1,
+    # kind|label|text|role|done. A role is what a pin acts on.
+    "questDetailLines": "objective|nil|Speak with the giver.|nil|nil"
+                        " ; start|Start|Giver, Zone A 75.6, 31.2|start|nil"
+                        " ; turnin|Hand in|Crate, Zone B|nil|nil"
+                        " ; requires|First|One or Other|nil|true"
+                        " ; requires|First|Both|nil|false",
+    "questDetailNoMap": "start|Start|Giver, Zone A 75.6, 31.2|nil|nil",
+    "questDetailInside": "start|Start|Rocknot, inside the dungeon|nil|nil",
+    "questDetailTurnInInside": "turnin|Hand in|Plugger, inside the dungeon|nil|nil",
+    "questDetailItem": "objective|nil|Read it.|nil|nil ; start|Start|A Note (item)|nil|nil",
+    "questDetailPicked": "start|Start|Alliance Herald, Zone B 30.0, 40.0|start|nil",
+    "questDetailPickedHorde": "/0",
+    "questHasDetails": "1,0,0,1,0",
+    "questNoDetailLines": 0,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the
