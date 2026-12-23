@@ -86,35 +86,6 @@ local ZONE_MIN = 70
 -- measured while still narrowed by the previous quest would ratchet smaller on reuse.
 local MEASURE_W = 600
 
---[[
-Whether this client's map database actually knows a map id.
-
-A start zone inside a dungeon carries the modern uiMapID of the instance -- Blackrock
-Depths is 243 -- and not every client has those. Forever does not, and `SetMapID` does
-not validate: it takes the id, and then Blizzard's own world quest data provider indexes
-`GetMapInfo(243)` on each refresh and errors. Fifty times over, from inside Blizzard's
-files, long after our `pcall` around `SetMapID` has returned.
-
-So the id has to be rejected before it is offered rather than caught afterwards, which
-is not possible once Blizzard's own refresh loop owns the error. The zone name still
-shows; it simply stops being clickable where the click would go nowhere.
-
-Asked fresh every time rather than cached. Forever is a beta and its map data is not
-all present yet, so a nil answer is a statement about this client right now and not a
-permanent fact. When the data arrives the link starts working on its own, with no
-change here -- which a cached "no" held for the session would quietly prevent. The call
-is a C lookup, and the whole of Blackrock Depths is forty-one of them.
-
-`GetMapInfo` is asked inside `pcall` because API on these clients has raised where it
-was expected to return nil -- `C_Texture.GetAtlasInfo` did exactly that.
-]]
-local function IsMapIDUsable(mapID)
-	if not mapID then return false end
-	if not (C_Map and C_Map.GetMapInfo) then return false end
-	local ok, info = pcall(C_Map.GetMapInfo, mapID)
-	return (ok and info ~= nil) and true or false
-end
-
 local function RowHeight(quest)
 	local rewards = quest.rewards and #quest.rewards or 0
 	return PAD_Y + TITLE_H
@@ -481,8 +452,8 @@ local function Initializer(row, quest)
 		row.zoneText:SetTextColor(unpack(SUBTLE))
 		row.zone:SetAlpha(dim)
 		FitSourceLine(row)
-		-- Not every start zone resolves on every client; see IsMapIDUsable.
-		row.zone.mapID = IsMapIDUsable(quest.startZoneMap) and quest.startZoneMap or nil
+		-- Not every start zone resolves on every client; see Compat.IsMapUsable.
+		row.zone.mapID = Compat.IsMapUsable(quest.startZoneMap) and quest.startZoneMap or nil
 		row.zone.zoneName = quest.startZone
 		row.zone:EnableMouse(row.zone.mapID ~= nil)
 		--[[

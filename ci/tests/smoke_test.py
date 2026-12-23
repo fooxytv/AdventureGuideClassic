@@ -2828,6 +2828,140 @@ PROBE = """
         out.questDataHasTurnIns = turnIns > 0 and 1 or 0
     end
 
+    --[[
+        What QuestService says about one quest: where it starts, where it is handed in
+        and what comes first. The fields are percentages and raw map ids; the answers
+        are fractions, and a map id only where this client knows the map.
+    ]]
+    do
+        local quest = {
+            id = 990001, name = "Probe Quest", side = "Horde",
+            startedBy = "Giver", startZone = "Zone A", startZoneMap = 1456, startAt = { 75.6, 31.2 },
+            endedBy = "Crate", endKind = "object", endZone = "Zone B", endZoneMap = 1457,
+            endAt = { 35.2, 8.4 },
+            requires = { { id = 990002, name = "One" }, { id = 990003, name = "Other" } },
+            requiresAll = { { id = 990004, name = "Both" } },
+        }
+        local inside = { id = 990005, name = "Inside", startedBy = "Rocknot", startZone = "Depths",
+            startZoneMap = 243, startsInside = true,
+            endedBy = "Plugger", endZone = "Depths", endZoneMap = 243, endsInside = true }
+        local fromItem = { id = 990006, name = "Item", startedBy = "A Note", startKind = "item" }
+        local bare = { id = 990007, name = "Bare" }
+        -- Three givers: the first is the Horde's, the second the Alliance's, the third
+        -- anyone's. And one whose every giver is the Horde's.
+        local heralds = { id = 990008, name = "Heralds",
+            startedBy = "Horde Herald", startedById = 11, startedByDisplay = 21, startSide = "Horde",
+            startZone = "Zone A", startZoneMap = 1456, startAt = { 10, 20 },
+            otherStarts = {
+                { startedBy = "Alliance Herald", startedById = 12, startedByDisplay = 22,
+                    startSide = "Alliance", startZone = "Zone B", startZoneMap = 1457, startAt = { 30, 40 } },
+                { startedBy = "Either Herald", startedById = 13, startZone = "Depths",
+                    startZoneMap = 243, startsInside = true },
+            } }
+        local hordeOnly = { id = 990009, name = "Horde Only Givers",
+            startedBy = "First", startSide = "Horde",
+            otherStarts = { { startedBy = "Second", startSide = "Horde" } } }
+        local neutralFirst = { id = 990014, name = "Either First", startedBy = "Anyone",
+            otherStarts = { { startedBy = "Alliance Herald", startSide = "Alliance" } } }
+        local eitherNext = { id = 990015, name = "Either Next", startedBy = "First", startSide = "Horde",
+            otherStarts = { { startedBy = "Anyone", startZone = "Depths", startsInside = true },
+                { startedBy = "Alliance Herald", startSide = "Alliance" } } }
+        -- Prerequisites: two quests of one name, and one for each faction.
+        local chained = { id = 990016, name = "Chained",
+            requires = { { id = 990010, name = "Twin" }, { id = 990011, name = "Twin" },
+                { id = 990012, name = "For the Horde" }, { id = 990013, name = "For the Alliance" } },
+            requiresAll = { { id = 990011, name = "Twin" } } }
+        local forHorde = { id = 990012, name = "For the Horde", side = "Horde" }
+        local forAlliance = { id = 990013, name = "For the Alliance", side = "Alliance" }
+        QuestService.Register("__QuestHelpProbe", { quest, inside, fromItem, bare, heralds,
+            hordeOnly, neutralFirst, eitherNext, chained, forHorde, forAlliance })
+
+        local function place(p)
+            if not p then return "nil" end
+            return ("%s|%s|%s|%s|%s|%s"):format(p.name, p.kind, tostring(p.zone), tostring(p.mapID),
+                p.x and ("%.3f"):format(p.x) or "nil", p.y and ("%.3f"):format(p.y) or "nil")
+        end
+        out.questStart = place(QuestService.GetStart(quest))
+        out.questTurnIn = place(QuestService.GetTurnIn(quest))
+            .. "|" .. tostring(QuestService.GetTurnIn(quest).inside)
+        out.questStartInside = place(QuestService.GetStart(inside))
+            .. "|" .. tostring(QuestService.GetStart(inside).inside)
+        out.questTurnInInside = place(QuestService.GetTurnIn(inside))
+            .. "|" .. tostring(QuestService.GetTurnIn(inside).inside)
+        out.questStartItem = place(QuestService.GetStart(fromItem))
+        out.questStartBare = place(QuestService.GetStart(bare)) .. "," .. place(QuestService.GetTurnIn(bare))
+
+        local getMapInfo = C_Map.GetMapInfo
+        C_Map.GetMapInfo = function() return nil end
+        out.questStartNoMap = place(QuestService.GetStart(quest))
+        out.mapUsableNo = Compat.IsMapUsable(1456) and 1 or 0
+        C_Map.GetMapInfo = function() error("raised, as these clients do") end
+        out.mapUsableRaise = Compat.IsMapUsable(1456) and 1 or 0
+        C_Map.GetMapInfo = getMapInfo
+        out.mapUsableYes = (Compat.IsMapUsable(1456) and not Compat.IsMapUsable(nil)) and 1 or 0
+
+        _G.AGC_TEST_COMPLETED_QUESTS[990003] = true
+        local function prerequisites(of)
+            local parts = { }
+            for _, p in ipairs(QuestService.GetPrerequisites(of)) do
+                parts[#parts + 1] = ("%d:%s:%d:%s"):format(p.id, p.name, p.done and 1 or 0, p.all and "all" or "any")
+            end
+            return table.concat(parts, ",")
+        end
+        out.questPrerequisites = prerequisites(quest)
+        _G.AGC_TEST_COMPLETED_QUESTS[990003] = nil
+        out.questNoPrerequisites = #QuestService.GetPrerequisites(bare)
+
+        --[[
+            The giver for the player's faction, with the id and model that go with
+            it, and the prerequisites that are theirs to do. The stub's player is
+            Alliance; the same questions are asked again as Horde, and as a character
+            whose faction the client does not say.
+        ]]
+        local function giver(of)
+            local p = QuestService.GetStart(of)
+            return place(p) .. "|" .. tostring(p.id) .. "|" .. tostring(p.display)
+                .. "|" .. tostring(p.side) .. "|" .. tostring(p.inside)
+        end
+        local factionWas = _G.UnitFactionGroup
+        local asked = { }
+        for _, side in ipairs({ "Alliance", "Horde", "none" }) do
+            if side == "none" then
+                _G.UnitFactionGroup = function() return nil end
+            else
+                _G.UnitFactionGroup = function() return side, side end
+            end
+            asked[side] = {
+                heralds = giver(heralds),
+                hordeOnly = place(QuestService.GetStart(hordeOnly)),
+                neutralFirst = place(QuestService.GetStart(neutralFirst)),
+                eitherNext = giver(eitherNext),
+                prerequisites = prerequisites(chained),
+            }
+        end
+        _G.AGC_TEST_COMPLETED_QUESTS[990011] = true
+        _G.UnitFactionGroup = function() return "Alliance", "Alliance" end
+        out.questPrerequisitesTwinDone = prerequisites(chained)
+        _G.AGC_TEST_COMPLETED_QUESTS[990011] = nil
+        _G.UnitFactionGroup = factionWas
+
+        out.questStartAlliance = asked.Alliance.heralds
+        out.questStartHorde = asked.Horde.heralds
+        out.questStartNoFaction = asked.none.heralds
+        out.questStartNoneFits = asked.Alliance.hordeOnly .. "," .. asked.Horde.hordeOnly
+        out.questStartEitherFirst = asked.Alliance.neutralFirst .. "," .. asked.Horde.neutralFirst
+        out.questStartEitherNext = asked.Alliance.eitherNext .. "," .. asked.Horde.eitherNext
+        out.questPrerequisitesAlliance = asked.Alliance.prerequisites
+        out.questPrerequisitesHorde = asked.Horde.prerequisites
+        out.questPrerequisitesNoFaction = asked.none.prerequisites
+
+        local found, where = QuestService.GetByID(990001)
+        out.questByID = (found == quest and where == "__QuestHelpProbe"
+            and QuestService.GetByID(123456789) == nil) and 1 or 0
+        QuestService.Register("__QuestHelpProbe", nil)
+        out.questByIDForgets = QuestService.GetByID(990001) == nil and 1 or 0
+    end
+
     return out
 
 """
@@ -2840,6 +2974,30 @@ QUEST_HELP_EXPECTED = {
     "questDataPointsArePercent": 1,
     "questDataHasObjectives": 1,
     "questDataHasTurnIns": 1,
+    "questStart": "Giver|npc|Zone A|1456|0.756|0.312",
+    "questTurnIn": "Crate|object|Zone B|1457|0.352|0.084|false",
+    "questStartInside": "Rocknot|npc|Depths|243|nil|nil|true",
+    "questTurnInInside": "Plugger|npc|Depths|243|nil|nil|true",
+    "questStartItem": "A Note|item|nil|nil|nil|nil",
+    "questStartBare": "nil,nil",
+    "questStartNoMap": "Giver|npc|Zone A|nil|0.756|0.312",
+    "mapUsableNo": 0, "mapUsableRaise": 0, "mapUsableYes": 1,
+    "questPrerequisites": "990002:One:0:any,990003:Other:1:any,990004:Both:0:all",
+    "questNoPrerequisites": 0,
+    # name|kind|zone|map|x|y, then the giver's id, model, side and whether it is inside.
+    "questStartAlliance": "Alliance Herald|npc|Zone B|1457|0.300|0.400|12|22|Alliance|false",
+    "questStartHorde": "Horde Herald|npc|Zone A|1456|0.100|0.200|11|21|Horde|false",
+    "questStartNoFaction": "Horde Herald|npc|Zone A|1456|0.100|0.200|11|21|Horde|false",
+    "questStartNoneFits": "First|npc|nil|nil|nil|nil,First|npc|nil|nil|nil|nil",
+    "questStartEitherFirst": "Anyone|npc|nil|nil|nil|nil,Anyone|npc|nil|nil|nil|nil",
+    "questStartEitherNext": "Anyone|npc|Depths|nil|nil|nil|nil|nil|nil|true,"
+                            "First|npc|nil|nil|nil|nil|nil|nil|Horde|false",
+    "questPrerequisitesAlliance": "990010:Twin:0:any,990013:For the Alliance:0:any,990011:Twin:0:all",
+    "questPrerequisitesHorde": "990010:Twin:0:any,990012:For the Horde:0:any,990011:Twin:0:all",
+    "questPrerequisitesNoFaction": "990010:Twin:0:any,990012:For the Horde:0:any,"
+                                   "990013:For the Alliance:0:any,990011:Twin:0:all",
+    "questPrerequisitesTwinDone": "990010:Twin:1:any,990013:For the Alliance:0:any,990011:Twin:1:all",
+    "questByID": 1, "questByIDForgets": 1,
 }
 
 # The dungeon tracker reads The Deadmines on every client, so its verdicts are the

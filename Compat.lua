@@ -272,6 +272,35 @@ function Compat.GetQuestLogEntry(index)
 end
 
 --[[
+Whether this client's map database actually knows a map id.
+
+A start zone inside a dungeon carries the modern uiMapID of the instance -- Blackrock
+Depths is 243 -- and not every client has those. Forever does not, and `SetMapID` does
+not validate: it takes the id, and then Blizzard's own world quest data provider indexes
+`GetMapInfo(243)` on each refresh and errors. Fifty times over, from inside Blizzard's
+files, long after our `pcall` around `SetMapID` has returned.
+
+So the id has to be rejected before it is offered rather than caught afterwards, which
+is not possible once Blizzard's own refresh loop owns the error. The zone name still
+shows; it simply stops being clickable where the click would go nowhere.
+
+Asked fresh every time rather than cached. Forever is a beta and its map data is not
+all present yet, so a nil answer is a statement about this client right now and not a
+permanent fact. When the data arrives the link starts working on its own, with no
+change here -- which a cached "no" held for the session would quietly prevent. The call
+is a C lookup, and the whole of Blackrock Depths is forty-one of them.
+
+`GetMapInfo` is asked inside `pcall` because API on these clients has raised where it
+was expected to return nil -- `C_Texture.GetAtlasInfo` did exactly that.
+]]
+function Compat.IsMapUsable(mapID)
+	if not mapID then return false end
+	if not (C_Map and C_Map.GetMapInfo) then return false end
+	local ok, info = pcall(C_Map.GetMapInfo, mapID)
+	return (ok and info ~= nil) and true or false
+end
+
+--[[
 	The tab button template differs by client.
 
 	Era and TBC have CharacterFrameTabButtonTemplate. On Forever the file defining it
