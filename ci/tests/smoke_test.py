@@ -4994,6 +4994,16 @@ PROBE = """
         local fired = _G.__FireEvent("PLAYER_EQUIPMENT_CHANGED", 15, true)
         out.enchantEvent = told .. ":" .. (fired > 0 and "fired" or "unheard")
 
+        -- Enchanting an item that stays worn is not an equipment change: the client
+        -- raises UNIT_INVENTORY_CHANGED, for every unit in sight. Only the player's
+        -- is passed on.
+        told = 0
+        _G.__FireEvent("UNIT_INVENTORY_CHANGED", "player")
+        local own = told
+        _G.__FireEvent("UNIT_INVENTORY_CHANGED", "target")
+        _G.__FireEvent("UNIT_INVENTORY_CHANGED", "party1")
+        out.enchantInPlaceEvent = own .. "," .. told
+
         -- /run AGC_DebugEnchants(): a line per slot with its verdict, then the total.
         ENCHANTS[9] = 1883
         local printWas, printed = _G.print, {}
@@ -6799,6 +6809,8 @@ PROFESSION_EXPECTED = {
         "10 slots are missing an enchant: cloak, chest, bracers, gloves and 6 more. [3/3]"
     ),
     "enchantEvent": "1:fired",
+    # the player's inventory | then two other units': still one
+    "enchantInPlaceEvent": "1,1",
     # Ten slots and the total.
     "enchantDebug": 11,
 }

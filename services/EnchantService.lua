@@ -166,10 +166,20 @@ end
 	Gear changing changes the answer, and so does a level, which moves the cap and the
 	five-level window. Listeners redraw; nothing here fires an event, so a redraw
 	cannot come back round.
+
+	Enchanting an item that stays worn is not an equipment change, so
+	UNIT_INVENTORY_CHANGED is listened for too. That one is raised for every unit in
+	sight and several times for one change, so only the player's is passed on, and
+	nothing is debounced here: the one listener, the Suggested Content page, is
+	SuggestionService.CoalescedRequest, which makes a burst one redraw and does
+	nothing while the page is not shown. A listener that redraws at once would need
+	its own.
 ]]
 local eventFrame = CreateFrame("Frame")
-Compat.RegisterEvents(eventFrame, "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP")
-eventFrame:SetScript("OnEvent", function()
+Compat.RegisterEvents(eventFrame, "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP",
+	"UNIT_INVENTORY_CHANGED")
+eventFrame:SetScript("OnEvent", function(_, event, unit)
+	if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
 	for _, listener in ipairs(listeners) do
 		listener()
 	end
