@@ -15,9 +15,11 @@ local STANDALONE = "LFGModern"
 -- Never our own folder. Older clients raise for an addon that is not installed.
 -- These are not protected calls, so pcall is safe.
 --
--- It usually has not loaded yet when this runs: addons without dependencies load in
--- folder order and ours sorts first. So "will it load" has to be worked out, and
--- most of the API answers for the account, not for the character logged in.
+-- Our TOCs name LFGModern in OptionalDeps, so an enabled copy in its own folder has
+-- loaded by the time this runs, and "loaded" settles it. A copy in a renamed folder
+-- has not: OptionalDeps goes by folder name, addons otherwise load in folder order
+-- and ours sorts first. For that one "will it load" has to be worked out, and most
+-- of the API answers for the account, not for the character logged in.
 --
 -- Recorded in game on Forever (interface 16001), with LFGModern unticked for this
 -- character, ticked on others, and not loaded:
@@ -100,12 +102,14 @@ local function LoadableForCharacter(name, guid)
 end
 
 -- Everything read about the standalone copy in folder `name`, kept on ns.agc.saw so
--- that a wrong decision can be diagnosed from the chat line agc/Export.lua prints.
+-- that a wrong decision can be diagnosed from what /agcgroup prints (agc/Export.lua).
+-- matched is how the folder was found: "folder" by its name, "title" by its TOC title.
 -- guid is whether the GUID was known, never the GUID itself.
-local function Look(name, loadable, reason)
+local function Look(name, matched, loadable, reason)
 	local guid = PlayerGUID()
 	local saw = {
 		name = name,
+		matched = matched,
 		loaded = IsLoaded(name),
 		loadable = loadable and true or false,
 		reason = reason,
@@ -130,7 +134,7 @@ local function FindStandalone()
 	if ownName ~= STANDALONE then
 		local ok, name, _, _, loadable, reason = pcall(C_AddOns.GetAddOnInfo, STANDALONE)
 		if ok and name ~= nil then
-			return Look(STANDALONE, loadable, reason)
+			return Look(STANDALONE, "folder", loadable, reason)
 		end
 	end
 	if C_AddOns.GetNumAddOns ~= nil then
@@ -138,7 +142,7 @@ local function FindStandalone()
 		for index = 1, okCount and tonumber(count) or 0 do
 			local ok, name, title, _, loadable, reason = pcall(C_AddOns.GetAddOnInfo, index)
 			if ok and name ~= nil and name ~= ownName and Plain(title) == STANDALONE then
-				return Look(name, loadable, reason)
+				return Look(name, "title", loadable, reason)
 			end
 		end
 	end

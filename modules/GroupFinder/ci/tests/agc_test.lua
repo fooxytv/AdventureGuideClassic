@@ -123,6 +123,9 @@ for _, path in ipairs(TOCS) do
 		path .. ": SavedVariablesPerCharacter matches LFGModern.toc")
 	check(toc.header.Group == "AdventureGuideClassic", path .. ": Group is AdventureGuideClassic")
 	check(toc.header.Dependencies == nil and toc.header.RequiredDeps == nil, path .. ": no Dependencies line")
+	-- Not upstream's: the client loads an enabled standalone LFGModern before us,
+	-- so agc/Guard.lua finds it loaded instead of working out that it will be.
+	check(toc.header.OptionalDeps == "LFGModern", path .. ": OptionalDeps is LFGModern")
 	check(SameList(toc.files, { "GroupFinder.xml" }), path .. ": loads GroupFinder.xml only")
 
 	-- The addon list icon is upstream's choice, so a change there is mirrored.
@@ -251,7 +254,7 @@ local function fresh(world)
 	frames, prints, calls = {}, {}, {}
 	CreateFrame = NewFrame
 	SlashCmdList = {}
-	SLASH_LFGMODERN1, SLASH_LFGMODERN2 = nil, nil
+	SLASH_LFGMODERN1, SLASH_LFGMODERN2, SLASH_AGCGROUP1 = nil, nil, nil
 	LFGModernDB = nil
 	AdventureGuideClassic_GroupFinder = nil
 	LFGListUtil_FindQuestGroup = nil
@@ -447,6 +450,13 @@ local function Ping()
 	Fire("CHAT_MSG_ADDON", "LFGModern", "1\tPING", "WHISPER", "Anna-Realm")
 end
 
+-- /agcgroup is ours under its own key in both states, so it is never a second
+-- name for a handler the standalone copy owns.
+local function OwnSlash(label)
+	check(SLASH_AGCGROUP1 == "/agcgroup" and type(SlashCmdList.AGCGROUP) == "function", label .. ": /agcgroup")
+	check(SLASH_LFGMODERN2 == nil, label .. ": /agcgroup is not a second name for /lfgmodern")
+end
+
 local function Runs(label, world)
 	fresh(world)
 	Fire("ADDON_LOADED", ADDON)
@@ -454,7 +464,7 @@ local function Runs(label, world)
 	Ping()
 	check(LFGVanilla_ToggleFrame ~= theirToggle and LFGVanilla_ShowFrame ~= theirShow, label .. ": wraps the game's openers")
 	check(SLASH_LFGMODERN1 == "/lfgmodern", label .. ": /lfgmodern")
-	check(SLASH_LFGMODERN2 == "/agcgroup", label .. ": /agcgroup")
+	OwnSlash(label)
 	check(ns.agc.standingDown == false, label .. ": not standing down")
 	check(#prints == 0, label .. ": prints nothing")
 	check(count("RegisterPrefix") == 1 and last("RegisterPrefix").args[1] == "LFGModern", label .. ": registers the LFGModern message prefix once")
@@ -502,7 +512,7 @@ Fire("LFG_LIST_SHOW_SEARCH", { 101 })
 check(LFGVanilla_ToggleFrame == theirToggle and LFGVanilla_ShowFrame == theirShow, "B: their openers are not wrapped again")
 check(SlashCmdList.LFGMODERN == theirSlash, "B: their slash handler is put back")
 check(LFGModernDB == theirDB, "B: their LFGModernDB is put back")
-check(SLASH_LFGMODERN2 == nil, "B: no /agcgroup")
+OwnSlash("B")
 check(count("LoadAddOn") == 0, "B: loads nothing")
 check(#prints == 1 and prints[1]:find("LFGModern", 1, true) ~= nil, "B: one chat line naming LFGModern")
 check(AdventureGuideClassic_GroupFinder == nil, "B: exports nothing")
@@ -518,7 +528,7 @@ Fire("ADDON_LOADED", ADDON)
 check(LFGVanilla_ToggleFrame == theirToggle and LFGVanilla_ShowFrame == theirShow, "C: ADDON_LOADED wraps nothing")
 Fire("PLAYER_LOGIN")
 check(LFGVanilla_ToggleFrame == theirToggle and LFGVanilla_ShowFrame == theirShow, "C: PLAYER_LOGIN wraps nothing")
-check(SLASH_LFGMODERN2 == nil, "C: no /agcgroup")
+OwnSlash("C")
 check(#prints == 1, "C: one chat line")
 check(AdventureGuideClassic_GroupFinder == nil, "C: exports nothing")
 Silent("C")
@@ -589,12 +599,12 @@ fresh({ theirs = UNTICKED })
 check(ns.agc.standingDown == false, "F: loadable but off for this character: not standing down")
 check(type(AdventureGuideClassic_GroupFinder) == "table" and type(AdventureGuideClassic_GroupFinder.FindGroup) == "function",
 	"F: loadable but off for this character: exports AdventureGuideClassic_GroupFinder")
-check(SLASH_LFGMODERN2 == "/agcgroup", "F: loadable but off for this character: /agcgroup")
+OwnSlash("F: loadable but off for this character")
 check(Asked("EnableState", "LFGModern", GUID), "F: asks C_AddOns.GetAddOnEnableState(\"LFGModern\", guid)")
 check(not AskedByName("EnableState") and not AskedByName("IsAddOnLoadable"), "F: never asks C_AddOns by character name")
 local saw = ns.agc.saw or {}
-check(saw.name == "LFGModern" and saw.loaded == false and saw.loadable == true and saw.reason == ""
-	and saw.guid == true and saw.state == 0 and saw.charLoadable == false,
+check(saw.name == "LFGModern" and saw.matched == "folder" and saw.loaded == false and saw.loadable == true
+	and saw.reason == "" and saw.guid == true and saw.state == 0 and saw.charLoadable == false,
 	"F: agc.saw records what the guard read")
 for _, value in pairs(saw) do
 	check(value ~= GUID, "F: agc.saw does not hold the GUID")
@@ -626,22 +636,31 @@ check(ns.agc.standingDown == true and ns.agc.saw.charLoadable == nil, "F: IsAddO
 fresh({ theirs = UNTICKED, loadableApi = function() return 1 end })
 check(ns.agc.standingDown == false, "F: IsAddOnLoadable answers a number, state 0: not standing down")
 
--- The chat line says what the guard read, on one line, without the GUID.
-fresh({ theirs = { loadable = true, reason = "", enabled = 2 } })
-Fire("ADDON_LOADED", ADDON)
-Fire("PLAYER_LOGIN")
-check(#prints == 1 and prints[1]:find("is off because LFGModern is enabled. Disable one of them.", 1, true) ~= nil,
-	"F: chat line keeps its wording")
-check(#prints == 1 and prints[1]:find("state 2", 1, true) ~= nil and prints[1]:find("loaded false", 1, true) ~= nil,
-	"F: chat line carries the state and loaded (" .. tostring(prints[1]) .. ")")
-check(#prints == 1 and prints[1]:find(GUID, 1, true) == nil and prints[1]:find("\n", 1, true) == nil,
-	"F: chat line is one line without the GUID")
+-- The chat line is one sentence for the player, the same whether the standalone
+-- copy loaded first or is about to. What the guard read is /agcgroup's to print.
+local OFF = "Adventure Guide: Group Finder is off because LFGModern is installed and running,"
+	.. " so only one of them runs; disable LFGModern to use this one."
+local ON = "Adventure Guide: Group Finder is on."
 
-fresh({ theirsLoaded = true, theirs = { loadable = true, enabled = 0 } })
-Fire("ADDON_LOADED", ADDON)
-Fire("PLAYER_LOGIN")
-check(#prints == 1 and prints[1]:find("state 0", 1, true) ~= nil and prints[1]:find("loaded true", 1, true) ~= nil,
-	"F: chat line when it loaded first (" .. tostring(prints[1]) .. ")")
+local function HasDetail(line)
+	return line:find("loaded ", 1, true) ~= nil or line:find("state ", 1, true) ~= nil
+		or line:find("loadable ", 1, true) ~= nil or line:find("for this character", 1, true) ~= nil
+		or line:find("folder", 1, true) ~= nil
+end
+
+for label, world in pairs({
+	["not loaded yet"] = { theirs = { loadable = true, reason = "", enabled = 2 } },
+	["loaded first"] = { theirsLoaded = true, theirs = { loadable = true, enabled = 0 } },
+}) do
+	fresh(world)
+	Fire("ADDON_LOADED", ADDON)
+	Fire("PLAYER_LOGIN")
+	check(#prints == 1 and prints[1] == OFF, "F: chat line, " .. label .. " (" .. tostring(prints[1]) .. ")")
+	check(#prints == 1 and not HasDetail(prints[1]), "F: chat line, " .. label .. ": none of what the guard read")
+	check(#prints == 1 and prints[1]:find("\n", 1, true) == nil, "F: chat line, " .. label .. ": one line")
+	Fire("PLAYER_LOGIN")
+	check(#prints == 1, "F: chat line, " .. label .. ": once per login")
+end
 
 fresh({ theirs = { loadable = true, reason = "", enabled = 2 } })
 check(ns.agc.standingDown == true, "F: on for this character, not loaded yet: standing down")
@@ -717,6 +736,75 @@ fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = t
 check(ns.agc.standingDown == true, "F: renamed folder already loaded, enable state 0: standing down")
 fresh({ renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = false, loadable = false, reason = "MISSING", enabled = 2 } })
 check(ns.agc.standingDown == false, "F: renamed folder on but not loadable: not standing down")
+
+---------------------------------------------------------------------------
+-- G: /agcgroup. Running, it is /lfgmodern plus "status". Standing down, it only
+-- says so. Either way it prints what the guard read, when asked.
+---------------------------------------------------------------------------
+
+-- Loads the module, logs in, and replaces whatever owns /lfgmodern with a spy.
+local slashed
+local function Slash(world)
+	fresh(world)
+	Fire("ADDON_LOADED", ADDON)
+	Fire("PLAYER_LOGIN")
+	prints, slashed = {}, {}
+	SlashCmdList.LFGMODERN = function(message)
+		slashed[#slashed + 1] = message
+	end
+	return SlashCmdList.AGCGROUP
+end
+
+local function NoGUID(label)
+	for _, line in ipairs(prints) do
+		check(line:find(GUID, 1, true) == nil and line:find("\n", 1, true) == nil, label .. ": one line each, without the GUID")
+	end
+end
+
+-- Running, alone.
+local agcgroup = Slash({ theirs = nil })
+agcgroup("")
+agcgroup("options")
+check(SameList(slashed, { "", "options" }) and #prints == 0, "G: running: /agcgroup does what /lfgmodern does")
+agcgroup(" Status")
+check(#slashed == 2, "G: running: /agcgroup status does not reach /lfgmodern")
+check(#prints == 2 and prints[1] == ON, "G: running: /agcgroup status says it is on (" .. tostring(prints[1]) .. ")")
+check(prints[2] == "Adventure Guide: Group Finder found no standalone LFGModern.",
+	"G: running, alone: says none was found (" .. tostring(prints[2]) .. ")")
+
+-- Running, with the standalone copy unticked for this character.
+agcgroup = Slash({ theirs = UNTICKED })
+agcgroup("status")
+check(#prints == 2 and prints[1] == ON, "G: running, standalone unticked: says it is on")
+check(prints[2] == "Adventure Guide: Group Finder saw LFGModern in folder \"LFGModern\" (found by its folder name):"
+	.. " loaded false, state 0, loadable true, for this character false.",
+	"G: running, standalone unticked: what the guard read (" .. tostring(prints[2]) .. ")")
+NoGUID("G: running, standalone unticked")
+
+-- Standing down, the standalone copy loaded first: status, whatever is typed.
+for _, message in ipairs({ "", "status", "options" }) do
+	local label = "G: standing down, /agcgroup " .. message
+	agcgroup = Slash({ theirsLoaded = true, theirs = { loadable = true, enabled = 2 } })
+	check(type(agcgroup) == "function", label .. ": registered")
+	agcgroup = agcgroup or function() end
+	agcgroup(message)
+	check(#slashed == 0, label .. ": does not reach the standalone copy's /lfgmodern")
+	check(#prints == 2 and prints[1] == OFF, label .. ": says it is off (" .. tostring(prints[1]) .. ")")
+	check(prints[2] == "Adventure Guide: Group Finder saw LFGModern in folder \"LFGModern\" (found by its folder name):"
+		.. " loaded true, state 2, loadable true, for this character true.",
+		label .. ": what the guard read (" .. tostring(prints[2]) .. ")")
+	check(count("LoadAddOn") == 0 and AdventureGuideClassic_GroupFinder == nil, label .. ": loads and exports nothing")
+	NoGUID(label)
+end
+
+-- Standing down for a renamed folder that has not loaded yet, GUID not known.
+agcgroup = Slash({ guid = false, renamed = { folder = "LFGModern-role-filter", title = TITLED, loaded = false, loadable = true, enabled = 2 } })
+agcgroup = agcgroup or function() end
+agcgroup("")
+check(#prints == 2 and prints[1] == OFF, "G: standing down, renamed folder: says it is off")
+check(prints[2] == "Adventure Guide: Group Finder saw LFGModern in folder \"LFGModern-role-filter\" (found by its title):"
+	.. " loaded false, state 2, loadable true, for this character unknown.",
+	"G: standing down, renamed folder: what the guard read (" .. tostring(prints[2]) .. ")")
 
 ---------------------------------------------------------------------------
 -- The export Adventure Guide calls: AdventureGuideClassic_GroupFinder.FindGroup
