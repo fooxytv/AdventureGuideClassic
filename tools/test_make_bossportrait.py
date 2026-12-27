@@ -109,6 +109,22 @@ class StandardTest(unittest.TestCase):
         ImageDraw.Draw(im).rectangle((99, 6, 100, 63), fill=(255, 255, 255, 255))
         self.assertIn("coverage", failed_rules(im))
 
+    def test_a_creature_under_the_boss_name_fails(self):
+        # Cinder, Vitrix, Snowtalon and Bolt: a raptor's head filling the
+        # right-hand end of the canvas, 22-57% of the strip the name is drawn
+        # over. Otherwise within the standard: centred, wide, crown high.
+        im = portrait((0, 6, 128, 64))
+        self.assertGreater(mb.measure(im)["under_name"], 50)
+        self.assertEqual(failed_rules(im), ["name"])
+
+    def test_a_horn_or_an_elbow_under_the_boss_name_passes(self):
+        # The template runs under the name too, but with little: Solistrasza's
+        # wing is 9% of the strip, Plunder's fist 10%.
+        im = portrait((0, 6, 104, 64))
+        ImageDraw.Draw(im).rectangle((104, 40, 127, 45), fill=(120, 90, 60, 255))
+        self.assertAlmostEqual(mb.measure(im)["under_name"], 100 * 6 / 64.0)
+        self.assertEqual(failed_rules(im), [])
+
     def test_wrong_canvas_size_fails(self):
         im = Image.new("RGBA", (256, 128), (0, 0, 0, 255))
         self.assertIn("size", failed_rules(im))
@@ -661,6 +677,28 @@ def beast():
     return shape((1700, 1200), draw_it)
 
 
+RAPTOR_HEAD = (1100, 1400)    # the head's columns
+RAPTOR_BODY = (880, 1400)     # everything but the tail
+RAPTOR_TAIL_TIP = 300
+
+
+def raptor(mirrored=False):
+    """A raptor side on, at twice the size of a 3840x2160 shot of one: the head
+    at the right-hand end over an upright neck and chest, two legs, and a thin
+    tail trailing level behind it for half the creature's length. `mirrored`
+    faces it left."""
+    def draw_it(draw, c):
+        draw.ellipse((RAPTOR_HEAD[0], 200, RAPTOR_HEAD[1], 400), fill=c)
+        draw.polygon([(1080, 330), (1250, 380), (1200, 800), (900, 800),
+                      (RAPTOR_BODY[0], 450)], fill=c)
+        draw.rectangle((900, 800, 1000, 1150), fill=c)
+        draw.rectangle((1100, 800, 1180, 1150), fill=c)
+        draw.polygon([(900, 450), (900, 530), (RAPTOR_TAIL_TIP, 500),
+                      (RAPTOR_TAIL_TIP, 480)], fill=c)
+    shot = shape((1700, 1200), draw_it)
+    return shot.transpose(Image.FLIP_LEFT_RIGHT) if mirrored else shot
+
+
 class CandidatesTest(unittest.TestCase):
     def assertThreeDistinctBusts(self, shot):
         alpha = shot.getchannel("A")
@@ -772,6 +810,75 @@ class CandidatesTest(unittest.TestCase):
             crop = mb.bust_crop(alpha, variant)
             self.assertEqual(crop[3] - crop[1], int(round(
                 mb.HEAD_SHARE * height * mb.HEIGHT / mb.HEAD_ROWS[variant])), variant)
+
+    def test_a_side_on_creature_is_framed_no_wider_than_the_template(self):
+        # Cinder, Snowtalon, Bolt and Vitrix: sized by the width on the bottom
+        # row, head, neck and tail filled 122-128 of the 128 columns and ran
+        # under the boss name. The bust without its tail is held to the cap an
+        # upright one is, and the tail runs off behind it.
+        alpha = raptor().getchannel("A")
+        for variant in ("tight", "medium"):
+            crop = mb.bust_crop(alpha, variant)
+            scale = mb.HEIGHT / float(crop[3] - crop[1])
+            body = (RAPTOR_BODY[1] - RAPTOR_BODY[0]) * scale
+            self.assertLessEqual(body, mb.bust_width_max(variant) + 1, variant)
+            # no smaller than that asks: the frame stops growing once the
+            # tail has left its bottom row
+            self.assertGreater(body, 0.9 * mb.bust_width_max(variant), variant)
+            # the head is in the frame, the crown where the template puts it
+            self.assertLess(crop[1], 200, variant)
+            self.assertGreater(crop[2], RAPTOR_HEAD[1], variant)
+            # head and shoulders: cut across the chest, above the feet
+            self.assertLess(crop[3], 800, variant)
+            # and the body, not the body and tail, is what sits on the centre
+            middle = ((RAPTOR_BODY[0] + RAPTOR_BODY[1]) / 2.0 - crop[0]) * scale
+            self.assertAlmostEqual(middle, mb.CENTRE_TARGET, delta=3, msg=variant)
+        medium = mb.measure(mb.candidates(raptor())["medium"])
+        self.assertLess(medium["left"] + medium["width"], mb.NAME_STARTS_AT)
+        self.assertEqual(mb.against_standard(medium), [])
+        self.assertThreeDistinctBusts(raptor())
+
+    def test_a_side_on_creature_facing_left_keeps_its_head(self):
+        alpha = raptor(mirrored=True).getchannel("A")
+        head = (1700 - RAPTOR_HEAD[1], 1700 - RAPTOR_HEAD[0])
+        for variant in ("tight", "medium"):
+            crop = mb.bust_crop(alpha, variant)
+            scale = mb.HEIGHT / float(crop[3] - crop[1])
+            self.assertLess(crop[0], head[0], variant)
+            self.assertGreater(crop[2], head[1], variant)
+            body = (RAPTOR_BODY[1] - RAPTOR_BODY[0]) * scale
+            self.assertLessEqual(body, mb.bust_width_max(variant) + 1, variant)
+
+    def test_a_wide_creature_facing_the_camera_is_capped_whole(self):
+        # Twilight Commander Zarmok: shoulder plates wider than he is tall, so
+        # not sized on the head, and 105 across. Neither end trails, so the
+        # whole bust is held to the cap and stays centred.
+        def draw_it(draw, c):
+            draw.ellipse((740, 200, 860, 350), fill=c)
+            draw.rectangle((300, 330, 1299, 700), fill=c)     # plates and chest
+            draw.rectangle((600, 700, 999, 1100), fill=c)
+        shot = shape((1600, 1200), draw_it)
+        alpha = shot.getchannel("A")
+        self.assertFalse(mb.framed_on_head(alpha))
+        for variant in ("tight", "medium"):
+            crop = mb.bust_crop(alpha, variant)
+            scale = mb.HEIGHT / float(crop[3] - crop[1])
+            self.assertLessEqual(1000 * scale, mb.bust_width_max(variant) + 1, variant)
+            self.assertAlmostEqual((800 - crop[0]) * scale, mb.CENTRE_TARGET,
+                                   delta=1.5, msg=variant)
+
+    def test_a_wide_creature_no_height_fits_is_left_as_it_was(self):
+        # A robe widens to the hem and a spider's legs are wider than any
+        # crop: zooming out never brings them inside the cap, and going all
+        # the way would make every variant the whole creature.
+        for shot in (robe(), spider()):
+            alpha = shot.getchannel("A")
+            top = mb.head_top(alpha)
+            height = alpha.getbbox()[3] - top
+            for variant in ("tight", "medium"):
+                crop = mb.bust_crop(alpha, variant)
+                self.assertEqual(crop[3] - crop[1],
+                                 int(round(height * mb.BUST_SHARE[variant])), variant)
 
     def test_upright_creatures_are_framed_on_the_head(self):
         for shot in (bust_figure(), slim_figure(), figure(), serpent()):

@@ -500,12 +500,14 @@ is asked.
 | left margin | empty columns on the left | <= 25 | 0-25 |
 | centre | centre of the creature's box, x | 42-67 | 42.5-66.5, median 57 |
 | coverage | % of the 128x64 canvas that is creature | >= 23 | 23.4-62.1, median 37.7; the low end is the two goblins |
+| name | % of the strip behind the boss name (x 109 on) that is creature | <= 15 | not a template extreme: the most any shipped template, retail or hand-placed portrait fills is 10.3 (Plunder's fist), and the side-on raptors sent back as too big filled 22-57 |
 | flat top (warning only) | longest straight run on the top row, when that row is below y 0 | <= 16 | 1-16 |
 
 What the template is telling the artist: frame the head and shoulders, not the
 body. Crown in the top third, chest running off the bottom edge, at least half the
 canvas wide, and sitting left of the middle because the boss name is drawn over
-the right-hand side (the `[warn]` about the name strip still covers x 109 on).
+the right-hand side. A horn or an elbow under the name is the template's own
+habit and only draws the `[warn]` about the name strip; a head there fails `name`.
 
 Two failures it cannot measure. A head cut off at the neck still has a top row
 and a width; Unstable Sentinel fails only because what is left sits one row too
@@ -681,6 +683,24 @@ Questioner (84 wide, so 85 is the lowest cap that leaves him alone) and Katerina
 wings out -- has no head to size by, and is sized by its width where the bottom
 edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).
 The crown sits at row 6 and the middle at x 57 either way.
+
+A wide creature's bust is then held to the same 85 (96, 77) as an upright one's,
+by the same means: taller, and so smaller, until it fits. Sized on the bottom row
+alone, the Shaper's Terrace raptors' head, neck and tail filled 122-128 columns and
+their heads sat under the boss name. For a creature side on, the tail is left out
+of that width and of the centring, and runs off the edge behind the bust: Cinder is
+102 across with nothing past x 102, where it was 128. Nothing looks for the head.
+A tail is a run of columns at one end of what the frame shows that are thin (under
+a quarter of the frame's height), clear of the bottom edge and in one piece, and
+longer than whatever trails at the other end by 15% of what is shown; the head is
+taken to be at the other end. So it goes wrong for a creature that is thin for a
+long way *in front* and bulky behind -- a long neck or snout held level, a spear
+carried forwards -- whose front is then what runs off the frame; pick `loose` or
+shoot it by hand. A spider is not misread, because its legs cross each column more
+than once, and a creature facing the camera is capped whole (Twilight Commander
+Zarmok, 105 to 87). Where nothing short of the whole creature fits -- a robe's hem,
+a spider's legs -- the bust is left as it was, since all three variants would
+otherwise be the same picture.
 
 The pick is medium if it meets the standard, else tight, else loose, else none --
 a boss with no pick is left alone and needs the studio. A boss whose current

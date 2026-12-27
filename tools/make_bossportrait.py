@@ -427,6 +427,12 @@ STANDARD = (
     ("left margin", "left",      None,  25,    "no wide empty margin on the left"),
     ("centre",      "centre_x",  42,    67,    "centred a little left of middle"),
     ("coverage",    "coverage",  23.0,  None,  "% of the canvas that is creature"),
+    # Not a template extreme, since the template has no upper limit on width:
+    # the gap between what was accepted and what was not. Of the strip from
+    # NAME_STARTS_AT on, the most any template, retail or hand-placed portrait
+    # fills is 10.3% (Plunder's fist; Solistrasza's wing 8.6%), while the
+    # side-on raptors sent back as too big filled 22-57% with their heads.
+    ("name",        "under_name", None, 15.0,  "% of the strip behind the boss name that is creature"),
 )
 
 # Reported but never failed: arms or a throne back measure the same as a cut.
@@ -456,9 +462,11 @@ def measure(im):
         for v in values[y0 * im.width:(y0 + 1) * im.width]:
             run = run + 1 if v else 0
             top_run = max(top_run, run)
+    strip = list(pixels(solid.crop((NAME_STARTS_AT, 0, im.width, im.height))))
     m.update(top=y0, bottom=y1, left=x0, width=x1 - x0,
              centre_x=(x0 + x1) / 2.0, top_run=top_run,
-             coverage=100.0 * sum(1 for v in values if v) / len(values))
+             coverage=100.0 * sum(1 for v in values if v) / len(values),
+             under_name=100.0 * sum(1 for v in strip if v) / max(1, len(strip)))
     return m
 
 
@@ -1352,6 +1360,22 @@ def head_top(alpha, min_run=None):
     return None
 
 
+# What trails behind a bust, as a share of the frame's height: a column with
+# less of the creature in it than this, and clear of the bottom edge, is tail
+# and not body. The Shaper's Terrace raptors' tails are a tenth to a fifth of
+# the frame deep and the chest in front of them a half; 0.2 and 0.3 trim the
+# same columns.
+TRAIL_SHARE = 0.25
+
+# A creature is side on, with a tail to leave out of its width, when one end of
+# what the frame shows trails further than the other by this share of it. The
+# raptors' tails are a third of their length and their snouts trail nothing.
+# Facing the camera the two ends match -- a spider's legs trail as far on
+# either side -- or neither is long: the tip of Twilight Commander Zarmok's
+# shoulder plate is a fiftieth of him.
+TAIL_SHARE = 0.15
+
+
 def _row_widths(solid, box):
     """{shot row: first-to-last solid width} for each row of `box`."""
     band = solid.crop(box)
@@ -1388,8 +1412,10 @@ def bust_crop(alpha, variant):
     the creature's height at HEAD_ROWS[variant] of the 64, made taller where
     that would draw the bust wider than bust_width_max. Otherwise the height
     is searched so the creature's width on its bottom row, scaled to 128, lands
-    nearest WIDTH_TARGET[variant]. The box may run past the shot; the renderer
-    pads that with clear pixels.
+    nearest WIDTH_TARGET[variant], and then made taller where that would draw
+    the bust wider than bust_width_max too -- for a creature side on, the bust
+    without its tail. The box may run past the shot; the renderer pads that
+    with clear pixels.
 
     The search runs from the crop that takes in the whole creature downwards
     and stops at the first height that reaches the width. Searching every height
@@ -1444,6 +1470,52 @@ def bust_crop(alpha, variant):
         y0 = crop_top(h)
         return solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
 
+    # The creature column by column, for bust(): column x of the box is
+    # columns[x * deep:(x + 1) * deep], top to bottom.
+    columns = solid.crop(box).transpose(Image.TRANSPOSE).tobytes()
+    deep = box[3] - box[1]
+
+    def bust(h):
+        """(first column, past the last) of what a crop `h` tall shows of the
+        creature, without the tail of one seen side on.
+
+        The head is taken to be at the end that does not trail (TRAIL_SHARE,
+        TAIL_SHARE), so nothing here looks for a head. That is wrong for a
+        creature that is thin for a long way in front and bulky behind -- a
+        long neck or snout held level, a spear carried forwards -- whose front
+        is then the part left out of the width and run off the frame.
+        """
+        y0 = crop_top(h)
+        rows = (max(0, y0 - box[1]), min(deep, y0 + h - box[1]))
+
+        def depth(x):
+            return columns.count(b"\xff", x * deep + rows[0], x * deep + rows[1])
+
+        def trails(x):
+            # Thin, clear of the bottom edge, and one piece: a tail is a
+            # single stroke, where a spider's legs cross each column twice
+            # or more and are not to be told from the rest of the spider.
+            column = columns[x * deep + rows[0]:x * deep + rows[1]]
+            return (depth(x) < TRAIL_SHARE * h and column[-1] != 255
+                    and column.count(b"\x00\xff") + (column[0] == 255) == 1)
+
+        first, last = 0, box[2] - box[0] - 1
+        while first < last and not depth(first):
+            first += 1
+        while last > first and not depth(last):
+            last -= 1
+        left = right = 0
+        while first + left < last and trails(first + left):
+            left += 1
+        while last - right > first and trails(last - right):
+            right += 1
+        tail = TAIL_SHARE * (last - first + 1)
+        if left - right >= tail:
+            first += left
+        elif right - left >= tail:
+            last -= right
+        return box[0] + first, box[0] + last + 1
+
     if found is None:
         h = max(2, int(round(HEAD_SHARE * height * HEIGHT / HEAD_ROWS[variant])))
         # Taller, and so smaller, until the bust is no wider than the template's.
@@ -1459,11 +1531,23 @@ def bust_crop(alpha, variant):
         h = tallest
     else:
         h = max(2, int(round(height * BUST_SHARE[variant])))
-    y0 = crop_top(h)
     # Centred on what is in the frame, not on the whole creature: a tail or an
     # outstretched arm below the cut should not pull the bust sideways.
-    shown = band(h)
-    middle = (shown[0] + shown[2]) / 2.0
+    shown = band(h)[0::2]
+    if found is not None and (shown[1] - shown[0]) * WIDTH / (2.0 * h) > bust_width_max(variant):
+        # Wider than the template's busts, as an upright one is not allowed to
+        # be: taller, and so smaller, until the bust fits -- for a creature
+        # side on, the bust without its tail, which is left to run off behind
+        # it. Where nothing short of the whole creature fits (a robe's hem, a
+        # spider's legs) the crop stands, or every variant would be that one.
+        limit = bust_width_max(variant)
+        for fitted in range(h, tallest):
+            fits = bust(fitted)
+            if (fits[1] - fits[0]) * WIDTH / (2.0 * fitted) <= limit:
+                h, shown = fitted, fits
+                break
+    y0 = crop_top(h)
+    middle = (shown[0] + shown[1]) / 2.0
     x0 = int(round(middle - CENTRE_TARGET * 2 * h / float(WIDTH)))
     return (x0, y0, x0 + 2 * h, y0 + h)
 
