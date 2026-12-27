@@ -96,8 +96,14 @@ $AddonName  = 'AdventureGuideClassic'   # must match the .toc basename
 # tools/ is the Python generator scripts and their .tsv sources; todo.md is
 # developer notes. Neither is addon content. (package.sh does not exclude them
 # yet -- see the ticket that added this script.)
-$ExcludeDirs = @('.git', '.github', 'ci', 'tools', 'docs', 'code', 'dist', '.vscode', '.claude')
+$ExcludeDirs = @('.git', '.github', 'ci', 'tools', 'docs', 'code', 'dist', '.vscode', '.claude', 'modules')
 $ExcludeFiles = @('README.md', 'CLAUDE.md', 'todo.md', '.luacheckrc', '.gitignore', '.gitattributes')
+
+# The Group Finder module installs as a second addon folder next to the main one.
+# What of it does not ship mirrors ci/scripts/repackage.sh and
+# install-adventure-guide.sh; change all three together.
+$ModuleName = 'AdventureGuideClassic_GroupFinder'
+$ModuleExclude = @('ci', '.luacheckrc', 'README.md', 'SYNC.md', 'LFGModern.toc', 'Main.xml')
 
 function Get-SettingsPath {
     $root = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA }
@@ -388,7 +394,15 @@ try {
     $slug = Get-BranchSlug $Branch
     $stamped = if ($sha) { "$baseVersion-$slug.$sha" } else { "$baseVersion-$slug" }
 
-    foreach ($toc in Get-ChildItem -LiteralPath $extracted.FullName -Filter '*.toc') {
+    $moduleSource = Join-Path (Join-Path $extracted.FullName 'modules') 'GroupFinder'
+
+    # In modules/ only ours: an upstream TOC there is not shipped.
+    $tocs = @(Get-ChildItem -LiteralPath $extracted.FullName -Filter '*.toc')
+    if (Test-Path -LiteralPath $moduleSource) {
+        $tocs += @(Get-ChildItem -LiteralPath $moduleSource -Filter "$($AddonName)_*.toc")
+    }
+
+    foreach ($toc in $tocs) {
         $text = Get-Content -LiteralPath $toc.FullName -Raw
         # [^\r\n]* rather than .*$ so a CRLF line keeps its carriage return --
         # the .toc files in this repo are CRLF, and .NET's `.` matches \r.
@@ -420,6 +434,18 @@ try {
                 if ($item.Name -like '.env*') { continue }
             }
             Copy-Item -LiteralPath $item.FullName -Destination $destination -Recurse -Force
+        }
+
+        if (Test-Path -LiteralPath $moduleSource) {
+            $moduleDestination = Join-Path $target.Path $ModuleName
+            if (Test-Path -LiteralPath $moduleDestination) {
+                Remove-Item -LiteralPath $moduleDestination -Recurse -Force
+            }
+            New-Item -ItemType Directory -Path $moduleDestination -Force | Out-Null
+            foreach ($item in Get-ChildItem -LiteralPath $moduleSource -Force) {
+                if ($ModuleExclude -contains $item.Name) { continue }
+                Copy-Item -LiteralPath $item.FullName -Destination $moduleDestination -Recurse -Force
+            }
         }
 
         $installed++

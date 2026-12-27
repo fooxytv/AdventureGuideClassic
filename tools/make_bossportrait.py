@@ -300,7 +300,12 @@ def parse_crop(text):
 
 
 def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
-          erode_px=None, shadow=True, crop=None):
+          erode_px=None, shadow=True, crop=None, like=None):
+    """(128x64 portrait, note) from `source`.
+
+    `like` is a retail portrait to frame the cut by instead of standing the
+    whole model on the bottom edge at `target_height`; see like_crop.
+    """
     im = open_any(source)
     key = None
     if crop:
@@ -333,18 +338,25 @@ def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
     box = im.split()[3].getbbox()
     if not box:
         sys.exit("nothing left after removing the background -- lower --tolerance")
-    model = im.crop(box)
+    if like:
+        # Framed as the retail portrait frames the same model: see like_crop.
+        crop = like_crop(im.getchannel("A"), open_any(like))
+        if crop is None:
+            sys.exit("%s has nothing in it to frame by" % like)
+        out = im.crop(crop).resize((WIDTH, HEIGHT), Image.LANCZOS)
+        note += ", framed like %s" % os.path.splitext(os.path.basename(like))[0]
+    else:
+        model = im.crop(box)
+        scale = target_height / model.height
+        if model.width * scale > WIDTH:
+            scale = WIDTH / model.width
+        model = model.resize((max(1, round(model.width * scale)),
+                              max(1, round(model.height * scale))), Image.LANCZOS)
 
-    scale = target_height / model.height
-    if model.width * scale > WIDTH:
-        scale = WIDTH / model.width
-    model = model.resize((max(1, round(model.width * scale)),
-                          max(1, round(model.height * scale))), Image.LANCZOS)
-
-    out = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
-    x = round(centre_x - model.width / 2)
-    x = max(0, min(WIDTH - model.width, x))
-    out.alpha_composite(model, (x, HEIGHT - model.height))
+        out = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+        x = round(centre_x - model.width / 2)
+        x = max(0, min(WIDTH - model.width, x))
+        out.alpha_composite(model, (x, HEIGHT - model.height))
     if shadow:
         out = add_shadow(out)
         note += ", with shadow"
@@ -353,7 +365,8 @@ def build(source, tolerance=32, target_height=TARGET_HEIGHT, centre_x=CENTRE_X,
 
 def cmd_build(args):
     out, note = build(args.source, args.tolerance, args.height, args.centre_x,
-                      args.erode, not args.no_shadow, parse_crop(args.crop))
+                      args.erode, not args.no_shadow, parse_crop(args.crop),
+                      args.like)
     name = args.name
     for prefix in ("I.UIEJBoss", "UIEJBoss"):
         if name.startswith(prefix):
@@ -414,6 +427,12 @@ STANDARD = (
     ("left margin", "left",      None,  25,    "no wide empty margin on the left"),
     ("centre",      "centre_x",  42,    67,    "centred a little left of middle"),
     ("coverage",    "coverage",  23.0,  None,  "% of the canvas that is creature"),
+    # Not a template extreme, since the template has no upper limit on width:
+    # the gap between what was accepted and what was not. Of the strip from
+    # NAME_STARTS_AT on, the most any template, retail or hand-placed portrait
+    # fills is 10.3% (Plunder's fist; Solistrasza's wing 8.6%), while the
+    # side-on raptors sent back as too big filled 22-57% with their heads.
+    ("name",        "under_name", None, 15.0,  "% of the strip behind the boss name that is creature"),
 )
 
 # Reported but never failed: arms or a throne back measure the same as a cut.
@@ -443,9 +462,11 @@ def measure(im):
         for v in values[y0 * im.width:(y0 + 1) * im.width]:
             run = run + 1 if v else 0
             top_run = max(top_run, run)
+    strip = list(pixels(solid.crop((NAME_STARTS_AT, 0, im.width, im.height))))
     m.update(top=y0, bottom=y1, left=x0, width=x1 - x0,
              centre_x=(x0 + x1) / 2.0, top_run=top_run,
-             coverage=100.0 * sum(1 for v in values if v) / len(values))
+             coverage=100.0 * sum(1 for v in values if v) / len(values),
+             under_name=100.0 * sum(1 for v in strip if v) / max(1, len(strip)))
     return m
 
 
@@ -678,7 +699,8 @@ def read_text(path):
 
 
 def placeholder_bosses():
-    """Every encounter still carrying the placeholder, in file order."""
+    """Every encounter still carrying the placeholder, or no portrait line at
+    all (the journal then draws its default), in file order."""
     found = []
     pattern = os.path.join(AG_ROOT, "data", "*", "*", "*.lua")
     for path in sorted(glob.glob(pattern)):
@@ -688,7 +710,7 @@ def placeholder_bosses():
             continue
         for match in ENCOUNTER_RE.finditer(text):
             portrait = PORTRAIT_RE.search(match.group(2))
-            if portrait and portrait.group(1).strip() == PLACEHOLDER:
+            if not portrait or portrait.group(1).strip() == PLACEHOLDER:
                 found.append((path, instance.group(1), match.group(1)))
     return found
 
@@ -704,7 +726,7 @@ def cmd_worklist(args):
             print("    %s.png" % boss)
         else:
             print("    %-28s -> images/UIEJBoss%s.png" % (boss, art_key(boss)))
-    print("\n%d bosses still on the placeholder." % len(found))
+    print("\n%d bosses still on the placeholder or with no portrait." % len(found))
     if not args.names:
         print("`worklist --names` prints just the filenames to shoot, one per line.")
 
@@ -838,6 +860,10 @@ def tokenize_lua(text):
             pos = match.end()
             if word in ("true", "false", "nil"):
                 tokens.append(("lit", {"true": True, "false": False, "nil": None}[word]))
+            elif re.match(r"[A-Za-z_]\w*$", word):
+                # A bare field name, `file = 1`: WoW never writes one, but the
+                # addon's own data files do (read_portrait_guides).
+                tokens.append(("name", word))
             else:
                 try:
                     tokens.append(("lit", int(word)))
@@ -862,6 +888,10 @@ def parse_lua_value(tokens, i):
             key, i = parse_lua_value(tokens, i + 1)
             value, i = parse_lua_value(tokens, i + 2)    # past `]` and `=`
             keyed[key] = value
+        elif tokens[i][0] == "name" and tokens[i + 1] == "=":
+            value, next_i = parse_lua_value(tokens, i + 2)
+            keyed[tokens[i][1]] = value
+            i = next_i
         else:
             value, i = parse_lua_value(tokens, i)
             items.append(value)
@@ -888,6 +918,26 @@ def read_portrait_shots(sv_path):
         sys.exit("cannot read PortraitShots from %s -- the file looks truncated "
                  "or damaged" % sv_path)
     return shots if isinstance(shots, list) else []
+
+
+def read_portrait_guide_picks(sv_path):
+    """{encounterID: file id} the studio's guide picker stored in a SavedVariables
+    file (PortraitGuidePicks); {} if none."""
+    text = read_text(sv_path)
+    marker = '["PortraitGuidePicks"]'
+    at = text.find(marker)
+    if at < 0:
+        return {}
+    try:
+        tokens = tokenize_lua(text[at + len(marker):])
+        if not tokens or tokens[0] != "=":
+            return {}
+        picks, _ = parse_lua_value(tokens, 1)
+    except (IndexError, ValueError, TypeError):
+        sys.exit("cannot read PortraitGuidePicks from %s -- the file looks truncated "
+                 "or damaged" % sv_path)
+    return {int(k): int(v) for k, v in picks.items()
+            if isinstance(k, int) and isinstance(v, int)} if isinstance(picks, dict) else {}
 
 
 def screenshot_stamp(filename):
@@ -1019,7 +1069,8 @@ _math = getattr(ImageMath, "unsafe_eval", None) or ImageMath.eval
 def off_backdrop(im, key, tolerance=PLATE_TOLERANCE):
     """Mask (255 where set) of the pixels further from `key` than the keyer's reach."""
     rgb = im.convert("RGB")
-    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key[:3])).split()
+    key = tuple(int(round(c)) for c in key[:3])
+    r, g, b = ImageChops.difference(rgb, Image.new("RGB", rgb.size, key)).split()
     off = ImageChops.add(ImageChops.add(r, g), b)
     return off.point(lambda v: 255 if v > tolerance * 3 else 0)
 
@@ -1105,21 +1156,32 @@ def plates_agree(on_magenta, on_green, tolerance=24):
     Where they do not, something other than the creature changed. Only pixels
     that are solid on at least one plate are judged, so faint halos and bare
     backdrop never count.
+
+    "The same amount" is in proportion to the gap in each channel, read off the
+    plates as difference_matte does: a colour grade over the whole screen left
+    the Hall of Thanes backdrops 19 apart in red and about 60 in green and blue,
+    so equal shifts called every pixel of the frame a mismatch. What is judged
+    is how far a pixel's shift strays from the line of the gap.
     """
     if on_magenta.size != on_green.size:
         return False
-    solid = ImageChops.lighter(off_backdrop(on_magenta, MAGENTA, tolerance),
-                               off_backdrop(on_green, GREEN, tolerance))
+    mag_key, grn_key = backdrop_colour(on_magenta), backdrop_colour(on_green)
+    solid = ImageChops.lighter(off_backdrop(on_magenta, mag_key, tolerance),
+                               off_backdrop(on_green, grn_key, tolerance))
     union = solid.histogram()[255]
     if not union:
         return True
-    m = on_magenta.convert("RGB").split()
-    g = on_green.convert("RGB").split()
-    shifts = (ImageChops.subtract(m[0], g[0]), ImageChops.subtract(g[1], m[1]),
-              ImageChops.subtract(m[2], g[2]))
-    high = ImageChops.lighter(ImageChops.lighter(shifts[0], shifts[1]), shifts[2])
-    low = ImageChops.darker(ImageChops.darker(shifts[0], shifts[1]), shifts[2])
-    odd = ImageChops.subtract(high, low).point(lambda v: 255 if v > tolerance else 0)
+    mag = [band.convert("F") for band in on_magenta.convert("RGB").split()]
+    grn = [band.convert("F") for band in on_green.convert("RGB").split()]
+    gap = [m - g for m, g in zip(mag_key, grn_key)]
+    shifts = [_math("m - g", m=m, g=g) for m, g in zip(mag, grn)]
+    along = _math("(s0 * d0 + s1 * d1 + s2 * d2) / dd", s0=shifts[0], s1=shifts[1],
+                  s2=shifts[2], d0=gap[0], d1=gap[1], d2=gap[2],
+                  dd=max(1.0, sum(d * d for d in gap)))
+    stray = _math("(s0 - t * d0) ** 2 + (s1 - t * d1) ** 2 + (s2 - t * d2) ** 2",
+                  s0=shifts[0], s1=shifts[1], s2=shifts[2], t=along,
+                  d0=gap[0], d1=gap[1], d2=gap[2])
+    odd = _math("convert((s > k) * 255, 'L')", s=stray, k=float(tolerance ** 2))
     differ = ImageChops.multiply(odd, solid).histogram()[255]
     return differ <= union * AGREE_SHARE
 
@@ -1131,25 +1193,44 @@ def matte(on_magenta, on_green):
     alone -- the magenta one, unless the creature is purple enough that magenta
     has bled into it, or magenta ate it altogether, then the green. Each plate
     is keyed at most once.
+
+    Each plate is keyed on its own backdrop as read off its corners, not on
+    MAGENTA and GREEN, for the reason difference_matte gives. A backdrop out
+    of the keyer's reach of the studio's colour means something graded the
+    whole screen, creature included, so the note says so: the cut-out is the
+    right shape but its colours are not the model's.
     """
     if on_magenta is None and on_green is None:
         sys.exit("no plate to matte")
+    mag_key = backdrop_colour(on_magenta) if on_magenta is not None else MAGENTA
+    grn_key = backdrop_colour(on_green) if on_green is not None else GREEN
+    out, note = _matte(on_magenta, on_green, mag_key, grn_key)
+    tinted = [name for name, key, studio in (("magenta", mag_key, MAGENTA),
+                                             ("green", grn_key, GREEN))
+              if sum(abs(k - s) for k, s in zip(key, studio)) > PLATE_TOLERANCE * 3]
+    if tinted:
+        note += ", backdrop tinted (%s) - reshoot" % " and ".join(tinted)
+    return out, note
+
+
+def _matte(on_magenta, on_green, mag_key, grn_key):
+    """matte's choice of method, with the backdrops already read."""
     if on_magenta is not None and on_green is not None:
-        if (creature_box(on_magenta, MAGENTA) is None
-                and creature_box(on_green, GREEN) is None):
+        if (creature_box(on_magenta, mag_key) is None
+                and creature_box(on_green, grn_key) is None):
             return Image.new("RGBA", on_magenta.size, (0, 0, 0, 0)), "no creature"
         if plates_agree(on_magenta, on_green):
             return difference_matte(on_magenta, on_green), "two plates"
     if on_magenta is None:
-        return single_plate(on_green, GREEN), "green only"
-    keyed = single_plate(on_magenta, MAGENTA)
+        return single_plate(on_green, grn_key), "green only"
+    keyed = single_plate(on_magenta, mag_key)
     if on_green is not None:
         mask = keyed.split()[3].point(lambda v: 255 if v > SOLID_ALPHA else 0)
         if mask.histogram()[255] < MIN_CREATURE:
-            return single_plate(on_green, GREEN), "green only"
+            return single_plate(on_green, grn_key), "green only"
         r, g, b = ImageStat.Stat(keyed.convert("RGB"), mask).mean
         if r > BLEED_RED and b > BLEED_BLUE and g < BLEED_GREEN:
-            return single_plate(on_green, GREEN), "green only"
+            return single_plate(on_green, grn_key), "green only"
     return keyed, "magenta only"
 
 
@@ -1279,6 +1360,22 @@ def head_top(alpha, min_run=None):
     return None
 
 
+# What trails behind a bust, as a share of the frame's height: a column with
+# less of the creature in it than this, and clear of the bottom edge, is tail
+# and not body. The Shaper's Terrace raptors' tails are a tenth to a fifth of
+# the frame deep and the chest in front of them a half; 0.2 and 0.3 trim the
+# same columns.
+TRAIL_SHARE = 0.25
+
+# A creature is side on, with a tail to leave out of its width, when one end of
+# what the frame shows trails further than the other by this share of it. The
+# raptors' tails are a third of their length and their snouts trail nothing.
+# Facing the camera the two ends match -- a spider's legs trail as far on
+# either side -- or neither is long: the tip of Twilight Commander Zarmok's
+# shoulder plate is a fiftieth of him.
+TAIL_SHARE = 0.15
+
+
 def _row_widths(solid, box):
     """{shot row: first-to-last solid width} for each row of `box`."""
     band = solid.crop(box)
@@ -1315,8 +1412,10 @@ def bust_crop(alpha, variant):
     the creature's height at HEAD_ROWS[variant] of the 64, made taller where
     that would draw the bust wider than bust_width_max. Otherwise the height
     is searched so the creature's width on its bottom row, scaled to 128, lands
-    nearest WIDTH_TARGET[variant]. The box may run past the shot; the renderer
-    pads that with clear pixels.
+    nearest WIDTH_TARGET[variant], and then made taller where that would draw
+    the bust wider than bust_width_max too -- for a creature side on, the bust
+    without its tail. The box may run past the shot; the renderer pads that
+    with clear pixels.
 
     The search runs from the crop that takes in the whole creature downwards
     and stops at the first height that reaches the width. Searching every height
@@ -1371,6 +1470,52 @@ def bust_crop(alpha, variant):
         y0 = crop_top(h)
         return solid.crop((0, max(0, y0), solid.width, min(solid.height, y0 + h))).getbbox()
 
+    # The creature column by column, for bust(): column x of the box is
+    # columns[x * deep:(x + 1) * deep], top to bottom.
+    columns = solid.crop(box).transpose(Image.TRANSPOSE).tobytes()
+    deep = box[3] - box[1]
+
+    def bust(h):
+        """(first column, past the last) of what a crop `h` tall shows of the
+        creature, without the tail of one seen side on.
+
+        The head is taken to be at the end that does not trail (TRAIL_SHARE,
+        TAIL_SHARE), so nothing here looks for a head. That is wrong for a
+        creature that is thin for a long way in front and bulky behind -- a
+        long neck or snout held level, a spear carried forwards -- whose front
+        is then the part left out of the width and run off the frame.
+        """
+        y0 = crop_top(h)
+        rows = (max(0, y0 - box[1]), min(deep, y0 + h - box[1]))
+
+        def depth(x):
+            return columns.count(b"\xff", x * deep + rows[0], x * deep + rows[1])
+
+        def trails(x):
+            # Thin, clear of the bottom edge, and one piece: a tail is a
+            # single stroke, where a spider's legs cross each column twice
+            # or more and are not to be told from the rest of the spider.
+            column = columns[x * deep + rows[0]:x * deep + rows[1]]
+            return (depth(x) < TRAIL_SHARE * h and column[-1] != 255
+                    and column.count(b"\x00\xff") + (column[0] == 255) == 1)
+
+        first, last = 0, box[2] - box[0] - 1
+        while first < last and not depth(first):
+            first += 1
+        while last > first and not depth(last):
+            last -= 1
+        left = right = 0
+        while first + left < last and trails(first + left):
+            left += 1
+        while last - right > first and trails(last - right):
+            right += 1
+        tail = TAIL_SHARE * (last - first + 1)
+        if left - right >= tail:
+            first += left
+        elif right - left >= tail:
+            last -= right
+        return box[0] + first, box[0] + last + 1
+
     if found is None:
         h = max(2, int(round(HEAD_SHARE * height * HEIGHT / HEAD_ROWS[variant])))
         # Taller, and so smaller, until the bust is no wider than the template's.
@@ -1386,11 +1531,23 @@ def bust_crop(alpha, variant):
         h = tallest
     else:
         h = max(2, int(round(height * BUST_SHARE[variant])))
-    y0 = crop_top(h)
     # Centred on what is in the frame, not on the whole creature: a tail or an
     # outstretched arm below the cut should not pull the bust sideways.
-    shown = band(h)
-    middle = (shown[0] + shown[2]) / 2.0
+    shown = band(h)[0::2]
+    if found is not None and (shown[1] - shown[0]) * WIDTH / (2.0 * h) > bust_width_max(variant):
+        # Wider than the template's busts, as an upright one is not allowed to
+        # be: taller, and so smaller, until the bust fits -- for a creature
+        # side on, the bust without its tail, which is left to run off behind
+        # it. Where nothing short of the whole creature fits (a robe's hem, a
+        # spider's legs) the crop stands, or every variant would be that one.
+        limit = bust_width_max(variant)
+        for fitted in range(h, tallest):
+            fits = bust(fitted)
+            if (fits[1] - fits[0]) * WIDTH / (2.0 * fitted) <= limit:
+                h, shown = fitted, fits
+                break
+    y0 = crop_top(h)
+    middle = (shown[0] + shown[1]) / 2.0
     x0 = int(round(middle - CENTRE_TARGET * 2 * h / float(WIDTH)))
     return (x0, y0, x0 + 2 * h, y0 + h)
 
@@ -1454,6 +1611,229 @@ def candidates(rgba):
     return out
 
 
+# Framing a cut like a retail portrait.
+#
+# Forever mostly reuses creature models that retail already drew a journal
+# portrait of -- Plunder is the model of retail's Ancient Stone Keeper -- and
+# that portrait is the framing to copy: where the crown sits, where the middle
+# sits, and how much of the creature the bottom edge leaves in. Retail's
+# portraits carry no shadow, so they are measured as they are and the shadow
+# goes on afterwards, as for any other cut.
+
+# A guide's bottom this close to the edge is a cut, not feet: retail's own
+# portraits stop a row or two short, which is why the standard's "bottom" is 62.
+CUT_SLACK = 2
+
+# The scales like_crop tries, as steps of this share of the crop's height; the
+# best is then refined in steps a tenth the size. 2% of a 64-row frame is about
+# a row, which is all the precision there is to want.
+LIKE_STEP = 0.02
+
+# The smallest crop like_crop tries, as a share of the one that cuts at the
+# feet: at a tenth the creature's head alone overfills the frame.
+LIKE_MIN_SHARE = 0.1
+
+# How many columns wider than the guide a framing may draw the creature. The
+# overlap alone is fooled by a pose: Plunder holds his arms out where retail's
+# Ancient Stone Keeper (the same model) hangs them, and the best overlap was a
+# crop of his face, arms spanning the whole frame as the Keeper's shoulders
+# span retail's. Asking for no more width than retail drew rules those out.
+LIKE_WIDTH_SLACK = 2
+
+
+def _mass_x(solid, box):
+    """The solid pixels' mean column within `box`, in `solid`'s own columns."""
+    band = solid.crop(box)
+    columns = list(pixels(band.resize((band.width, 1), Image.BOX)))
+    total = float(sum(columns))
+    if not total:
+        return (box[0] + box[2]) / 2.0
+    return box[0] + sum((x + 0.5) * v for x, v in enumerate(columns)) / total
+
+
+def guide_metrics(im):
+    """What defines a portrait's framing, or None when there is nothing in it.
+
+    `measure`'s numbers (top, bottom, left, width, centre_x, coverage) and:
+
+    - `right`, the bbox's right edge;
+    - `crown`, head_top's crown: the first row wide enough to be a head, so a
+      horn or an ear tip does not set the frame;
+    - `mass_x`, the mean column of the solid pixels: the middle a weapon or
+      an outstretched arm does not drag sideways, as it does the bbox's;
+    - `cut`, whether the bottom edge cuts the creature (a bust) rather than
+      it standing clear of it (a whole body);
+    - `crown_to_cut`, the rows from the crown to the bottom edge for a bust,
+      None for a whole body; `body_rows`, crown to the bottom of the creature.
+    """
+    alpha = im.getchannel("A")
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if not box:
+        return None
+    m = measure(im)
+    crown = head_top(alpha)
+    crown = box[1] if crown is None else crown
+    cut = box[3] >= im.height - CUT_SLACK
+    m.update(right=box[2], crown=crown, mass_x=_mass_x(solid, box), cut=cut,
+             crown_to_cut=im.height - crown if cut else None,
+             body_rows=box[3] - crown)
+    return m
+
+
+def like_crop(alpha, guide):
+    """(x0, y0, x1, y1) of the 2:1 crop of a shot framing the creature as the
+    128x64 `guide` frames its own, or None if either is empty.
+
+    The crown always lands on the guide's crown row and the middle (mass_x) on
+    the guide's. The scale is what has to be found: a bust is cut off by the
+    bottom edge, so the guide alone does not say how much of the creature its
+    `crown_to_cut` rows are. Each scale from a crop cut at the creature's feet
+    down to LIKE_MIN_SHARE of that is tried, and the one whose silhouette
+    overlaps the guide's most (intersection over union, solid pixels) wins,
+    among those drawing it no wider than the guide (LIKE_WIDTH_SLACK); only if
+    none is that narrow is every scale in the running. For the same model in
+    the same pose that is the guide's own framing.
+
+    The trade-off, when the proportions differ -- another pose, arms out where
+    retail's hang, a bigger weapon: crown and middle still match exactly, but
+    no scale matches everywhere. The width rule then decides: a creature
+    spread wider than retail's comes out smaller than retail's (cut lower down
+    the body), and the overlap settles the rest. A guide that stands clear
+    of the bottom edge is matched without a search: crown to feet takes the
+    guide's crown-to-bottom rows.
+
+    A guide of another size is resized to 128x64 first, so long as it is 2:1;
+    one that is not is refused rather than measured as if it were.
+    """
+    if guide.size != (WIDTH, HEIGHT):
+        if guide.width != 2 * guide.height:
+            sys.exit("the guide is %dx%d, not 2:1 like a 128x64 portrait -- "
+                     "frame by a retail journal portrait" % guide.size)
+        guide = guide.convert("RGBA").resize((WIDTH, HEIGHT), Image.LANCZOS)
+    g = guide_metrics(guide)
+    solid = _solid(alpha)
+    box = solid.getbbox()
+    if g is None or not box:
+        return None
+    top = head_top(alpha)
+    top = box[1] if top is None else top
+    height = box[3] - top
+    guide_solid = _solid(guide.getchannel("A")).resize((WIDTH, HEIGHT))
+
+    def frame(h):
+        h = max(2, int(round(h)))
+        y0 = int(round(top - g["crown"] * h / float(HEIGHT)))
+        band = solid.crop((0, max(0, y0), solid.width,
+                           min(solid.height, y0 + h))).getbbox()
+        if band:
+            middle = _mass_x(solid, (band[0], max(0, y0) + band[1],
+                                     band[2], max(0, y0) + band[3]))
+        else:
+            middle = (box[0] + box[2]) / 2.0
+        # 2h shot pixels across 128 columns: h/64 of them to a column.
+        x0 = int(round(middle - g["mass_x"] * h / float(HEIGHT)))
+        return (x0, y0, x0 + 2 * h, y0 + h)
+
+    if not g["cut"]:
+        return frame(height * HEIGHT / float(max(1, g["body_rows"])))
+
+    def overlap(crop):
+        """(intersection over union with the guide, whether no wider than it)."""
+        shown = _solid(alpha.crop(crop).resize((WIDTH, HEIGHT), Image.BILINEAR))
+        both = ImageChops.multiply(shown, guide_solid).histogram()[255]
+        either = ImageChops.lighter(shown, guide_solid).histogram()[255]
+        box = shown.getbbox()
+        narrow = bool(box) and box[2] - box[0] <= g["width"] + LIKE_WIDTH_SLACK
+        return (both / float(either) if either else 0.0), narrow
+
+    def best(heights):
+        scored = [overlap(frame(h)) + (h,) for h in heights]
+        fits = [s for s in scored if s[1]] or scored
+        return max((iou, -h, h) for iou, _, h in fits)[2]
+
+    longest = height * HEIGHT / float(g["crown_to_cut"])
+    heights, h = [], longest
+    while h >= max(2, longest * LIKE_MIN_SHARE):
+        heights.append(h)
+        h *= 1 - LIKE_STEP
+    found = best(heights)
+    fine = LIKE_STEP / 10
+    found = best([found * (1 + fine * k) for k in range(-10, 11)])
+    return frame(found)
+
+
+# Which retail portrait guides which boss: data/PortraitGuides.lua, written by
+# tools/gen_portrait_guides.py and read by the studio's guide overlay too.
+#   PortraitGuides = {
+#       [3494] = { file = 607538, boss = "Ancient Stone Keeper",
+#                  name = "UI-EJ-BOSS-Ancient Stone Keeper", match = "model" }, ...
+#   }
+GUIDES_PATH = os.path.join(AG_ROOT, "data", "PortraitGuides.lua")
+
+# The guide's portrait is looked for under its `name` in these formats: the
+# NAS copy of retail's art is BLP, and a PNG made from one with blp2png works.
+GUIDE_FORMATS = (".blp", ".png")
+
+
+def read_lua_table(path, name):
+    """The table a data file assigns to the global `name`, or None.
+
+    Read with the SavedVariables tokenizer, no Lua run: the table is all
+    literals. None when there is no file -- it is generated, and a branch can
+    predate it -- or no such table in it.
+    """
+    if not os.path.exists(path):
+        return None
+    text = read_text(path)
+    start = re.search(r"^%s\s*=" % re.escape(name), text, re.M)
+    if not start:
+        return None
+    end = re.search(r"^\}", text[start.end():], re.M)
+    body = text[start.end():start.end() + end.end()] if end else text[start.end():]
+    try:
+        table, _ = parse_lua_value(tokenize_lua(body), 0)
+    except (IndexError, ValueError, TypeError, KeyError):
+        sys.exit("cannot read %s from %s -- regenerate it with "
+                 "tools/gen_portrait_guides.py" % (name, path))
+    return table
+
+
+def read_portrait_guides(path=GUIDES_PATH):
+    """{encounterID: {file, boss, name, match}} from data/PortraitGuides.lua;
+    {} when there is none."""
+    guides = read_lua_table(path, "PortraitGuides")
+    return guides if isinstance(guides, dict) else {}
+
+
+# Every retail portrait a guide can be picked from in game: data/PortraitGuideCatalog.lua,
+# written by tools/gen_portrait_guides.py --catalog. The studio stores a pick as
+# SavedVariables.PortraitGuidePicks[encounterID] = file id.
+CATALOG_PATH = os.path.join(AG_ROOT, "data", "PortraitGuideCatalog.lua")
+
+# What a pick is recorded as in a guide's `match`: the maintainer chose it, so
+# its like candidate is trusted (LIKE_TRUSTED) whatever model it shows.
+PICK_MATCH = "pick"
+
+
+def read_portrait_catalog(path=CATALOG_PATH):
+    """{file id: {file, name, boss}} from the catalog; {} when there is none."""
+    entries = read_lua_table(path, "PortraitGuideCatalog")
+    if isinstance(entries, dict):
+        entries = list(entries.values())
+    return {e["file"]: e for e in entries or [] if isinstance(e, dict) and "file" in e}
+
+
+def find_guide_image(folder, guide):
+    """The path of `guide`'s portrait in `folder`, matched on its `name` in any
+    case, or None."""
+    wanted = {(guide["name"] + ext).lower() for ext in GUIDE_FORMATS}
+    for name in sorted(os.listdir(folder)):
+        if name.lower() in wanted:
+            return os.path.join(folder, name)
+    return None
+
+
 # Picking, the contact sheet and wiring.
 #
 # Nothing is wired that has not been on the sheet first. `run_auto` cuts the
@@ -1462,9 +1842,26 @@ def candidates(rgba):
 # lists, and refuses if one has changed since -- so what reaches images/ is what
 # the maintainer looked at.
 
-# The order a pick is tried in: the medium bust is the template's own framing,
-# a tighter one is the next-best likeness, and the whole creature is last.
-PICK_ORDER = ("medium", "tight", "loose")
+# The candidate framed like a boss's retail guide, when it has one, and the
+# sheet cell that shows the guide itself beside it (never a candidate).
+LIKE = "like"
+RETAIL = "retail"
+
+# The order a pick is tried in: retail's own framing of the same model when
+# there is a guide, then the medium bust, the template's own framing; a
+# tighter one is the next-best likeness, and the whole creature is last.
+PICK_ORDER = (LIKE, "medium", "tight", "loose")
+
+# The guide matches the like candidate is picked first for: the same creature,
+# or at least the same boss by name. A guide matched only by race body or
+# creature family frames another creature, so its like candidate is still on
+# the sheet but comes after the usual order.
+LIKE_TRUSTED = ("display", "skin", "model", "name", PICK_MATCH)
+
+
+def like_trusted(guide):
+    """Whether `guide`'s like candidate may be picked ahead of the others."""
+    return bool(guide) and guide.get("match") in LIKE_TRUSTED
 
 # The sheet: one row per boss, three candidates at 3x so the edges can be judged.
 SHEET_BACKGROUND = (40, 34, 28)
@@ -1480,18 +1877,21 @@ SHEET_LINE = 18
 SHEET_LABEL = 22 + SHEET_LINE
 
 
-def choose(results, override):
+def choose(results, override, like_first=True):
     """The variant to wire, or None when none is good enough.
 
     `results` maps variant to the names of the standard's rules it fails. An
     override wins even over a failing candidate -- the maintainer has looked --
-    and "none" says no candidate is good enough.
+    and "none" says no candidate is good enough. Without `like_first` the like
+    candidate is tried last (see LIKE_TRUSTED).
     """
     if override == "none":
         return None
     if override:
         return override
-    for variant in PICK_ORDER:
+    order = PICK_ORDER if like_first else (
+        tuple(v for v in PICK_ORDER if v != LIKE) + (LIKE,))
+    for variant in order:
         if variant in results and not results[variant]:
             return variant
     return None
@@ -1512,15 +1912,18 @@ def sheet_font():
 
 def draw_sheet(rows, path):
     """Write the contact sheet for `rows`,
-    [(title, pick, [(variant, image, failed, warnings)])].
+    [(title, pick, [(variant, image, failed, warnings[, label])])].
 
     Failed rules are in red beside the variant's name, and warnings -- a flat
     top that may be a cut -- in amber on the line below, so a candidate the
-    pick passed still shows what was doubtful about it.
+    pick passed still shows what was doubtful about it. `label`, when given,
+    is drawn in place of the variant's name: the like candidate and the retail
+    portrait beside it are labelled with the retail boss.
     """
     cell_w, cell_h = WIDTH * SHEET_SCALE, HEIGHT * SHEET_SCALE
     row_h = SHEET_TITLE + cell_h + SHEET_LABEL + SHEET_GAP
-    width = len(VARIANTS) * (cell_w + SHEET_GAP) + SHEET_GAP
+    columns = max([len(VARIANTS)] + [len(shown) for _, _, shown in rows])
+    width = columns * (cell_w + SHEET_GAP) + SHEET_GAP
     sheet = Image.new("RGB", (width, SHEET_GAP + row_h * max(1, len(rows))),
                       SHEET_BACKGROUND)
     draw = ImageDraw.Draw(sheet)
@@ -1528,7 +1931,9 @@ def draw_sheet(rows, path):
     for n, (title, pick, shown) in enumerate(rows):
         top = SHEET_GAP + n * row_h
         draw.text((SHEET_GAP, top), title, fill=SHEET_TEXT, font=font)
-        for i, (variant, im, failed, warnings) in enumerate(shown):
+        for i, cell in enumerate(shown):
+            variant, im, failed, warnings = cell[:4]
+            label = cell[4] if len(cell) > 4 else variant
             left = SHEET_GAP + i * (cell_w + SHEET_GAP)
             y = top + SHEET_TITLE
             big = im.resize((cell_w, cell_h), Image.NEAREST)
@@ -1536,9 +1941,10 @@ def draw_sheet(rows, path):
             if variant == pick:
                 draw.rectangle((left - 2, y - 2, left + cell_w + 1, y + cell_h + 1),
                                outline=SHEET_GOLD, width=3)
-            draw.text((left, y + cell_h + 4), variant, fill=SHEET_TEXT, font=font)
+            draw.text((left, y + cell_h + 4), label, fill=SHEET_TEXT, font=font)
             if failed:
-                draw.text((left + 70, y + cell_h + 4), ", ".join(failed),
+                after = max(70, int(draw.textlength(label, font=font)) + 12)
+                draw.text((left + after, y + cell_h + 4), ", ".join(failed),
                           fill=SHEET_RED, font=font)
             if warnings:
                 draw.text((left + 70, y + cell_h + 4 + SHEET_LINE),
@@ -1546,11 +1952,29 @@ def draw_sheet(rows, path):
     sheet.save(path)
 
 
-def run_auto(shots_dir, sv_path, picks, work_dir):
+def run_auto(shots_dir, sv_path, picks, work_dir, guides_dir=None,
+             guides_path=GUIDES_PATH, catalog_path=CATALOG_PATH):
     """Cut candidates for every shot boss; write the sheet and manifest, return the sheet.
 
     `picks` maps a boss name to a variant or "none", overriding `choose`.
+    With `guides_dir`, a folder of retail portraits, a boss with an entry in
+    `guides_path` (data/PortraitGuides.lua) also gets a LIKE candidate framed
+    by like_crop on its guide, and the guide is drawn beside the candidates.
+    A portrait picked in game (PortraitGuidePicks in `sv_path`, a catalog file
+    id per encounter) replaces the generated guide for that boss and counts as
+    trusted; one the catalog does not know is reported and the generated guide
+    stands.
     """
+    guides = read_portrait_guides(guides_path) if guides_dir else {}
+    guide_picks = read_portrait_guide_picks(sv_path) if guides_dir else {}
+    catalog = read_portrait_catalog(catalog_path) if guide_picks else {}
+    unknown_picks = {}
+    for encounter_id, file_id in guide_picks.items():
+        if file_id in catalog:
+            guides[encounter_id] = {"file": file_id, "boss": catalog[file_id]["boss"],
+                                    "name": catalog[file_id]["name"], "match": PICK_MATCH}
+        else:
+            unknown_picks[encounter_id] = file_id
     records = read_portrait_shots(sv_path)
     files = glob.glob(os.path.join(shots_dir, "*"))
     try:
@@ -1617,9 +2041,9 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         if not hit:
             sys.exit("--pick names %s, which is not among the shot bosses: %s"
                      % (name, ", ".join(sorted(boss for _, boss in bosses))))
-        if variant != "none" and variant not in VARIANTS:
-            sys.exit("--pick %s=%s: the variant is tight, medium, loose or none"
-                     % (name, variant))
+        if variant != "none" and variant not in VARIANTS + (LIKE,):
+            sys.exit("--pick %s=%s: the variant is tight, medium, loose, %s or none"
+                     % (name, variant, LIKE))
         for b in hit:
             forced[b] = variant
 
@@ -1635,7 +2059,18 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
         else:
             rgba, note = matte(*plates)
         on_head = bool(rgba) and framed_on_head(rgba.getchannel("A"))
-        for variant, im in (candidates(rgba) if rgba else {}).items():
+        cut = candidates(rgba) if rgba else {}
+        guide, guide_im, labels = guides.get(encounter_id), None, {}
+        if guide:
+            found = find_guide_image(guides_dir, guide)
+            guide = dict(guide, image=os.path.basename(found) if found else None)
+            if found:
+                guide_im = open_any(found)
+                crop = like_crop(rgba.getchannel("A"), guide_im) if cut else None
+                if crop:
+                    cut[LIKE] = render_candidate(rgba, crop)
+                    labels[LIKE] = "like %s" % guide["boss"]
+        for variant, im in cut.items():
             file = "%s-%d-%s.png" % (key, encounter_id, variant)
             im.save(os.path.join(work_dir, file))
             failures, warned = judge(measure(im), on_head)
@@ -1645,13 +2080,17 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
             info[variant] = {
                 "file": file, "sha256": file_sha256(os.path.join(work_dir, file)),
                 "failed": failed, "warnings": warnings}
-            shown.append((variant, im, failed, warnings))
+            shown.append((variant, im, failed, warnings)
+                         + ((labels[variant],) if variant in labels else ()))
+        if guide_im is not None:
+            shown.append((RETAIL, guide_im, [], [], "retail %s (%s)" % (
+                guide["boss"], guide["match"])))
         override = forced.get((encounter_id, boss))
         if override not in (None, "none") and override not in info:
             sys.exit("--pick %s=%s: %s" % (boss, override, (
                 "available: %s" % ", ".join(info) if info else
                 "no candidates for this boss (%s), only none is possible" % note)))
-        pick = choose(results, override)
+        pick = choose(results, override, like_trusted(guide))
         edge = bool(info) and touches_edge(rgba.getchannel("A"))
         clipped = clipped_sides(rgba.getchannel("A")) if info else []
         entries.append({"boss": boss, "instance": group["instance"],
@@ -1659,7 +2098,7 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                         "forced": (encounter_id, boss) in forced,
                         "framed_on_head": on_head,
                         "matte": note, "touches_edge": edge, "clipped": clipped,
-                        "candidates": info})
+                        "guide": guide, "candidates": info})
         # A plain hyphen: Pillow's default font draws an em dash as a box.
         if rgba is None:
             title = "%s (%s) - needs the studio (shot failed)" % (boss, group["instance"])
@@ -1668,6 +2107,10 @@ def run_auto(shots_dir, sv_path, picks, work_dir):
                 boss, group["instance"], note, ", touches edge" if edge else "",
                 ", clipped (%s)" % ", ".join(clipped) if clipped else "",
                 ", needs the studio" if pick is None else "")
+        if guide and not guide["image"]:
+            title += ", guide %s not in %s" % (guide["name"], guides_dir)
+        if encounter_id in unknown_picks:
+            title += ", pick %d not in the catalog" % unknown_picks[encounter_id]
         rows.append((title, pick, shown))
 
     sheet = os.path.join(work_dir, "sheet.png")
@@ -1796,7 +2239,11 @@ def cmd_auto(args):
         print("\ndata files updated; check the result in game or with `check --all`.")
         return
 
-    sheet = run_auto(args.shots, args.sv, picks, work)
+    if args.guides and not os.path.exists(args.guides_file):
+        print("  no %s, so no guides: every boss gets the usual three"
+              % args.guides_file)
+    sheet = run_auto(args.shots, args.sv, picks, work, args.guides, args.guides_file,
+                     args.catalog_file)
     with open(os.path.join(work, "manifest.json"), encoding="utf-8") as fh:
         manifest = json.load(fh)
     needs = 0
@@ -1831,6 +2278,10 @@ def main():
                         "the backdrop's colour survives (default: one output pixel)")
     b.add_argument("--no-shadow", action="store_true",
                    help="skip the drop shadow the shipped portraits all carry")
+    b.add_argument("--like", metavar="PORTRAIT",
+                   help="a retail UI-EJ-BOSS portrait (BLP or PNG) of the same "
+                        "model: frame the cut as it is framed, instead of "
+                        "--height and --centre-x")
     b.add_argument("--out", help="write here instead of images/")
     b.add_argument("--dry-run", action="store_true")
     b.set_defaults(func=cmd_build)
@@ -1845,7 +2296,7 @@ def main():
                         "can be counted -- 242,0,242 for magenta, 0,242,0 for green")
     c.set_defaults(func=cmd_check)
 
-    w = sub.add_parser("worklist", help="bosses still carrying the placeholder")
+    w = sub.add_parser("worklist", help="bosses on the placeholder or with no portrait")
     w.add_argument("--names", action="store_true",
                    help="print just the filenames to shoot, one per line")
     w.set_defaults(func=cmd_worklist)
@@ -1867,13 +2318,25 @@ def main():
     a.add_argument("shots", help="the Screenshots folder")
     a.add_argument("sv", help="the SavedVariables file, AdventureGuideClassic.lua")
     a.add_argument("--pick", action="append", default=[], metavar="NAME=VARIANT",
-                   help="override one boss: tight, medium, loose or none; "
+                   help="override one boss: tight, medium, loose, like (with "
+                        "--guides) or none; "
                         "naming a boss also replaces a portrait that already passes")
     a.add_argument("--work", metavar="DIR",
                    help="where the candidates, sheet and manifest go "
                         "(default <shots>/agc-auto)")
     a.add_argument("--wire", action="store_true",
                    help="wire exactly what the latest sheet showed; no --pick")
+    a.add_argument("--guides", metavar="DIR",
+                   help="folder of retail UI-EJ-BOSS portraits: a boss with an "
+                        "entry in data/PortraitGuides.lua also gets a candidate "
+                        "framed like its guide, shown beside the guide")
+    a.add_argument("--guides-file", metavar="LUA", default=GUIDES_PATH,
+                   help="read the guides from here instead of "
+                        "data/PortraitGuides.lua")
+    a.add_argument("--catalog-file", metavar="LUA", default=CATALOG_PATH,
+                   help="read the picker's catalog from here instead of "
+                        "data/PortraitGuideCatalog.lua (needed to honour "
+                        "PortraitGuidePicks in the SavedVariables file)")
     a.set_defaults(func=cmd_auto)
 
     args = ap.parse_args()

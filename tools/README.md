@@ -97,13 +97,24 @@ one of them, and an item Wowhead has not seen drop names nobody. Level-60 and ra
 coverage is thin for exactly that reason; `--refetch-missing` is how a later run
 picks up what Wowhead has learned since.
 
+**The two Forever raids were also cross-checked by hand against AtlasLoot.** Hyjal
+Summit and The Barrow Deeps were compared boss by boss with AtlasLootClassic Continued
+(All Forever Loot), file `AtlasLootContinued-Forever_13392.zip`, version 13392 of
+2026-12-27, and the gear and tier tokens it lists that no Forever tooltip contradicts
+were added. This tool does not read AtlasLoot; rerun that comparison by hand.
+
 **Only normal-difficulty encounters count.** Blackfathom Deeps, Gnomeregan and
 Sunken Temple also carry their Season of Discovery raid encounters in the same map
 (difficulties 198, 201, 215).
 
-**The Forever raids have no `DungeonEncounter` rows.** Hyjal Summit (map 2981) and
-The Barrow Deeps (3052) are listed only by their "Defeat the following encounters
-in ..." achievements, whose criteria are creature kills (npc ids) or encounter ids.
+**The Forever raids had no `DungeonEncounter` rows before build 1.60.1.71619.** Until
+then Hyjal Summit (map 2981) and The Barrow Deeps (3052) were listed only by their
+"Defeat the following encounters in ..." achievements, whose criteria are creature
+kills (npc ids) or encounter ids. That fallback remains for a map with no rows. The
+rows name some fights differently from the achievements ("Priestess of the Eclipse"
+for Anara Chillwind). Our encounters use the rows' names, and `MEMBERS` points the
+boss a tooltip or achievement names at the fight. A boss of ours with no
+`encounterID` is not seen by the parser at all, so give every encounter its id.
 
 ### Matching a dropper to a boss
 
@@ -303,6 +314,76 @@ as several, naming the combatant whose stats stand for it. Fights whose id
 points at an announcer rather than a fighter are left out: Blackrock Depths' Ring
 of Law resolves to the herald on the balcony, Karazhan's Opera Hall to Barnes.
 
+## gen_portrait_guides.py
+
+Writes `data/PortraitGuides.lua`: per encounterID, the retail Encounter Journal
+portrait of a creature sharing the boss's model, for the studio's guide overlay
+and for `make_bossportrait.py auto --guides` (see *Framing like retail*).
+
+```bash
+python tools/gen_portrait_guides.py <matches.json>
+python tools/gen_portrait_guides.py <matches.json> --out <scratch>/PortraitGuides.lua
+```
+
+`matches.json` is the matching run's report (not in the repo), keyed by
+encounterID, each boss with its retail candidates. One candidate per boss is
+kept, by how its model was matched, best first: `display` (same display id),
+`name` (same boss name), `skin` (same model and skin), `model` (same model, or
+retail's HD remake of it, after a plain match), `race` (same humanoid race body:
+framing only) and `family` (the same kind of creature: a pose guide at best).
+An unknown kind refuses rather than guessing its rank. Keys with no encounterID
+and bosses with no candidate are skipped.
+
+The portrait's `name` is the listfile's path, which is all lower case, given
+back the retail creature's capitals when the two agree once punctuation is
+dropped (`ui-ej-boss-skycapn kragg` -> `UI-EJ-BOSS-Skycapn Kragg`, the NAS
+spelling); otherwise the listfile's own spelling stands. `--guides` finds the
+file in any case either way.
+
+Entries already in the output for encounters the matches do not cover are kept
+exactly as written, comment included -- Plunder's guide is a seed, since the
+matching skips bosses that already have art. To keep a hand entry for an
+encounter the matches do cover, put "override" in its trailing comment
+(`-- Bjork, override: frames him better`). Everything else the matches cover is
+rewritten, so a second run on the same input changes nothing.
+
+### Guide catalog and the average guide
+
+Two more outputs from the same tool, for bosses the matching found no guide for:
+
+```bash
+python tools/gen_portrait_guides.py --catalog <ej-boss.csv> --names <JournalEncounterCreature.csv>
+python tools/gen_portrait_guides.py --average <folder of UI-EJ-BOSS-*.blp>
+```
+
+`--catalog` writes `data/PortraitGuideCatalog.lua`: every retail journal
+portrait, `{ file, name, boss }` sorted by boss, for the studio's guide picker.
+`<ej-boss.csv>` is the `id;path` lines of the community listfile under
+`interface/encounterjournal/ui-ej-boss-*`; `--names` (retail's
+`JournalEncounterCreature` table) gives the creature each file shows, else the
+file name does. The default art is left out, and so is everything at or above
+`CATALOG_MAX_FILE_ID` (1,000,000) in the generator: ids are allocated in the
+order art was added and the clients ship old art. That cut rests on four data
+points (607729, 607761 and 607805 load, 5875512 does not), not on any client's
+files, so check a picked guide in game.
+
+`--average` reads the catalog, finds each portrait in the folder by name
+(BLP or PNG, any case), sizes it to 128x64 as `like_crop` does, averages their
+alpha into a coverage map, smooths it and writes `images/PortraitGuideAverage.png`
+(512x256, 4x, since the studio draws it about 3.6x): white contour lines of that
+map, the studio's fallback guide. A crisp line is where half the portraits reach
+(a typical boss), a fainter one where 90% do (what every boss fills), a faint
+outer one where 10% do, and a very light fill sits inside the first.
+Portraits missing from the folder, or not 2:1, are left out and the count is
+printed.
+
+An in-game pick is stored as `PortraitGuidePicks = { [encounterID] = fileID }`
+in the SavedVariables file. `make_bossportrait.py auto --guides DIR` reads it,
+looks the file id up in the catalog (`--catalog-file` to read another), and
+uses that portrait instead of the generated guide for the boss, trusted for the
+`like` candidate. A pick whose portrait is not in DIR, or whose id is not in the
+catalog, is noted in the row title on the sheet and the run carries on.
+
 ## item_meta.tsv
 
 The filter reads item quality/class/slot from `tools/item_meta.tsv`:
@@ -430,12 +511,14 @@ is asked.
 | left margin | empty columns on the left | <= 25 | 0-25 |
 | centre | centre of the creature's box, x | 42-67 | 42.5-66.5, median 57 |
 | coverage | % of the 128x64 canvas that is creature | >= 23 | 23.4-62.1, median 37.7; the low end is the two goblins |
+| name | % of the strip behind the boss name (x 109 on) that is creature | <= 15 | not a template extreme: the most any shipped template, retail or hand-placed portrait fills is 10.3 (Plunder's fist), and the side-on raptors sent back as too big filled 22-57 |
 | flat top (warning only) | longest straight run on the top row, when that row is below y 0 | <= 16 | 1-16 |
 
 What the template is telling the artist: frame the head and shoulders, not the
 body. Crown in the top third, chest running off the bottom edge, at least half the
 canvas wide, and sitting left of the middle because the boss name is drawn over
-the right-hand side (the `[warn]` about the name strip still covers x 109 on).
+the right-hand side. A horn or an elbow under the name is the template's own
+habit and only draws the `[warn]` about the name strip; a head there fails `name`.
 
 Two failures it cannot measure. A head cut off at the neck still has a top row
 and a width; Unstable Sentinel fails only because what is left sits one row too
@@ -533,7 +616,9 @@ on a theory about bounding boxes that the numbers flatly refused, then reverted.
 
 ### The whole job, three steps
 
-1. `worklist --names` prints one filename per boss still on the placeholder id.
+1. `worklist --names` prints one filename per boss still on the placeholder id,
+   or with no `portrait` line at all. `--wire` below can only repoint an existing
+   line, so give one of those a `portrait = 521744,` line first.
 2. Shoot those models, saving each under the name it printed. Capitalisation,
    spaces, underscores and apostrophes are all ignored when matching, so
    `lyn_the_ignored.png` finds Lyn the Ignored.
@@ -561,8 +646,10 @@ magenta and once on green, and logs each shot to `SavedVariables.PortraitShots`.
    all then uses the saved turn of each model Turn was pressed on, and leaves the
    rest at their own resting turn -- Zoom or Lift alone saves a pose but not a
    turn. Zoom, lift and pan are fixed.
-   Shoot all walks the bosses in the studio's current scope, so with "Needs art"
-   on it shoots only the bosses still carrying the placeholder.
+   Shoot all walks the selected instance's bosses in the browser's current list,
+   so with the "Missing only" box ticked it shoots only the bosses still needing
+   art (on the placeholder, or with no portrait at all). "Shoot missing" shoots
+   just those whichever way the box is set.
 2. **Sheet:** `python tools/make_bossportrait.py auto <Screenshots> <SavedVariables>/AdventureGuideClassic.lua`
    pairs each screenshot with its boss by the log, mattes the creature from the
    two plates, cuts three busts (tight, medium, loose) and writes everything to
@@ -608,6 +695,24 @@ wings out -- has no head to size by, and is sized by its width where the bottom
 edge cuts it instead (quartiles 63, 73 and 85 of the template's bottom-row widths).
 The crown sits at row 6 and the middle at x 57 either way.
 
+A wide creature's bust is then held to the same 85 (96, 77) as an upright one's,
+by the same means: taller, and so smaller, until it fits. Sized on the bottom row
+alone, the Shaper's Terrace raptors' head, neck and tail filled 122-128 columns and
+their heads sat under the boss name. For a creature side on, the tail is left out
+of that width and of the centring, and runs off the edge behind the bust: Cinder is
+102 across with nothing past x 102, where it was 128. Nothing looks for the head.
+A tail is a run of columns at one end of what the frame shows that are thin (under
+a quarter of the frame's height), clear of the bottom edge and in one piece, and
+longer than whatever trails at the other end by 15% of what is shown; the head is
+taken to be at the other end. So it goes wrong for a creature that is thin for a
+long way *in front* and bulky behind -- a long neck or snout held level, a spear
+carried forwards -- whose front is then what runs off the frame; pick `loose` or
+shoot it by hand. A spider is not misread, because its legs cross each column more
+than once, and a creature facing the camera is capped whole (Twilight Commander
+Zarmok, 105 to 87). Where nothing short of the whole creature fits -- a robe's hem,
+a spider's legs -- the bust is left as it was, since all three variants would
+otherwise be the same picture.
+
 The pick is medium if it meets the standard, else tight, else loose, else none --
 a boss with no pick is left alone and needs the studio. A boss whose current
 portrait already meets the standard is skipped, unless you named it in `--pick`.
@@ -629,6 +734,53 @@ would both be wired to `UIEJBoss<Key>.png`, so `auto` refuses that run.
 showed, and refuses if any candidate file has changed since (each is hashed in
 `manifest.json`), so nothing reaches `images/` that you have not seen. It cannot
 be combined with `--pick`: change a pick, look at the new sheet, then wire.
+
+### Framing like retail
+
+Forever mostly reuses creature models retail already drew a journal portrait of
+-- Plunder is retail's Ancient Stone Keeper -- and that 128x64 BLP is the framing
+to copy. Two ways in:
+
+```sh
+# one shot, framed like a retail portrait of the same model (BLP or PNG)
+python tools/make_bossportrait.py build shot.png Plunder --like "UI-EJ-BOSS-Ancient Stone Keeper.blp"
+
+# a Shoot-all run: each boss with a guide also gets a "like" candidate
+python tools/make_bossportrait.py auto <Screenshots> <SavedVariables> --guides <folder of UI-EJ-BOSS-*.blp>
+```
+
+Fetch the BLPs from the NAS copy of retail's art, `BlizzardInterfaceArt\Interface\EncounterJournal`.
+`--guides` looks each boss's encounterID up in `data/PortraitGuides.lua` (or
+`--guides-file`) and the portrait by its `name` in the folder, in any case, as
+`.blp` or `.png`. With no data file, no entry or no image, the boss gets the usual
+three and the row title says which guide was missing. With one, the sheet gains a
+fourth candidate labelled `like <retail boss>` and, beside it, the retail portrait
+itself labelled with how the model was matched. `like` is tried first when picking
+if the guide is the same creature or name (`display`, `skin`, `model`, `name`);
+for a `race` or `family` guide it is tried last, after the usual three. Either
+way it can be named in `--pick`. A guide of another size is scaled to 128x64
+first; one that is not 2:1 is refused.
+
+**How the framing is matched.** The guide is measured as it ships (no shadow):
+the crown (the first row wide enough to be a head, as `auto` finds it), the
+centre of mass across, the fill, and whether the bottom edge cuts the creature
+(within two rows of it) or it stands clear. The crown always lands on the guide's
+crown row and the creature's centre of mass on the guide's. What the guide cannot
+say is how much of the creature its crown-to-edge rows are, so the scale is
+searched: every crop from the one cutting at the feet down to a tenth of that,
+keeping the one whose silhouette overlaps the guide's most, among those that draw
+the creature no wider than the guide (two columns' slack). A guide that stands
+clear of the edge needs no search: crown to feet takes its crown-to-bottom rows.
+
+**The trade-off.** For the same model in the same pose that is retail's framing
+to the row. When proportions differ -- another pose, a remade model, a bigger
+weapon -- crown and centre still match but no scale matches everywhere, and the
+width rule decides. Overlap alone was fooled by pose: Plunder holds his arms out
+where the Keeper's hang, and the best overlap was a crop of his face with the arms
+spanning the frame like the Keeper's shoulders. Held to retail's width, he comes
+out as wide as the Keeper and cut at the waist like it, but his body reads
+smaller, since the arms take the width the Keeper's torso does. A shot posed like
+the guide closes that gap; the studio's guide overlay is for lining that up.
 
 ### The drop shadow
 

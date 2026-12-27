@@ -41,12 +41,19 @@ ADDON_NAME='AdventureGuideClassic'   # must match the .toc basename
 # Mirrors the exclusion list in Install-AdventureGuide.ps1 and ci/scripts/package.sh.
 # Deny rather than allow: a new folder of addon content then ships by default,
 # where an allow-list would silently leave it out.
-EXCLUDE_DIRS='.git .github ci tools docs code dist .vscode .claude'
+EXCLUDE_DIRS='.git .github ci tools docs code dist .vscode .claude modules'
 EXCLUDE_FILES='README.md CLAUDE.md CLAUDE.local.md todo.md .luacheckrc .gitignore .gitattributes'
 # .env is gitignored so it should never reach a GitHub archive, but package.sh drops
 # it too, and an installer that copies a stray one straight into AddOns is not worth
 # the saving.
 EXCLUDE_GLOBS='.env*'
+
+# The Group Finder module installs as a second addon folder next to the main one.
+# What of it does not ship mirrors ci/scripts/repackage.sh and
+# Install-AdventureGuide.ps1; change all three together.
+MODULE_DIR='modules/GroupFinder'
+MODULE_NAME='AdventureGuideClassic_GroupFinder'
+MODULE_EXCLUDE='ci .luacheckrc README.md SYNC.md LFGModern.toc Main.xml'
 
 BRANCH='main'
 ADDONS_PATH=''
@@ -259,7 +266,8 @@ if [ -n "$sha" ]; then stamped="$base_version-$slug.$sha"; else stamped="$base_v
 # Stamp every .toc, so whichever flavour the client loads reports the same.
 # The .toc files are CRLF, and awk strips only the line terminator, so the
 # carriage return is put back explicitly rather than left half-converted.
-for toc in "$extracted"/*.toc; do
+# In modules/ only ours: an upstream TOC there is not shipped.
+for toc in "$extracted"/*.toc "$extracted"/modules/*/"$ADDON_NAME"_*.toc; do
     [ -f "$toc" ] || continue
     awk -v v="$stamped" '
         /^## Version:/ { sub(/\r$/, ""); printf "## Version: %s\r\n", v; next }
@@ -353,6 +361,15 @@ printf '%s\n' "$targets" | while IFS= read -r addons; do
     fi
 
     say "Installed to $destination"
+
+    if [ -d "$extracted/$MODULE_DIR" ]; then
+        module_destination="$addons/$MODULE_NAME"
+        rm -rf "$module_destination"
+        mkdir -p "$module_destination"
+        cp -R "$extracted/$MODULE_DIR/." "$module_destination/"
+        for x in $MODULE_EXCLUDE; do rm -rf "${module_destination:?}/$x"; done
+        say "Installed to $module_destination"
+    fi
 done
 
 say ""

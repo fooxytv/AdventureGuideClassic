@@ -34,6 +34,87 @@ end
 _G.getfenv = function() return _G end
 
 --------------------------------------------------------------------------------
+-- Items
+--------------------------------------------------------------------------------
+
+--[[
+	The items the client knows, and what the character is wearing, settable so the
+	upgrade rule can be driven: AGC_TEST_ITEMS[id] = { ilvl = 30, minLevel = 25,
+	equipLoc = "INVTYPE_CHEST", classID = 4, subclassID = 4 }, and
+	AGC_TEST_EQUIPPED[slot] = id. Both empty by default, which is a client that knows
+	nothing -- what every earlier assertion was written against.
+
+	`uncached = true` is an item whose static data answers (GetItemInfoInstant) while
+	GetItemInfo and the item-level calls still return nil, which is a real client
+	before GET_ITEM_INFO_RECEIVED.
+
+	Where these functions live differs by client and is set in __SetClient.
+]]
+_G.AGC_TEST_ITEMS = {}
+_G.AGC_TEST_EQUIPPED = {}
+
+local function TestItem(itemID)
+	return itemID and _G.AGC_TEST_ITEMS[tonumber(itemID) or itemID]
+end
+
+local function ItemInfo(itemID)
+	local item = TestItem(itemID)
+	if not item or item.uncached then return nil end
+	return "Item " .. tostring(itemID), "item:" .. tostring(itemID), item.quality or 3,
+		item.ilvl, item.minLevel or 1, nil, nil, 1, item.equipLoc or "",
+		100000 + itemID, 0, item.classID, item.subclassID
+end
+
+local function ItemInfoInstant(itemID)
+	local item = TestItem(itemID)
+	if not item then return nil end
+	return itemID, nil, nil, item.equipLoc or "", 100000 + itemID,
+		item.classID, item.subclassID
+end
+
+local function DetailedItemLevel(itemID)
+	local item = TestItem(itemID)
+	if not item or item.uncached then return nil end
+	return item.ilvl, false, item.ilvl
+end
+
+--[[
+	The character's skills, settable: AGC_TEST_SKILLS = { { name = "Professions",
+	header = true }, { name = "Mining", rank = 250, max = 300 } }. Empty by default,
+	a character with no professions.
+
+	Read through the skill-line API on the Classic line and through GetProfessions on
+	Forever (set in __SetClient). Like the item-level split, not a claim about Forever:
+	which it has is what /agcprobe is for, and each Compat branch needs a client that
+	only answers through it.
+]]
+_G.AGC_TEST_SKILLS = {}
+
+local function NumSkillLines() return #_G.AGC_TEST_SKILLS end
+
+local function SkillLineInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, row.header == true, true, row.rank or 0, 0, 0, row.max or 0
+end
+
+-- prof1, prof2, archaeology, fishing, cooking: the first two non-header rows, then a
+-- third in the cooking slot, so the holes a real character has are there too.
+local function Professions()
+	local found = {}
+	for index, row in ipairs(_G.AGC_TEST_SKILLS) do
+		if not row.header then found[#found + 1] = index end
+	end
+	return found[1], found[2], nil, nil, found[3]
+end
+
+local function ProfessionInfo(index)
+	local row = _G.AGC_TEST_SKILLS[index]
+	if not row then return nil end
+	return row.name, 1, row.rank or 0, row.max or 0
+end
+
+--------------------------------------------------------------------------------
 -- Client identity
 --------------------------------------------------------------------------------
 
@@ -76,6 +157,12 @@ function _G.__SetClient(name)
 
 	_G.GetBuildInfo = function()
 		return client.version, client.build, "Oct 2026", client.toc
+	end
+
+	-- The level cap: 70 on TBC, 60 everywhere else here. Present on every client,
+	-- Forever included; Compat reads it only on the Classic line.
+	_G.GetMaxPlayerLevel = function()
+		return client.tocFlavor == "tbc" and 70 or 60
 	end
 
 	-- C_Seasons is a Classic-line namespace and is simply absent on Forever, where
@@ -130,7 +217,45 @@ function _G.__SetClient(name)
 		}
 		_G.PanelTabButtonTemplate = {}
 		_G.CharacterFrameTabButtonTemplate = nil
+		-- Confirmed in game on Forever (16001): the GetItemIcon global is nil. The
+		-- icon is reachable through C_Item and GetItemInfoInstant instead.
+		_G.GetItemIcon = nil
+		_G.C_Item.GetItemIconByID = function(itemID)
+			if not itemID then return nil end
+			return 100000 + itemID
+		end
+		--[[
+			Item level and static item data through C_Item, globals gone. Not a claim
+			about Forever -- which of these it has is what /agcprobe is there to find
+			out -- but the namespace half of each Compat accessor needs a client that
+			only answers there, and the Classic line below covers the global half.
+		]]
+		_G.C_Item.GetDetailedItemLevelInfo = DetailedItemLevel
+		_G.C_Item.GetItemInfoInstant = ItemInfoInstant
+		_G.GetDetailedItemLevelInfo = nil
+		_G.GetItemInfoInstant = nil
+		-- Professions through GetProfessions; no skill-line API.
+		_G.GetProfessions = Professions
+		_G.GetProfessionInfo = ProfessionInfo
+		_G.GetNumSkillLines = nil
+		_G.GetSkillLineInfo = nil
 	else
+		-- The Classic line still has the global, and no C_Item.GetItemIconByID.
+		_G.GetItemIcon = function(itemID)
+			if not itemID then return nil end
+			return 100000 + itemID
+		end
+		_G.C_Item.GetItemIconByID = nil
+		-- Item level and static item data through the globals.
+		_G.C_Item.GetDetailedItemLevelInfo = nil
+		_G.C_Item.GetItemInfoInstant = nil
+		_G.GetDetailedItemLevelInfo = DetailedItemLevel
+		_G.GetItemInfoInstant = ItemInfoInstant
+		-- Professions through the skill-line API; no GetProfessions.
+		_G.GetNumSkillLines = NumSkillLines
+		_G.GetSkillLineInfo = SkillLineInfo
+		_G.GetProfessions = nil
+		_G.GetProfessionInfo = nil
 		-- The Classic global returns a list, and its third value is the icon.
 		_G.GetSpellInfo = function(spellID)
 			if not spellID then return nil end
@@ -144,6 +269,13 @@ function _G.__SetClient(name)
 		_G.PanelTabButtonTemplate = nil
 		_G.CharacterFrameTabButtonTemplate = {}
 	end
+
+	--[[
+		The group finder, defined further down with the widgets it builds. Absent only
+		on the stub's own first __SetClient, which the call at the bottom of this file
+		makes once it exists.
+	]]
+	if _G.__ResetLFG then _G.__ResetLFG(client.retailShaped) end
 end
 
 function _G.__ClientName()
@@ -273,6 +405,271 @@ _G.UIParent = NewWidget("Frame", "UIParent")
 _G.GameTooltip = NewWidget("GameTooltip", "GameTooltip")
 
 --------------------------------------------------------------------------------
+-- Looking For Group, combat and the chat edit box
+--------------------------------------------------------------------------------
+
+--[[
+	The group finder as Compat.FindGroup expects to find it: Blizzard's Classic
+	"LFGBrowse" UI -- LFGParentFrame with numbered tabs, the second of which shows
+	LFGBrowseFrame -- and C_LFGList with the Classic Search(categoryID, activityIDs).
+	On Forever (__SetClient's retailShaped) the window is the one AGC_ProbeLFG
+	recorded in game, below; it lacks ToggleLFGParentFrame, and Search takes the
+	mainline argument shape. A test takes the rest away a piece at a
+	time to walk the degradation chain, then calls __ResetLFG to put it back.
+
+	AGC_TEST_LFG records what was done: each search as { categoryID, ids, byFrame },
+	how the tab was switched (tabRoute) and how many tab buttons were Clicked, which
+	opener ran ("toggle" or "panel"), the text left in the chat edit box, and how many
+	chat messages were sent -- which must stay 0. AGC_TEST_IN_COMBAT is combat lockdown.
+]]
+_G.AGC_TEST_LFG = {}
+_G.AGC_TEST_IN_COMBAT = false
+_G.InCombatLockdown = function() return _G.AGC_TEST_IN_COMBAT == true end
+
+--[[
+	Wailing Caverns twice, as a zone (category 116, "Quests & Zones", where Forever
+	keeps its zones) listed first and as the dungeon: the instance must find the
+	dungeon. The zone entry is made up; the categories are Forever's, from
+	AGC_ProbeLFG.
+]]
+local LFG_ACTIVITIES = {
+	[1] = { fullName = "The Deadmines", shortName = "Deadmines", categoryID = 2 },
+	[2] = { fullName = "Hellfire Ramparts (Normal)", categoryID = 2 },
+	[3] = { fullName = "Hellfire Ramparts (Heroic)", categoryID = 2 },
+	[4] = { fullName = "Molten Core", shortName = "MC", categoryID = 114 },
+	[5] = { fullName = "Wailing Caverns", shortName = "Wailing Caverns", categoryID = 116 },
+	[6] = { fullName = "Wailing Caverns", shortName = "Wailing Caverns", categoryID = 2 },
+}
+
+--[[
+	Two shapes of window. retailShaped is Forever as AGC_ProbeLFG recorded it on the
+	real client (16001), stock UI: tabs "Create Listing" and "Group Browser",
+	numTabs 2 although a third global, "Who List", exists; a Tabs array (its contents
+	were not printed, so it holds all three here, the harder case); selectedTab 1
+	while closed; and LFGBrowseFrame answering IsShown() true while the window is
+	hidden, because a child keeps its own shown flag. BROWSE = "Browse" is assumed
+	(a long-standing global string; the probe now prints it) and is what made an
+	exact-label match miss "Group Browser". The other shape is the documented
+	Classic one, not a recording: "Listing" and "Browse", no Tabs array, no label
+	globals.
+
+	Opening the window shows its selected tab, the FrameXML convention; hiding it
+	leaves the children's flags alone, as the real client does. IsVisible is shown
+	and parent shown, as in the game.
+]]
+function _G.__ResetLFG(retailShaped)
+	local record = { searches = {}, opener = nil, chatText = nil, sent = 0, tabClicks = 0 }
+	_G.LFG_LIST_BROWSE, _G.LFG_BROWSE = nil, nil
+	_G.BROWSE = retailShaped and "Browse" or nil
+	_G.AGC_TEST_LFG = record
+
+	local parent = NewWidget("Frame", "LFGParentFrame")
+	local listing = NewWidget("Frame", "LFGListingFrame", parent)
+	local browse = NewWidget("Frame", "LFGBrowseFrame", parent)
+	local who = NewWidget("Frame", "LFGWhoListFrame", parent)
+	local function visible(self)
+		return self.__shown == true and parent.__shown == true
+	end
+	listing.IsVisible, browse.IsVisible, who.IsVisible = visible, visible, visible
+	local function showTab(index)
+		listing.__shown = index == 1
+		browse.__shown = index == 2
+		who.__shown = index == 3
+	end
+	parent.numTabs = 2
+	parent.selectedTab = 1
+	parent.UpdateTabs = function() end
+	--[[
+		Tab switching as Blizzard_GroupFinder_VanillaStyle has it (read from the
+		public wow-ui-source mirror, branch live): a function local to the parent
+		frame's file does the work, reachable only through the globals
+		LFGParentFrameTab<n>_OnClick. On Forever (the Mainline family) the tab
+		buttons' own OnClick is a mixin method in another file that calls that local
+		as if it were a global, so Click raises -- recorded in game, at
+		Templates.lua:17. On the Classic family the button's OnClick is the global
+		handler. tabClicks counts Clicks, which must stay 0; tabRoute is how the tab
+		was last switched: "handler", or "panel" for PanelTemplates_SetTab by hand.
+	]]
+	_G.PanelTemplates_SetTab = function(frame, index)
+		frame.selectedTab = index
+		record.tabRoute = "panel"
+	end
+	local labels = retailShaped and { "Create Listing", "Group Browser", "Who List" }
+		or { "Listing", "Browse", "Who List" }
+	local tabs = {}
+	for index = 1, 3 do
+		local handler = "LFGParentFrameTab" .. index .. "_OnClick"
+		_G[handler] = function()
+			_G.PanelTemplates_SetTab(parent, index)
+			showTab(index)
+			parent:UpdateTabs()
+			record.tabRoute = "handler"
+		end
+		local tab = NewWidget("Button", "LFGParentFrameTab" .. index, parent)
+		tab.__text = labels[index]
+		tab.GetText = function(self) return self.__text end
+		tab.Click = function()
+			record.tabClicks = record.tabClicks + 1
+			if retailShaped then
+				error("Blizzard_GroupFinder_VanillaStyle/Mainline/Templates.lua:17: "
+					.. "attempt to call a nil value")
+			end
+			_G[handler]()
+		end
+		tabs[index] = tab
+	end
+
+	--[[
+		The Browse frame's selection and search, after the same source:
+		SetSelectedSearchActivities(activityIDs) sets the category dropdown from the
+		first activity, selects each id in that category and calls the global
+		LFGBrowse_DoSearch(), which reads the dropdowns, searches unless a search is
+		in flight, and marks the frame searching. Its Search is made in this stub
+		client's own shape, and recorded with byFrame so a test can tell it from one
+		Compat made itself. An empty selection searching the whole category is left out.
+	]]
+	local inFrameSearch = false
+	browse.searching = false
+	browse.CategoryDropdown = {
+		selectedCategoryID = 0,
+		GetValue = function(self) return self.selectedCategoryID end,
+		SetValue = function(self, value) self.selectedCategoryID = value end,
+	}
+	browse.ActivityDropdown = {
+		selectedValues = {},
+		ValueReset = function(self) self.selectedValues = {} end,
+		ValueSetSelected = function(self, value, selected)
+			for position, held in ipairs(self.selectedValues) do
+				if held == value then
+					if not selected then table.remove(self.selectedValues, position) end
+					return
+				end
+			end
+			if selected then self.selectedValues[#self.selectedValues + 1] = value end
+		end,
+		SetEnabled = function() end,
+	}
+	_G.LFGBrowse_DoSearch = function()
+		if browse.searching then return end
+		local categoryID = browse.CategoryDropdown:GetValue()
+		if categoryID > 0 then
+			local ids = browse.ActivityDropdown.selectedValues
+			inFrameSearch = true
+			local ok, problem
+			if retailShaped then
+				ok, problem = pcall(_G.C_LFGList.Search, categoryID, 0, 0, nil, false, nil, ids)
+			else
+				ok, problem = pcall(_G.C_LFGList.Search, categoryID, ids)
+			end
+			inFrameSearch = false
+			if not ok then error(problem, 0) end
+			browse.searching = true
+		end
+	end
+	browse.SetSelectedSearchActivities = function(self, activityIDs)
+		if not self.CategoryDropdown or not self.ActivityDropdown then return end
+		local firstCategoryID = 0
+		if activityIDs then
+			self.ActivityDropdown:ValueReset()
+			for _, activityID in ipairs(activityIDs) do
+				local info = activityID ~= 0 and _G.C_LFGList.GetActivityInfoTable(activityID)
+				if info then
+					if firstCategoryID == 0 then
+						firstCategoryID = info.categoryID
+						self.CategoryDropdown:SetValue(info.categoryID)
+					end
+					if info.categoryID == firstCategoryID then
+						self.ActivityDropdown:ValueSetSelected(activityID, true)
+					end
+				end
+			end
+		end
+		self.ActivityDropdown:SetEnabled(true)
+		_G.LFGBrowse_DoSearch()
+	end
+	if retailShaped then
+		parent.Tabs = tabs
+		browse.__shown = true
+	end
+	parent.Show = function(self)
+		self.__shown = true
+		showTab(self.selectedTab)
+	end
+	parent.Hide = function(self)
+		self.__shown = false
+	end
+
+	if retailShaped then
+		_G.ToggleLFGParentFrame = nil
+	else
+		_G.ToggleLFGParentFrame = function()
+			record.opener = "toggle"
+			if parent.__shown then parent:Hide() else parent:Show() end
+		end
+	end
+	_G.ShowUIPanel = function(frame)
+		record.opener = "panel"
+		frame:Show()
+	end
+
+	_G.C_LFGList = {
+		GetAvailableCategories = function() return { 2, 114, 116 } end,
+		GetAvailableActivities = function(categoryID)
+			local ids = {}
+			for id, info in pairs(LFG_ACTIVITIES) do
+				if not categoryID or info.categoryID == categoryID then ids[#ids + 1] = id end
+			end
+			table.sort(ids)
+			return ids
+		end,
+		GetActivityInfoTable = function(id)
+			local info = LFG_ACTIVITIES[id]
+			if not info then return nil end
+			return { fullName = info.fullName, shortName = info.shortName,
+				categoryID = info.categoryID }
+		end,
+		--[[
+			Two shapes. The Classic line's Search(categoryID, activityIDs), and on
+			Forever the mainline one the Group Finder module calls (its
+			services/Model.lua): Search(categoryID, filters, preferredFilters,
+			languageFilter, crossFaction, advancedFilter, activityIDs). A table where
+			Forever wants its filters number is rejected, as a typed C API would.
+		]]
+		Search = function(categoryID, second, ...)
+			local ids = second
+			if retailShaped then
+				if type(second) ~= "number" then
+					error("bad argument #2 to 'Search' (number expected)")
+				end
+				ids = select(5, ...)
+			end
+			record.searches[#record.searches + 1] = { categoryID = categoryID, ids = ids,
+				byFrame = inFrameSearch }
+		end,
+	}
+
+	local editBox = NewWidget("EditBox", "ChatFrame1EditBox")
+	editBox.SetText = function(self, text)
+		self.__text = text
+		record.chatText = text
+	end
+	editBox.GetText = function(self) return self.__text end
+	_G.DEFAULT_CHAT_FRAME = { editBox = editBox }
+	_G.ChatEdit_ActivateChat = function(box)
+		record.chatVia = "activate"
+		box:Show()
+	end
+	_G.ChatEdit_ChooseBoxForSend = function() return editBox end
+	_G.ChatFrame_OpenChat = function(text)
+		record.chatVia = "open"
+		editBox:Show()
+		editBox:SetText(text)
+	end
+	_G.ChatFrameUtil = nil
+	_G.SendChatMessage = function() record.sent = record.sent + 1 end
+end
+
+--------------------------------------------------------------------------------
 -- C_* namespaces
 --------------------------------------------------------------------------------
 
@@ -315,7 +712,7 @@ _G.C_Item = {
 	DoesItemExistByID = function() return true end,
 	IsItemDataCachedByID = function() return true end,
 	RequestLoadItemDataByID = function() end,
-	GetItemInfo = function() return nil end,
+	GetItemInfo = ItemInfo,
 }
 
 _G.C_Map = {
@@ -363,6 +760,10 @@ _G.EJ_GetEncounterInfoByIndex = function() return nil end
 ]]
 _G.AGC_TEST_COMPLETED_QUESTS = {}
 
+-- Quests in this character's log, by id, settable by a test the same way. Empty by
+-- default: nobody is on anything.
+_G.AGC_TEST_ON_QUESTS = {}
+
 --[[
 	The quest log, as the rows a test puts in it: { title = ..., isHeader = true }
 	for a zone header and { title = ... } for a quest under the one above it. The
@@ -375,6 +776,7 @@ _G.C_QuestLog = {
 	IsQuestFlaggedCompleted = function(questID)
 		return _G.AGC_TEST_COMPLETED_QUESTS[questID] == true
 	end,
+	IsOnQuest = function(questID) return _G.AGC_TEST_ON_QUESTS[questID] == true end,
 	GetNumQuestLogEntries = function() return #_G.AGC_TEST_QUEST_LOG end,
 	GetInfo = function(index) return _G.AGC_TEST_QUEST_LOG[index] end,
 	GetQuestIDForLogIndex = function() return nil end,
@@ -443,13 +845,58 @@ _G.geterrorhandler = function()
 		table.insert(_G.AGC_TEST_ERRORS, tostring(err))
 	end
 end
-_G.GetInventoryItemID = function() return nil end
-_G.GetItemInfo = function() return nil end
-_G.GetItemInfoInstant = function() return nil end
+_G.GetInventoryItemID = function(_, slot) return _G.AGC_TEST_EQUIPPED[slot] end
+--[[
+	The equipped item's link, whose second field is its enchant: AGC_TEST_ENCHANTS[slot]
+	= enchantID for an enchanted item, nothing for a bare one. Empty by default.
+
+	Two spellings of "no enchant", because links have carried both: the empty fields
+	of the modern client on Forever, zeros on the Classic line. Like the item-level
+	split this is not a claim about which client writes which -- it is so each
+	spelling is read on some client.
+]]
+_G.AGC_TEST_ENCHANTS = {}
+_G.GetInventoryItemLink = function(_, slot)
+	local itemID = _G.AGC_TEST_EQUIPPED[slot]
+	if not itemID then return nil end
+	local enchant = _G.AGC_TEST_ENCHANTS[slot]
+	local fields
+	if client and client.retailShaped then
+		fields = ("%d:%s::::::::60:::::"):format(itemID, enchant and tostring(enchant) or "")
+	else
+		fields = ("%d:%d:0:0:0:0:0:0:60"):format(itemID, enchant or 0)
+	end
+	return ("|cffa335ee|Hitem:%s|h[Item %d]|h|r"):format(fields, itemID)
+end
+_G.GetItemInfo = ItemInfo
+_G.GetItemInfoInstant = ItemInfoInstant   -- moved to C_Item by __SetClient on Forever
 _G.GetNumLootItems = function() return 0 end
 _G.GetLootSlotLink = function() return nil end
-_G.GetNumSavedInstances = function() return 0 end
-_G.GetSavedInstanceInfo = function() return nil end
+--[[
+	Saved instances, settable: AGC_TEST_SAVED = { { name = "Molten Core", locked = true,
+	resetsIn = 3600, isRaid = true } }. Empty by default, which is a character saved to
+	nothing -- what every earlier assertion was written against. RequestRaidInfo only
+	counts its calls; the server's answer, UPDATE_INSTANCE_INFO, is fired by a test.
+
+	Present on every client. Whether Forever has these is what /agcprobe is there to
+	find out, so a client without them is driven inside the test by removing them.
+]]
+_G.AGC_TEST_SAVED = {}
+_G.AGC_TEST_RAID_INFO_REQUESTS = 0
+_G.GetNumSavedInstances = function() return #_G.AGC_TEST_SAVED end
+_G.GetSavedInstanceInfo = function(index)
+	local saved = _G.AGC_TEST_SAVED[index]
+	if not saved then return nil end
+	-- name, id, reset, difficulty, locked, extended, instanceIDMostSig, isRaid,
+	-- maxPlayers, difficultyName, numEncounters, encounterProgress. The last two are
+	-- nil unless a test sets them, which is a client that does not report progress.
+	return saved.name, index, saved.resetsIn or 0, 9, saved.locked == true,
+		saved.extended == true, 0, saved.isRaid == true, 40, "Normal",
+		saved.numEncounters, saved.progress
+end
+_G.RequestRaidInfo = function()
+	_G.AGC_TEST_RAID_INFO_REQUESTS = _G.AGC_TEST_RAID_INFO_REQUESTS + 1
+end
 _G.CombatLogGetCurrentEventInfo = function() return nil end
 _G.PlaySoundFile = function() end
 _G.GetTime = function() return 1000.0 end
@@ -474,6 +921,11 @@ _G.Mixin = function(object, ...)
 		end
 	end
 	return object
+end
+
+-- ui/Component.lua builds every component with it.
+_G.CreateFromMixins = function(...)
+	return _G.Mixin({}, ...)
 end
 
 _G.strsplit = function(sep, text)

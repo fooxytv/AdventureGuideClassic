@@ -27,7 +27,9 @@ from pathlib import Path
 
 from luaparser import ast, astnodes
 
-ROOT = Path(__file__).resolve().parents[2]
+# The addon to check: the repository root by default, or a folder given as the
+# first argument (modules/GroupFinder, against its own .luacheckrc).
+ROOT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path(__file__).resolve().parents[2]
 
 LUA_BUILTINS = {
     "assert", "collectgarbage", "dofile", "error", "getfenv", "getmetatable",
@@ -119,7 +121,7 @@ def main() -> int:
     # on with IsADirectoryError -- green locally, red in CI. lint.sh excludes
     # the same two for the same reason. The is_file() guard makes any other
     # directory named *.lua harmless too.
-    skip = {".git", "ci", "lib", "tools", ".lua", ".luarocks"}
+    skip = {".git", "ci", "lib", "tools", "modules", ".lua", ".luarocks"}
     sources = sorted(
         path for path in ROOT.rglob("*.lua")
         if path.is_file() and not skip.intersection(path.relative_to(ROOT).parts)

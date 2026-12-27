@@ -7,6 +7,18 @@ and quests, filtered to whichever version you are playing.
 Supports Classic Era (including Season of Discovery), Burning Crusade Classic and
 WoW: Forever.
 
+## Group Finder (Forever)
+
+The download also holds a second, optional addon, **Adventure Guide: Group Finder**:
+it gives the Looking For Group window on WoW: Forever the layout of retail's Premade
+Groups. Turn it on or off in the game's addon list; it does not need Adventure Guide
+to run. Open it with `/agcgroup` or `/lfgmodern`.
+
+It is the LFGModern addon, shipped here. If the
+standalone LFGModern is enabled too, the Group Finder turns itself off and says so in
+chat. The source is in `modules/GroupFinder/`; `SYNC.md` there says how it is kept up
+to date.
+
 ## Credits
 
 **TomCat** ([TomCat's Tours](https://www.tomcatstours.com)) built the original structure

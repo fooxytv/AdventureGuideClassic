@@ -51,6 +51,19 @@ function InstanceService.GetAllInstances()
 end
 
 --[[
+	Whether an instance was registered as a raid. For the portrait studio's
+	Dungeons and Raids tabs, which list every instance unfiltered and so cannot ask
+	FindFilteredInstance -- and cannot go by name, since Season of Discovery's
+	raids share theirs with Era dungeons.
+]]
+function InstanceService.IsRaid(instance)
+	for _, raid in ipairs(raids) do
+		if raid == instance then return true end
+	end
+	return false
+end
+
+--[[
 	Whether this client has the boss. An encounter may carry a client tag under
 	`filter` or `seasonFilter`, read in the same order as loot: "forever" for a boss only Forever
 	has, "noforever" for one Forever removed or merged. Anything else, untagged

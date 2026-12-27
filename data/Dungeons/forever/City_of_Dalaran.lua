@@ -130,7 +130,7 @@ InstanceService.AddDungeon({
 		name = "Mana Elemental",
 		defeated = 0,
 		encounterID = 3301,
-		portrait = 521744,
+		portrait = I.UIEJBossManaElemental,
 		loot = {
 			{ id = 273043, filter = "forever" }, -- Wand of Mana Concentration
 			{ id = 273044, filter = "forever" }, -- Violet Sorcerer's Robes
@@ -308,7 +308,7 @@ InstanceService.AddDungeon({
 		name = "Mana Wraith",
 		defeated = 0,
 		encounterID = 3312,
-		portrait = 521744,
+		portrait = I.UIEJBossManaWraith,
 		loot = {},
 		sharedLoot = {},
 		rareLoot = {},

@@ -18,7 +18,7 @@ InstanceService.AddDungeon({
 		name = "Witherfang",
 		defeated = 0,
 		encounterID = 3353,
-		portrait = 521744,
+		portrait = I.UIEJBossWitherfang,
 		loot = {
 			{ id = 271201, filter = "forever" }, -- Atrophic Girdle
 			{ id = 271202, filter = "forever" }, -- Witherbite Bracers
@@ -54,7 +54,7 @@ InstanceService.AddDungeon({
 		name = "The Abandoned",
 		defeated = 0,
 		encounterID = 3357,
-		portrait = 521744,
+		portrait = I.UIEJBossTheAbandoned,
 		loot = {
 			{ id = 271207, filter = "forever" }, -- Rotmender's Leggings
 			{ id = 271208, filter = "forever" }, -- Grip of Fear
@@ -112,7 +112,7 @@ InstanceService.AddDungeon({
 		name = "Rath'mael",
 		defeated = 0,
 		encounterID = 3354,
-		portrait = 521744,
+		portrait = I.UIEJBossRathMael,
 		loot = {
 			{ id = 271213, filter = "forever" }, -- Mirror of Rath'mael
 			{ id = 271214, filter = "forever" }, -- Rotmender's Treads
@@ -150,7 +150,7 @@ InstanceService.AddDungeon({
 		name = "Lordaeron Captain",
 		defeated = 0,
 		encounterID = 3408,
-		portrait = 521744,
+		portrait = I.UIEJBossLordaeronCaptain,
 		loot = {
 			{ id = 6641, filter = "forever" }, -- Haunting Blade
 			{ id = 6642, filter = "forever" }, -- Phantom Armor
@@ -170,7 +170,7 @@ InstanceService.AddDungeon({
 		name = "Viktor the Vile",
 		defeated = 0,
 		encounterID = 3411,
-		portrait = 521744,
+		portrait = I.UIEJBossViktorTheVile,
 		loot = {
 			{ id = 271211, filter = "forever" }, -- Vilewalkers
 			{ id = 271212, filter = "forever" }, -- Bloodied Chestwraps
@@ -206,7 +206,7 @@ InstanceService.AddDungeon({
 		name = "Bjork",
 		defeated = 0,
 		encounterID = 3412,
-		portrait = 521744,
+		portrait = I.UIEJBossBjork,
 		loot = {
 			{ id = 271209, filter = "forever" }, -- Bonerust Leggings
 			{ id = 271210, filter = "forever" }, -- Tuskwrap Belt

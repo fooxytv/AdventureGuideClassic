@@ -1,0 +1,17 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
+..\FrameXML\UI.xsd">
+
+    <Script file="Frame.lua" />
+    <Script file="Category.lua" />
+    <Script file="SignUp.lua" />
+    <Script file="Search.lua" />
+    <Script file="Create.lua" />
+    <Script file="Requests.lua" />
+    <Script file="RequestDemo.lua" />
+    <Script file="Who.lua" />
+    <Script file="trackers/FindGroupButton.lua" />
+    <Script file="trackers/Blizzard.lua" />
+    <Script file="trackers/Questie.lua" />
+    <Script file="trackers/Ellesmere.lua" />
+    <Script file="Options.lua" />
+</Ui>

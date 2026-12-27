@@ -460,9 +460,15 @@ it to be read.
 |---|---|
 | `AGC_Probe()` | what the addon thinks it is running on |
 | `AGC_ProbeEvents()` | which events this client refuses to register (`/agcprobeevents`); raises one real error per restricted event |
+| `AGC_ProbeLFG("Wailing Caverns")` | the group finder as Find group sees it: which LFG frames, tabs, members and `C_LFGList` functions exist, the two frames' table and function keys, the Group Finder module and addons, the Browse strings, the categories, the first 15 activities, the Dungeons category's first 30, and Find group's match and plan for the named instance (no argument: the one you are in); opens nothing |
 | `AGC_Layer()` | which layer/shard the character is on (`/agc layer`), read off a nearby creature's GUID; no client exposes a layer API |
 | `AGC_PreviewQuests("active")` | draw every quest row in that state (`available`, `active`, `completed`; no argument to clear) |
+| `AGC_QuestHelp(questID)` | print what an open quest row would say about that dungeon quest (the game's quest id): its detail lines, which carry a pin, and where each prerequisite stands |
+| `AGC_Waypoint(1453, 0.5, 0.5)` | mark a point as a quest pin would and open the map there: map id, then x and y from 0 to 1 across and down; no arguments clears the mark |
+| `AGC_ProbeWaypoint()` | what this client offers for marking a place: the waypoint calls, the route `Compat` would take and the map canvas; sets and clears nothing |
 | `AGC_DebugLootFilter()` | why the selected encounter's loot was filtered |
+| `AGC_DebugEnchants()` | each gear slot's verdict for the missing-enchants card, and why |
+| `AGC_DebugUpgrades()` | every item the selected instance drops, and why it does or does not count as an upgrade |
 | `AGC_ToggleDebug()` | encounter-detection debug printing |
 | `AGC_MarkDefeated("Deadmines", "Mr. Smite")` | mark one boss beaten without beating it |
 | `AGC_SimulateKill("The Deadmines", "Mr. Smite")` | everything a real kill does: the mark, the split, the journal refresh, then the toast and sound (debounced like a real kill: the same boss again within 5s is recorded but not toasted) |
@@ -476,9 +482,11 @@ it to be read.
 | `AGC_StartTrackerRun()` | start the tracker's run clock for the current or previewed instance without a pull; `AGC_MarkDefeated` then records split times |
 | `AGC_Wishlist()` | print the wishlist |
 | `AGC_CheckEquipped()` | re-run the equipped-item wishlist sweep |
+| `AGC_TextDump()` | every overview widget's box, and each text's font string box against the height its string needs; a `...` line is a box shorter than its string |
 | `AGC_ModelDump()` | what the model preset asks for next to what the model reports back |
 | `AGC_ModelPoke()` | drive each model camera control in turn, two seconds apart, to find which one the client honours |
 | `AGC_NpcPreview(id)` | show an NPC model |
+| `AGC_PortraitGuide(encounterID)` | print the retail portrait guide entry for a boss |
 | `AGC_NpcDisplays()` | the display id behind each npc id in the open instance, as `HAND_PICKED` lines; or pass npc ids |
 | `AGC_PortraitShotsClear()` | empty the portrait studio's Shoot all log, `SavedVariables.PortraitShots` |
 | `TestLevelUpToast()`, `TestLevelUpToastAt(level)` | level-up toast |

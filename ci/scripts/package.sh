@@ -1,9 +1,9 @@
 #!/bin/bash
 
-toc_file=$(find "$(pwd)" -name "*.toc" | head -n 1)
+toc_file=$(find "$(pwd)" -maxdepth 1 -name "*.toc" | head -n 1)
 
 if [ -z "$toc_file" ]; then
-    echo -e "\033[31mError: Could not find a .toc file in the current directory or any of its subdirectories.\033[0m"
+    echo -e "\033[31mError: Could not find a .toc file in the current directory.\033[0m"
     exit 1
 fi
 
@@ -42,13 +42,13 @@ echo "Packaging addon into $zip_file.."
 # does.
 #]]
 if command -v zip >/dev/null 2>&1; then
-    zip -r "$zip_file" . -x "*.git*" "dist/*" "ci/*" "README.md" ".vscode/*" ".env*" "code/*" ".claude/*" "CLAUDE.md" "CLAUDE.local.md" "__pycache__/*" "*/__pycache__/*"
+    zip -r "$zip_file" . -x "*.git*" "dist/*" "ci/*" "modules/*" "README.md" ".vscode/*" ".env*" "code/*" ".claude/*" "CLAUDE.md" "CLAUDE.local.md" "__pycache__/*" "*/__pycache__/*"
 else
     echo "zip not found; packaging with python instead."
     python - "$zip_file" <<'PYTHON'
 import os, sys, zipfile
 
-EXCLUDED_DIRS = {".git", "dist", "ci", ".vscode", "code", ".claude", "__pycache__"}
+EXCLUDED_DIRS = {".git", "dist", "ci", "modules", ".vscode", "code", ".claude", "__pycache__"}
 EXCLUDED_FILES = {"README.md", "CLAUDE.md", "CLAUDE.local.md"}
 
 written = []

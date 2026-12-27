@@ -31,7 +31,14 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
 
 flavour="${1:-}"
 
-mapfile -t toc_files < <(find . -maxdepth 1 -name "*.toc" -printf '%P\n')
+# Root TOCs first, so toc_files[0] is the version source; then the modules' own
+# (AdventureGuideClassic_*.toc only -- an upstream TOC there is left alone).
+mapfile -t toc_files < <(
+    find . -maxdepth 1 -name "*.toc" -printf '%P\n'
+    if [[ -d modules ]]; then
+        find modules -mindepth 2 -maxdepth 2 -name "AdventureGuideClassic_*.toc"
+    fi
+)
 if [[ ${#toc_files[@]} -eq 0 ]]; then
     echo -e "\033[31mError: no .toc file in the project root.\033[0m" >&2
     exit 1
@@ -88,6 +95,7 @@ restore() {
 trap restore EXIT INT TERM
 
 for toc in "${toc_files[@]}"; do
+    mkdir -p "$backup_dir/$(dirname "$toc")"
     cp "$toc" "$backup_dir/$toc"
     # The capture group keeps whatever line ending the Version line already had.
     # These files are mostly CRLF but the release workflow's `sed -i` has left
@@ -104,6 +112,8 @@ echo
 # fails with "Permission denied" on a Linux checkout.
 if [[ -z "$flavour" ]]; then
     bash ./ci/scripts/package.sh
+    # The zip the release builds: the addon and its modules as top-level folders.
+    bash ./ci/scripts/repackage.sh
     echo
     echo -e "\033[32mPackaged only -- pass a flavour (local|tbc|forever|ptr) to install.\033[0m"
 else

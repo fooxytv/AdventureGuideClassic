@@ -11,6 +11,8 @@ exclude_files = {
     -- Third-party and vendored. Not ours to fix, and linting it only buries
     -- the findings that are.
     "lib/**",
+    -- A separate addon with its own .luacheckrc, linted on its own in CI.
+    "modules/**",
 }
 
 -- Every file starts with `select(2, ...).SetupGlobalFacade()`, which does
@@ -31,12 +33,13 @@ globals = {
     "EncounterObjective",
     "HyperlinkService",
     "ProgressService", "DiscoveryService",
-    "InstanceService", "LeatrixMapsService", "LootFilterService",
-    "ModelPresetService", "NPCService",
+    "EnchantService",
+    "InstanceService", "LeatrixMapsService", "LockoutService", "LootFilterService",
+    "ModelPresetService", "NPCService", "ProfessionService",
     "SearchService", "SettingsService", "SpellsByLevelService",
     "LevellingService",
     "SeasonalService", "SuggestionService",
-    "TierTokenService", "TokenizedTextService", "WishlistService",
+    "TierTokenService", "TokenizedTextService", "UpgradeService", "WishlistService",
 
     -- Frames and widget mixins the addon creates. EncounterJournal is in here
     -- rather than read_globals because the addon builds its entire frame tree
@@ -62,6 +65,10 @@ globals = {
     -- ui/MinimapButton.lua, read from SlashCommands and Settings
     "MinimapButton",
 
+    -- ui/PortraitGuide.lua's retail-guide overlay, read guarded from
+    -- ui/PortraitStudio.lua so the studio works without it
+    "PortraitGuide",
+
     -- The embedded libraries' registry. LibDataBroker and LibDBIcon are reached
     -- through it rather than by name, so it is the only one declared here.
     "LibStub",
@@ -81,16 +88,23 @@ globals = {
     -- Slash commands and the debug/test entry points driven from todo.md
     "SLASH_ADVENTUREGUIDECLASSIC1", "SLASH_AGCTEST1",
     "AdventureGuideClassic_DebugEvents",
-    "AGC_CheckEquipped", "AGC_DebugLootFilter", "AGC_ResetAllEncounters",
+    "AGC_CheckEquipped", "AGC_DebugEnchants", "AGC_DebugLootFilter", "AGC_DebugUpgrades",
+    "AGC_ResetAllEncounters",
     "AGC_ResetInstance", "AGC_ToggleDebug", "AGC_Wishlist",
-    "AGC_ModelDump", "AGC_ModelPoke",
-    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_ModelDump", "AGC_ModelPoke", "AGC_PortraitGuide",
+    "PortraitGuides",
+    -- data/PortraitGuideCatalog.lua: every retail boss portrait, for the studio's
+    -- guide picker. Read guarded from ui/PortraitGuide.lua and ui/PortraitStudio.lua.
+    "PortraitGuideCatalog",
+    "AGC_NpcDisplays", "AGC_NpcPreview", "AGC_PreviewQuests", "AGC_QuestHelp", "AGC_Probe", "AGC_ProbeEvents",
+    "AGC_ProbeLFG", "AGC_ProbeWaypoint", "AGC_Waypoint",
     "AGC_Ids", "SLASH_AGCIDS1",
     "AGC_MarkDefeated", "AGC_MarkInstanceDefeated", "AGC_ProgressDump",
     "AGC_SimulateKill",
     "AGC_SetLeftOff",
     "AGC_PreviewTracker", "AGC_StartTrackerRun",
     "AGC_ResetAllDungeons",
+    "AGC_TextDump",
     "SLASH_AGCPROBE1", "SLASH_AGCPROBEEVENTS1",
     "TestBossDefeatedToast", "TestBossDefeatedToastCustom",
     "TestLevelUpToast", "TestLevelUpToastAt",
@@ -116,7 +130,7 @@ read_globals = {
 
     -- Mixins and helpers
     "Mixin", "CreateFromMixins", "CreateColor", "AutoScalingFontStringMixin",
-    "ScrollUtil", "CreateDataProvider", "CreateScrollBoxListLinearView",
+    "ScrollUtil", "ScrollBoxConstants", "CreateDataProvider", "CreateScrollBoxListLinearView",
     "CreateScrollBoxListGridView", "ScrollFrame_OnLoad",
     "PanelTemplates_SetTab", "PanelTemplates_TabResize",
     "PanelTemplates_Tab_OnClick",
@@ -137,13 +151,21 @@ read_globals = {
 
     -- Encounter journal, quest log, map and lockout APIs
     "C_EncounterJournal", "C_QuestLog", "C_Map", "C_CombatLog",
+    -- The game's own waypoint. Not on every client, so Compat.SetWaypoint tests for
+    -- each call; C_Navigation is only reported by AGC_ProbeWaypoint.
+    "UiMapPoint", "C_SuperTrack", "C_Navigation",
     "EJ_GetInstanceByIndex", "EJ_GetNumTiers",
     "GetNumSavedInstances", "GetSavedInstanceInfo", "INSTANCE_RESET_SUCCESS",
+    -- Asks the server for the saved list again. Read through _G in Compat, which
+    -- does without it.
+    "RequestRaidInfo",
     -- The classic-line half of Compat.GetQuestLogEntry. Both are gone on the
     -- mainline family, where C_QuestLog answers instead, so each call site
     -- tests for them.
     "GetNumQuestLogEntries", "GetQuestLogTitle",
     "WorldMapFrame", "OpenWorldMap", "ShowUIPanel",
+    -- Compat.HookWorldMap, to be told after the fact that the world map changed.
+    "hooksecurefunc",
 
     -- Project constants. Only Compat.lua and Probe.lua should read these
     -- directly; everything else asks Compat. Declared because those two do.
@@ -163,9 +185,33 @@ read_globals = {
     -- surfaces without breaking the kill handler that fired it.
     "geterrorhandler",
     "GetInventoryItemID", "GetItemInfo", "GetItemInfoInstant",
-    -- GetItemIcon is guarded at every call site and QUESTION_MARK_ICON has a
-    -- literal fallback beside it, so neither has to exist on every client.
+    -- The equipped item's link, whose second field is its enchant (EnchantService).
+    "GetInventoryItemLink",
+    -- The enchant card's button opens the character pane, out of combat only.
+    "ToggleCharacter", "PaperDollFrame",
+    -- Find group (Compat.FindGroup, AGC_ProbeLFG): the Looking For Group window and
+    -- its API, and the chat edit box it falls back to. All read through _G and
+    -- feature-detected, since which clients carry which is mostly not known.
+    "C_LFGList", "LFGParentFrame", "LFGBrowseFrame", "ToggleLFGParentFrame",
+    "LFGListingFrame", "LFGWhoListFrame", "LFGBrowse_DoSearch",
+    "ChatFrameUtil", "ChatEdit_ActivateChat", "ChatEdit_ChooseBoxForSend",
+    "DEFAULT_CHAT_FRAME",
+    -- The Group Finder module's export, a sister addon's, read through _G at the
+    -- click by Compat.FindGroup and absent unless that addon is loaded.
+    "AdventureGuideClassic_GroupFinder",
+    -- GetItemIcon is only read through _G inside Compat.GetItemIcon, and
+    -- QUESTION_MARK_ICON has a literal fallback beside it, so neither has to exist
+    -- on every client.
     "GetItemIcon", "QUESTION_MARK_ICON",
+    -- The level cap, read through _G inside Compat.GetMaxPlayerLevel, which has a
+    -- per-flavour fallback, so it does not have to exist on every client.
+    "GetMaxPlayerLevel",
+    -- Skill and profession lists, read through _G inside Compat.GetProfessions:
+    -- the skill-line pair on the Classic line, GetProfessions on the mainline
+    -- family. Either may be missing. The header pair opens and closes a collapsed
+    -- header in the skill pane, whose lines the skill-line pair does not list.
+    "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
+    "ExpandSkillHeader", "CollapseSkillHeader",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",
     "ITEM_QUALITY_COLORS", "RAID_CLASS_COLORS",
