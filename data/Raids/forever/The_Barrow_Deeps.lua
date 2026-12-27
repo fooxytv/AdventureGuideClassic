@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddRaid({
 	name = "The Barrow Deeps",
+	thumbnail = I.UIEJDungeonButtonTheBarrowDeeps,
 	icon = 527422,
-	splash = 527422,
+	splash = I.UIEJLoreBGTheBarrowDeeps,
 	seasonFilter = "forever",
 	groupSize = 10,
 	overview = "A raid found only on Forever, with 8 bosses. Loot comes from community-recorded drops and may be incomplete.",

@@ -8,8 +8,9 @@ select(2, ...).SetupGlobalFacade()
 
 InstanceService.AddRaid({
 	name = "Hyjal Summit",
+	thumbnail = I.UIEJDungeonButtonHyjalSummit,
 	icon = 527422,
-	splash = 527422,
+	splash = I.UIEJLoreBGHyjalSummit,
 	seasonFilter = "forever",
 	groupSize = 20,
 	overview = "A raid found only on Forever, with 13 bosses. Loot comes from community-recorded drops and may be incomplete.",
