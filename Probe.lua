@@ -255,9 +255,10 @@ end
 	the map the player is standing on and in a capital, the waypoint there is now, the
 	route Compat would take, and the map canvas the marker is drawn on.
 
-	It sets and clears nothing. The last two lines arrive later: the arguments of the
-	next QUEST_ACCEPTED and the next QUEST_TURNED_IN, once each, because where the quest
-	id sits in them differs by client.
+	It sets and clears nothing. The last lines arrive later: the arguments of the next
+	QUEST_ACCEPTED and the next QUEST_TURNED_IN, once each, because where the quest id
+	sits in them differs by client, and the next USER_WAYPOINT_UPDATED, if this client
+	has that event at all.
 ]]
 local function HasFunction(namespace, name)
 	if type(namespace) ~= "table" then return "absent (no namespace)" end
@@ -347,7 +348,9 @@ end
 -- Stormwind and Orgrimmar under the classic line's map ids, then under mainline's.
 -- Which pair this client knows is itself part of the answer.
 local WAYPOINT_PROBE_CITIES = { 1453, 1454, 84, 85 }
-local WAYPOINT_PROBE_EVENTS = { "QUEST_ACCEPTED", "QUEST_TURNED_IN" }
+-- USER_WAYPOINT_UPDATED is what lets a mark follow the game's pin; whether this client
+-- has it is only known by trying to register it.
+local WAYPOINT_PROBE_EVENTS = { "QUEST_ACCEPTED", "QUEST_TURNED_IN", "USER_WAYPOINT_UPDATED" }
 
 local waypointEventFrame
 
@@ -360,7 +363,9 @@ local function ProbeWaypointEvents()
 	end)
 	local skipped = Compat.RegisterEvents(waypointEventFrame, unpack(WAYPOINT_PROBE_EVENTS))
 	Line("waiting for", table.concat(WAYPOINT_PROBE_EVENTS, ", ")
-		.. " -- accept a quest and hand one in")
+		.. " -- accept a quest, hand one in, and place or remove a map pin")
+	Line("USER_WAYPOINT_UPDATED registered",
+		Ask(waypointEventFrame.IsEventRegistered, waypointEventFrame, "USER_WAYPOINT_UPDATED"))
 	if skipped then
 		Line("restricted, will not be seen", table.concat(skipped, ", "))
 	end
