@@ -7,11 +7,14 @@ Programming by: FooxyTV
 select(2, ...).SetupGlobalFacade()
 
 --[[
-The mark on the world map: one icon where a quest starts or is handed in.
+The mark on the world map: one icon where a quest starts or is handed in, on a client
+where the game's own waypoint could not be set there.
 
-QuestService holds the mark -- which place, on which map -- and decides when it goes.
-This file only draws it. There is at most one, so there is one frame, made the first
-time there is something to show and moved about afterwards.
+QuestService holds the mark -- which place, on which map -- and decides when it goes
+and whether it is ours to draw at all: where the game's waypoint was set, the game's
+pin is the mark and QuestService.GetMarker answers nil. This file only draws what it
+is handed. There is at most one, so there is one frame, made the first time there is
+something to show and moved about afterwards.
 
 It is a plain frame of ours standing on the map's canvas, placed by fraction of the
 canvas's size the way ui/Map.lua places a boss on a dungeon map. It is deliberately not
@@ -21,8 +24,7 @@ of the map's is touched; we are only told, after the fact, when it changes
 (Compat.HookWorldMap).
 
 On a client whose world map lacks the canvas, the marker never shows and nothing
-errors. The game's own waypoint, where there is one, is not drawn here at all: the
-client draws it.
+errors.
 ]]
 local component = UI.CreateComponent("MapMarker")
 
@@ -40,11 +42,37 @@ local ICON_TURNIN = "Interface/GossipFrame/ActiveQuestIcon"
 local LIFT = 3000
 local MAX_FRAME_LEVEL = 9999
 
+-- How often, in seconds, a marker on show checks the canvas it was placed against.
+local RECHECK = 0.1
+
 local marker
 local watching = false
 
+-- The canvas size and scale the marker was last placed against. See Recheck.
+local placed = { }
+
 local function HideMarker()
 	if marker then marker:Hide() end
+end
+
+--[[
+The map is supposed to say when its canvas changes, and Compat.HookWorldMap listens.
+But the marker was seen standing well away from its place on a map opened for the
+first time, which is what a canvas that was sized or scaled after the marker was
+placed, without a word, would look like. So a marker on show does not take the map's
+word for it: it looks at the canvas itself now and then and is placed again if the
+size or scale it was placed against is no longer the canvas's.
+
+Only while the marker is shown, which is only while the map is open on its zone.
+]]
+local function Recheck(self, elapsed)
+	self.sinceCheck = (self.sinceCheck or 0) + elapsed
+	if self.sinceCheck < RECHECK then return end
+	self.sinceCheck = 0
+	local canvas, width, height, scale = Compat.GetWorldMapCanvas()
+	if not canvas or width ~= placed.width or height ~= placed.height or scale ~= placed.scale then
+		component.Refresh()
+	end
 end
 
 local function BuildMarker(canvas)
@@ -74,6 +102,7 @@ local function BuildMarker(canvas)
 	marker:SetScript("OnHide", function(self)
 		if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
 	end)
+	marker:SetScript("OnUpdate", Recheck)
 	marker:Hide()
 end
 
@@ -93,21 +122,24 @@ local function Place(mark, canvas, width, height, scale)
 	marker:ClearAllPoints()
 	marker:SetPoint("CENTER", canvas, "TOPLEFT", mark.x * width * scale, -mark.y * height * scale)
 	marker:SetFrameLevel(math.min(canvas:GetFrameLevel() + LIFT, MAX_FRAME_LEVEL))
+	placed.width, placed.height, placed.scale = width, height, scale
 	marker:Show()
 end
 
 --[[
 Shows the marker if the world map is on the mark's map, and hides it otherwise.
 
-Called when the mark changes, when the map changes, zooms, resizes or opens, and after
-we open the map ourselves. Safe at any time: with no mark it does nothing but hide.
+Called when the mark changes, when the map changes, zooms, resizes or opens, after we
+open the map ourselves, and by the marker itself when the canvas has changed under it.
+Safe at any time: with no mark of ours to draw it does nothing but hide.
 
-The map is watched from the first time there is a mark, and not before, so a player who
-never marks anything has nothing of ours attached to their world map. If the map frame
-is not there yet to be watched, the next refresh tries again.
+The map is watched from the first time there is a marker to draw, and not before, so a
+player who never marks anything, or whose marks are all the game's own pins, has
+nothing of ours attached to their world map. If the map frame is not there yet to be
+watched, the next refresh tries again.
 ]]
 function component.Refresh()
-	if not QuestService.GetMark() then
+	if not QuestService.GetMarker() then
 		HideMarker()
 		return
 	end

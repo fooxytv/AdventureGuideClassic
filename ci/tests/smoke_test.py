@@ -5823,6 +5823,31 @@ PROBE = """
         out.waypointClearOurs = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
         out.waypointClearTwice = (Compat.ClearWaypoint() and 1 or 0) .. ":" .. log()
 
+        -- Lost is only ever said of a waypoint we set and can read: never before one is
+        -- set, not while it is where we put it, then when the player removes it or
+        -- puts their own elsewhere, and not once it has been forgotten. A client that
+        -- cannot read one back cannot say it is lost.
+        do
+            local function lost() return Compat.IsWaypointLost() and 1 or 0 end
+            local answers = { lost() }
+            Compat.SetWaypoint(1456, 0.756, 0.312)
+            answers[#answers + 1] = lost()
+            current = nil
+            answers[#answers + 1] = lost()
+            current = { uiMapID = 1456, position = { x = 0.1, y = 0.9 } }
+            answers[#answers + 1] = lost()
+            local getWas = C_Map.GetUserWaypoint
+            C_Map.GetUserWaypoint = nil
+            answers[#answers + 1] = lost()
+            C_Map.GetUserWaypoint = getWas
+            current = { uiMapID = 1456 }
+            answers[#answers + 1] = lost()
+            Compat.ClearWaypoint()
+            answers[#answers + 1] = lost()
+            current = nil
+            out.waypointLost = table.concat(answers, ",") .. ":" .. log()
+        end
+
         -- The player places their own after ours: ours is forgotten, theirs is left.
         Compat.SetWaypoint(1456, 0.756, 0.312); log()
         current = { uiMapID = 1456, position = { x = 0.1, y = 0.9 } }
@@ -5894,8 +5919,10 @@ PROBE = """
         out.markSet = ("%d|%s|%d|%.3f|%.3f|%s|%s"):format(mark.questID, mark.role, mark.mapID,
             mark.x, mark.y, mark.title, tostring(mark.waypoint)) .. ":" .. log()
         local onSet = changes
-        out.markOn =((QuestService.GetMarkOn(1456) == QuestService.GetMark()) and 1 or 0)
-            .. "," .. (QuestService.GetMarkOn(1457) == nil and 1 or 0)
+        -- The game's pin is the marker for this one: ours is drawn on no map.
+        out.markNativeNotDrawn = (QuestService.GetMarker() == nil and 1 or 0)
+            .. "," .. (QuestService.GetMarkOn(1456) == nil and 1 or 0)
+            .. "," .. (QuestService.GetMark() == mark and 1 or 0)
 
         -- Previewing quest states must not clear it.
         QuestService.SetPreviewState("completed")
@@ -5946,9 +5973,12 @@ PROBE = """
             _G.AGC_TEST_COMPLETED_QUESTS[990021] = true
             refused = refused and QuestService.SetMark(quest, "turnin") == nil
             _G.AGC_TEST_COMPLETED_QUESTS[990021] = nil
-            out.markSatisfiedLeavesWaypoint = ((refused and QuestService.GetMark() == held
-                and current == theirs) and 1 or 0) .. ":" .. log() .. ":" .. (changes - beforeReplace)
+            -- Our own waypoint is put back before the mark is asked for: asking is
+            -- what notices a waypoint that is no longer ours, and that is not this case.
+            local untouched = current == theirs
             current = ours
+            out.markSatisfiedLeavesWaypoint = ((refused and QuestService.GetMark() == held
+                and untouched) and 1 or 0) .. ":" .. log() .. ":" .. (changes - beforeReplace)
         end
 
         -- A quest with no point, or on a map this client lacks, changes nothing.
@@ -5968,7 +5998,87 @@ PROBE = """
         out.markAt = ("%s|%s|%d|%s"):format(tostring(at.questID), tostring(at.role), at.mapID, at.title)
         _G.__FireEvent("QUEST_LOG_UPDATE")
         out.markAtSurvivesEvents = QuestService.GetMark() ~= nil and 1 or 0
-        QuestService.ClearMark()
+        QuestService.ClearMark(); log()
+
+        -- Where the game's waypoint cannot be set, or setting it fails, our marker is
+        -- the mark: drawn on its own map and no other, and nothing reaches the client.
+        do
+            local fallback = QuestService.SetMarkAt(999, 0.25, 0.75, "Fallback")
+            out.markFallbackDrawn = tostring(fallback.waypoint)
+                .. "," .. (QuestService.GetMarker() == fallback and 1 or 0)
+                .. "," .. (QuestService.GetMarkOn(999) == fallback and 1 or 0)
+                .. "," .. (QuestService.GetMarkOn(1456) == nil and 1 or 0) .. ":" .. log()
+            -- It is not tied to the game's waypoint, so the player's pins do not move it.
+            current = { uiMapID = 999, position = { x = 0.5, y = 0.5 } }
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            current = nil
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            out.markFallbackIgnoresWaypoint = QuestService.GetMark() == fallback and 1 or 0
+            QuestService.ClearMark()
+
+            local setWas = C_Map.SetUserWaypoint
+            C_Map.SetUserWaypoint = function() error("raised") end
+            local failed = QuestService.SetMarkAt(1456, 0.25, 0.75, "Failed")
+            C_Map.SetUserWaypoint = setWas
+            out.markSetFailsDrawn = tostring(failed.waypoint)
+                .. "," .. (QuestService.GetMarkOn(1456) == failed and 1 or 0)
+            QuestService.ClearMark(); log()
+        end
+
+        -- The mark follows the game's pin. Each answer is whether the mark is gone,
+        -- the calls that reached the client, and how many times listeners heard.
+        do
+            local function after(before)
+                local gone = QuestService.GetMark() == nil and 1 or 0
+                -- Asked twice: a mark already gone is not announced again.
+                QuestService.GetMark()
+                return gone .. ":" .. log() .. ":" .. (changes - before)
+            end
+
+            -- Still where we put it: the event for our own set changes nothing.
+            QuestService.SetMark(quest, "start"); log()
+            local before = changes
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            out.markKeptWhileOurs = after(before)
+
+            -- The player removes the pin: the mark goes, once, and nothing is cleared.
+            current = nil
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            out.markFollowsRemoval = after(before)
+
+            -- The player puts their own pin down instead: the mark goes, theirs stays.
+            QuestService.SetMark(quest, "start"); log()
+            before = changes
+            local theirs = { uiMapID = 1456, position = { x = 0.2, y = 0.8 } }
+            current = theirs
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            out.markFollowsReplace = after(before) .. ":" .. (current == theirs and 1 or 0)
+            current = nil
+
+            -- With no event at all, asking for the mark is what notices.
+            QuestService.SetMark(quest, "start"); log()
+            before = changes
+            current = nil
+            out.markFollowsLazily = after(before)
+            QuestService.SetMark(quest, "start"); log()
+            before = changes
+            current = nil
+            out.markFollowsLazilyOn = (QuestService.GetMarkOn(1456) == nil and 1 or 0) .. ":" .. after(before)
+
+            -- A client that cannot read the waypoint back cannot say it has gone, so
+            -- the mark stays until it is taken away from the quest list.
+            QuestService.SetMark(quest, "start"); log()
+            before = changes
+            local getWas = C_Map.GetUserWaypoint
+            C_Map.GetUserWaypoint = nil
+            _G.__FireEvent("USER_WAYPOINT_UPDATED")
+            out.markUnreadableStays = after(before)
+            C_Map.GetUserWaypoint = getWas
+
+            -- Clicking the lit pin again takes the game's waypoint with the mark.
+            out.markToggleOffClearsNative = (QuestService.ClearMark() and 1 or 0) .. ":" .. log()
+                .. ":" .. (current == nil and 1 or 0)
+        end
 
         C_Map.CanSetUserWaypointOnMap, C_Map.SetUserWaypoint = nil, nil
         C_Map.GetUserWaypoint, C_Map.ClearUserWaypoint = nil, nil
@@ -6194,6 +6304,8 @@ QUEST_HELP_EXPECTED = {
     "waypointSetNative": "native:set 1456 0.756 0.312,track true",
     "waypointClearOurs": "1:clear",
     "waypointClearTwice": "0:",
+    # Never set, ours, removed, replaced, unreadable, unrecognised, forgotten.
+    "waypointLost": "0,0,1,1,0,0,0:set 1456 0.756 0.312,track true",
     "waypointLeavesForeign": "0::1",
     "waypointClearGone": "0:",
     "waypointClearUnreadable": "0::1",
@@ -6206,7 +6318,20 @@ QUEST_HELP_EXPECTED = {
     "markNotifiesOnce": "1,1",
     "markSatisfiedLeavesWaypoint": "1::1",
     "markSet": "990021|start|1456|0.756|0.312|Giver|native:set 1456 0.756 0.312,track true",
-    "markOn": "1,1",
+    # No marker of ours, none on its own map, and the mark still held.
+    "markNativeNotDrawn": "1,1,1",
+    # The route, then: it is the marker, on its own map, and on no other.
+    "markFallbackDrawn": "marker,1,1,1:",
+    "markFallbackIgnoresWaypoint": 1,
+    "markSetFailsDrawn": "marker,1",
+    # Whether the mark went, the calls that reached the client, the listeners told.
+    "markKeptWhileOurs": "0::0",
+    "markFollowsRemoval": "1::1",
+    "markFollowsReplace": "1::1:1",
+    "markFollowsLazily": "1::1",
+    "markFollowsLazilyOn": "1:1::1",
+    "markUnreadableStays": "0::0",
+    "markToggleOffClearsNative": "1:clear:1",
     "markSurvivesPreview": 1,
     "markStaysUntilAccepted": 1,
     "markClearedOnAccept": "1:clear",
