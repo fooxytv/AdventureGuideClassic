@@ -62,9 +62,47 @@ NO_QUESTIE_ENTRY = {"Demon Fall Canyon", "Karazhan Crypts"}
 # the join on `zoneOrSort` no longer finds them. Quest id -> the dungeon, by QuestieDB's
 # name for it, to show the quest under as well. Applied after the corrections. Each entry
 # is a maintainer's ruling; add one only for a quest that is really done in the dungeon.
+# A quest done in more than one dungeon names them all, as a tuple.
 ALSO_UNDER = {
     7463: "Dire Maul",                  # Arcane Refreshment: refiled to the mage class sort
     4146: "The Temple of Atal'Hakkar",  # Zapper Fuel: refiled to Un'Goro Crater
+}
+
+# The same for Burning Crusade, which reads this table and not Era's. These are quests
+# QuestieDB files under the zone they are given in, or a class or profession sort, with
+# nothing in their data that says which dungeon: the item wanted has no drop recorded, or
+# the quest is the hand-in after an event inside. For a quest filed under a complex the
+# ruling is the whole answer, and place_in_wings leaves it alone.
+TBC_ALSO_UNDER = {
+    9494: "The Shattered Halls",                         # Fel Embers
+    9587: "Hellfire Ramparts",                           # Dark Tidings (Alliance)
+    9588: "Hellfire Ramparts",                           # Dark Tidings (Horde)
+    9637: ("The Shattered Halls", "Sethekk Halls"),      # Kalynna's Request
+    9832: ("The Steamvault", "The Arcatraz"),            # The Second and Third Fragments
+    9837: "The Black Morass",                            # Return to Khadgar
+    10168: "Auchenai Crypts",                            # What the Soul Sees
+    10257: "The Botanica",                               # Capturing the Keystone
+    10665: "The Mechanar",                               # Fresh From the Mechanar
+    10666: "Shadow Labyrinth",                           # The Lexicon Demonica
+    10667: "The Steamvault",                             # Underworld Loam
+    10670: "The Shattered Halls",                        # Tear of the Earthmother
+    10706: "The Arcatraz",                               # A Mysterious Portent
+    10884: "The Shattered Halls",                        # Trial of the Naaru: Mercy
+    10885: ("The Steamvault", "Shadow Labyrinth"),       # Trial of the Naaru: Strength
+    10886: "The Arcatraz",                               # Trial of the Naaru: Tenacity
+    10897: "The Botanica",                               # Master of Potions
+    10902: "The Black Morass",                           # Master of Elixirs
+    11001: "Sethekk Halls",                              # Vanquish the Raven God
+}
+
+# Burning Crusade quests the rules above place wrongly, left out of every dungeon.
+TBC_LEFT_OUT = {
+    # I See Dead Draenei: the start of an outdoor chain, spoken to "outside of the
+    # Auchenai Crypts". Nothing in its data is inside; only that sentence placed it.
+    10227,
+    # Nice Hat...: QuestieDB has the quest twice. 12515 carries no race and so shows to
+    # everyone; with this one beside it an Alliance player gets the same row twice.
+    12513,
 }
 
 # The world and continent maps, which QuestieDB gives area ids of their own. An entity
@@ -937,11 +975,11 @@ def load_tbc(displays):
         sides=TBC_SIDES,
     )
     areas = load_era_areas()
-    by_area = file_by_area(source, areas)
-    return areas, by_area, place_in_wings(source, areas, by_area, TBC_COMPLEXES)
+    by_area = file_by_area(source, areas, TBC_ALSO_UNDER, TBC_LEFT_OUT)
+    return areas, by_area, place_in_wings(source, areas, by_area, TBC_COMPLEXES, TBC_ALSO_UNDER)
 
 
-def place_in_wings(source, areas, by_area, complexes):
+def place_in_wings(source, areas, by_area, complexes, ruled=()):
     """
     Add each quest filed under a complex to the dungeons it is done in, and return the
     quests that are done in none we can tell.
@@ -951,11 +989,19 @@ def place_in_wings(source, areas, by_area, complexes):
     unfiled quests are placed too. A quest done in two dungeons is under both, as an
     entry of its own in each, because mark_inside writes on the entry. A quest nobody
     gives and nobody takes is a marker the game keeps for itself, and is placed nowhere.
+
+    A quest in `ruled` has been put where it belongs by hand (see TBC_ALSO_UNDER) and is
+    left there: not moved again, and not unplaced. QuestieDB's dungeon list carries the
+    raids too, so a quest done only in a raid goes to the raid's area, where none of
+    our dungeon files looks; it is not unplaced either. Each copy made here is marked
+    `_fromComplex` so done_elsewhere can name those.
     """
     home = {area: ids[0] for ids in areas.values() for area in ids}
     filed = [(area, quest) for area in sorted(complexes) for quest in by_area.get(area, [])]
     unplaced = []
     for area, quest in filed:
+        if quest["id"] in ruled:
+            continue
         if not quest["startedBy"] and not quest.get("endedBy"):
             unplaced.append(quest)
             continue
@@ -966,35 +1012,59 @@ def place_in_wings(source, areas, by_area, complexes):
             unplaced.append(quest)
         for dungeon in dict.fromkeys(found):
             if dungeon != area:
-                by_area.setdefault(dungeon, []).append(copy.deepcopy(quest))
+                moved = copy.deepcopy(quest)
+                moved["_fromComplex"] = True
+                by_area.setdefault(dungeon, []).append(moved)
     return unplaced
 
 
-def file_by_area(source, areas):
+def done_elsewhere(by_area, ours, shown):
     """
-    Area id -> the entries for the quests filed there, and under ALSO_UNDER's dungeon.
-    A quest whose `zoneOrSort` is not an area and has no ruling is filed nowhere.
+    The quests place_in_wings moved out of a complex only into instances we have no
+    dungeon file for -- the raids -- one entry each. `ours` is every area of the
+    dungeons we do have files for and `shown` the ids of the quests those show.
     """
+    found = {}
+    for area in sorted(by_area):
+        if area in ours:
+            continue
+        for quest in by_area[area]:
+            if quest.get("_fromComplex") and quest["id"] not in shown:
+                found.setdefault(quest["id"], quest)
+    return list(found.values())
+
+
+def file_by_area(source, areas, also=None, left_out=()):
+    """
+    Area id -> the entries for the quests filed there, and under each dungeon `also`
+    names for them: ALSO_UNDER unless the flavour has a table of its own. A quest whose
+    `zoneOrSort` is not an area and has no ruling is filed nowhere, and neither is one
+    in `left_out`. A quest filed in two places is an entry of its own in each, because
+    mark_inside writes on the entry.
+    """
+    also = ALSO_UNDER if also is None else also
+
     def also_under(quest_id):
-        dungeon = ALSO_UNDER.get(quest_id)
-        if not dungeon:
-            return None
-        key = next((k for k in areas if k.lower() == dungeon.lower()), None)
-        if not key:
-            sys.exit("ALSO_UNDER names a dungeon QuestieDB does not list: %s" % dungeon)
-        return areas[key][0]
+        dungeons = also.get(quest_id) or ()
+        found = []
+        for dungeon in ((dungeons,) if isinstance(dungeons, str) else dungeons):
+            key = next((k for k in areas if k.lower() == dungeon.lower()), None)
+            if not key:
+                sys.exit("ALSO_UNDER names a dungeon QuestieDB does not list: %s" % dungeon)
+            found.append(areas[key][0])
+        return found
 
     by_area = {}
     for quest_id in source.quest_ids():
-        if not source.quest_name(quest_id):
+        if quest_id in left_out or not source.quest_name(quest_id):
             continue
         area = source.zone_of(last(source.quests, quest_id, "zoneOrSort"))
-        filed = [a for a in (area, also_under(quest_id)) if a]
+        filed = [a for a in [area] + also_under(quest_id) if a]
         if not filed:
             continue
         quest = source.quest(quest_id)
         for area in dict.fromkeys(filed):
-            by_area.setdefault(area, []).append(quest)
+            by_area.setdefault(area, []).append(copy.deepcopy(quest))
     return by_area
 
 
@@ -1152,7 +1222,7 @@ def main():
     if not args.dry_run:
         os.makedirs(out_dir, exist_ok=True)
 
-    total, written, skipped, everything = 0, 0, [], []
+    total, written, skipped, everything, ours = 0, 0, [], [], set()
     for filename in sorted(os.listdir(src_dir)):
         if not filename.endswith(".lua"):
             continue
@@ -1170,6 +1240,7 @@ def main():
         if not key and not named:
             skipped.append((dungeon, "no QuestieDB dungeon entry"))
             continue
+        ours.update(areas.get(key, []))
 
         quests = [q for area in areas.get(key, []) for q in by_area.get(area, [])] + named
         quests.sort(key=lambda q: (q["level"] or 0, q["name"]))
@@ -1199,6 +1270,13 @@ def main():
               "names" % len(unplaced))
         if args.dry_run:
             for quest in unplaced:
+                print("    %-6d %s" % (quest["id"], quest["name"]))
+    elsewhere = done_elsewhere(by_area, ours, {q["id"] for q in everything})
+    if elsewhere:
+        print("  %d quests filed under a dungeon complex are done only in an instance we "
+              "have no dungeon file for" % len(elsewhere))
+        if args.dry_run:
+            for quest in elsewhere:
                 print("    %-6d %s" % (quest["id"], quest["name"]))
 
 

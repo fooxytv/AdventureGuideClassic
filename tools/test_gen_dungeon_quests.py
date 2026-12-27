@@ -257,6 +257,30 @@ class EraLayers(unittest.TestCase):
         finally:
             gen.ALSO_UNDER = was
 
+    def test_also_under_takes_several_dungeons_and_each_copy_is_its_own(self):
+        # Quest 16 is filed in Dun Morogh and ruled into two dungeons as well.
+        two = ERA["support/Zones/dungeons.lua"] + '    [721] = {"Gnomeregan",nil,1,{{1, 24.3, 39.8}}},\n'
+        was = gen.ALSO_UNDER
+        try:
+            gen.ALSO_UNDER = {16: ("Uldaman", "gnomeregan")}
+            gen.QDB_ROOT = era({"support/Zones/dungeons.lua": two})
+            by_area = gen.load_era({})[1]
+            self.assertEqual([q["id"] for q in by_area[1337]], [16, 17, 18, 19])
+            self.assertEqual([q["id"] for q in by_area[721]], [16])
+            self.assertEqual([q["id"] for q in by_area[1]], [16])
+            copies = [by_area[area][0] for area in (1, 721, 1337)]
+            self.assertEqual(len({id(q) for q in copies}), 3)
+            # What mark_inside writes on one dungeon's copy stays off the others.
+            gen.mark_inside(by_area[721], [1])
+            self.assertTrue(by_area[721][0]["startsInside"])
+            self.assertIsNone(by_area[1337][0].get("startsInside"))
+            self.assertIn("startAt", by_area[1337][0])
+            gen.ALSO_UNDER = {16: ("Uldaman", "No Such Dungeon")}
+            with self.assertRaises(SystemExit):
+                gen.load_era({})
+        finally:
+            gen.ALSO_UNDER = was
+
     def test_a_continent_is_not_a_start_zone(self):
         gen.QDB_ROOT = era({
             "data/Classic/classicNpcDB.lua":
@@ -862,12 +886,108 @@ class TbcComplexes(unittest.TestCase):
                                  **{"src/corrections/Tbc/tbcQuestFixes.lua": fixes})
         self.assertEqual(placed, {3562: [], 3713: [30]})
 
+    def test_a_quest_done_only_in_a_raid_is_neither_placed_nor_unplaced(self):
+        # QuestieDB's dungeon list carries raids too. A quest filed under Hellfire
+        # Citadel and done in Magtheridon's Lair goes there, where no file of ours looks.
+        raid = {
+            "support/Zones/dungeons.lua": COMPLEX["support/Zones/dungeons.lua"]
+                + '    [3836] = {"Magtheridon\'s Lair",nil,3483,{{3483, 46.6, 52.8}}},\n',
+            "data/TBC/tbcNpcDB.lua": COMPLEX["data/TBC/tbcNpcDB.lua"]
+                + "[3002] = {'Magtheridon',1,1,1,1,0,{[3836]={{-1,-1}}},nil,3836,nil,nil,35,nil,nil,0},\n",
+        }
+        placed, unplaced, by_area = self.load(
+            (30, 1000, "Slay Magtheridon.", "nil", "{{{3002}}}", 3563),
+            (31, 1000, "Bring blood.", "nil", "{nil,nil,{{5001}}}", 3563), **raid)
+        self.assertEqual(placed, {3562: [31], 3713: []})
+        self.assertEqual(unplaced, [])
+        self.assertEqual([q["id"] for q in by_area[3836]], [30])
+        # --dry-run names it, so the quests filed under a complex still add up: the
+        # dungeons we have files for are `ours`, the quests they show are `shown`.
+        elsewhere = gen.done_elsewhere(by_area, {3562, 3713}, {31})
+        self.assertEqual([q["id"] for q in elsewhere], [30])
+        # One we also show in a dungeon of ours is not listed for its raid half.
+        self.assertEqual(gen.done_elsewhere(by_area, {3562, 3713}, {30, 31}), [])
+        # A quest filed straight under an instance we have no file for was never
+        # moved out of a complex, and is not this list's to name.
+        by_area[3836].append({"id": 40, "name": "Filed there"})
+        self.assertEqual([q["id"] for q in gen.done_elsewhere(by_area, {3562, 3713}, {31})], [30])
+
     def test_objective_ids(self):
         self.assertEqual(gen.objective_ids(None), ([], [], []))
         self.assertEqual(gen.objective_ids('{{{1,"Kill 4, or 5"},{2}},{{3}},{{4},{5}}}'),
                          ([1, 2], [3], [4, 5]))
         self.assertEqual(gen.objective_ids('{nil,nil,nil,{942,3000},{{{6,7},6,"Saved 2"}}}'),
                          ([6, 7], [], []))
+
+
+class TbcRulings(unittest.TestCase):
+    """The two hand-kept TBC tables: quests to add by id, and quests to leave out."""
+
+    def setUp(self):
+        self.was = gen.TBC_ALSO_UNDER, gen.TBC_LEFT_OUT, gen.ALSO_UNDER
+
+    def tearDown(self):
+        gen.TBC_ALSO_UNDER, gen.TBC_LEFT_OUT, gen.ALSO_UNDER = self.was
+
+    def load(self, *quests):
+        gen.QDB_ROOT = tbc(dict(COMPLEX, **complex_quests(*quests)))
+        areas, by_area, unplaced = gen.load_tbc({})
+        placed = {area: [q["id"] for q in by_area.get(area, [])] for area in (3562, 3713)}
+        return placed, [q["id"] for q in unplaced], by_area
+
+    def test_the_shipped_tables_name_dungeons_and_do_not_overlap(self):
+        for quest_id, dungeons in gen.TBC_ALSO_UNDER.items():
+            self.assertIsInstance(quest_id, int)
+            for dungeon in ([dungeons] if isinstance(dungeons, str) else dungeons):
+                self.assertIsInstance(dungeon, str, quest_id)
+        self.assertFalse(set(gen.TBC_ALSO_UNDER) & set(gen.TBC_LEFT_OUT))
+        self.assertIn(10227, gen.TBC_LEFT_OUT)
+        self.assertIn(12513, gen.TBC_LEFT_OUT)
+
+    def test_a_quest_filed_outside_is_added_to_each_dungeon_named(self):
+        # Filed in Dun Morogh and handed in to Gargolmar, inside the Ramparts.
+        gen.TBC_ALSO_UNDER = {30: ("Hellfire Ramparts", "The Blood Furnace"), 31: "the blood furnace"}
+        placed, unplaced, by_area = self.load(
+            (30, 3000, "Bring both.", "nil", "nil", 1),
+            (31, 1000, "Bring one.", "nil", "nil", 1))
+        self.assertEqual(placed, {3562: [30], 3713: [30, 31]})
+        self.assertEqual(unplaced, [])
+        # Inside is asked of each dungeon's own copy.
+        gen.mark_inside(by_area[3562], [3562])
+        gen.mark_inside(by_area[3713], [3713])
+        self.assertTrue(by_area[3562][0].get("endsInside"))
+        self.assertIsNone(by_area[3713][0].get("endsInside"))
+
+    def test_the_era_table_is_not_the_tbc_one(self):
+        gen.TBC_ALSO_UNDER = {}
+        gen.ALSO_UNDER = {30: "Hellfire Ramparts"}
+        placed, _, _ = self.load((30, 1000, "Bring it.", "nil", "nil", 1))
+        self.assertEqual(placed, {3562: [], 3713: []})
+
+    def test_a_ruling_on_a_quest_filed_under_a_complex_is_the_whole_answer(self):
+        # The data would put 30 in both wings and 31 nowhere; the table says otherwise,
+        # and neither is listed as unplaced or shown twice.
+        gen.TBC_ALSO_UNDER = {30: "Hellfire Ramparts", 31: "The Blood Furnace"}
+        placed, unplaced, _ = self.load(
+            (30, 1000, "Bring blood.", "nil", "{nil,nil,{{5002}}}", 3563),
+            (31, 1000, "Bring an ember.", "nil", "nil", 3563))
+        self.assertEqual(placed, {3562: [30], 3713: [31]})
+        self.assertEqual(unplaced, [])
+
+    def test_a_quest_left_out_is_in_no_dungeon_and_is_not_unplaced(self):
+        quests = ((30, 1000, "Slay him.", "nil", "{{{3000}}}", 3563),     # placed by its data
+                  (31, 1000, "Outside the Blood Furnace.", "nil", "nil", 3563),  # by its text
+                  (32, 1000, "Slay him.", "nil", "nil", 3562),            # filed in the dungeon
+                  (33, 1000, "Nothing.", "nil", "nil", 3563))             # unplaced
+        gen.TBC_LEFT_OUT = set()
+        self.assertEqual(self.load(*quests)[:2], ({3562: [32, 30], 3713: [31]}, [33]))
+        gen.TBC_LEFT_OUT = {30, 31, 32, 33}
+        self.assertEqual(self.load(*quests)[:2], ({3562: [], 3713: []}, []))
+
+    def test_leaving_out_is_tbc_only(self):
+        gen.TBC_LEFT_OUT = {17}
+        gen.QDB_ROOT = era({})
+        self.assertEqual([q["id"] for q in gen.load_era({})[1][1337]], [17, 18, 19])
 
 
 class TbcMain(unittest.TestCase):
