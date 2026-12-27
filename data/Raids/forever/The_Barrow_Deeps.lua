@@ -12,7 +12,7 @@ InstanceService.AddRaid({
 	splash = 527422,
 	seasonFilter = "forever",
 	groupSize = 10,
-	overview = "A raid found only on Forever, with 8 bosses. Loot comes from community-recorded drops and may be incomplete.",
+	overview = "A raid found only on Forever, with 9 bosses. Loot comes from community-recorded drops and may be incomplete.",
 	{
 		name = "Chillhowl",
 		defeated = 0,
@@ -137,7 +137,18 @@ InstanceService.AddRaid({
 		name = "Ravus and Darlissa",
 		defeated = 0,
 		encounterID = 3485,
-		loot = {}, -- no loot data yet
+		loot = {
+			{ id = 278556, filter = "forever" }, -- Sayaadstep Sandals
+			{ id = 278670, filter = "forever" }, -- Edge of Obsession
+			{ id = 278916, filter = "forever" }, -- Waistguard of Hidden Splendor
+			{ id = 278964, filter = "forever" }, -- Darlissa's Embrace
+			{ id = 278965, filter = "forever" }, -- Lover's Guile
+			{ id = 278966, filter = "forever" }, -- Footpads of Secret Trysts
+			{ id = 278967, filter = "forever" }, -- Kilt of Eternal Devotion
+			{ id = 278968, filter = "forever" }, -- Mantle of Desire
+			{ id = 278969, filter = "forever" }, -- Idol of Primal Attraction
+			{ id = 279498, filter = "forever" }, -- Locket of Forbidden Love
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -154,5 +165,36 @@ InstanceService.AddRaid({
 		veryRareLoot = {},
 		extremelyRareLoot = {},
 		npcs = { 259912 },
+	},
+	{
+		name = "Umbrinoth",
+		defeated = 0,
+		encounterID = 3488,
+		loot = {
+			{ id = 278608, filter = "forever" }, -- Demonhide Harness
+			{ id = 278613, filter = "forever" }, -- Pit Lord Pauldrons
+			{ id = 278678, filter = "forever" }, -- Drazhuul, Harvester of Empires
+			{ id = 278685, filter = "forever" }, -- Armplates of Dominion
+			{ id = 278913, filter = "forever" }, -- Umbrinoth's Heart
+			{ id = 278915, filter = "forever" }, -- Pauldrons of Shattered Summits
+			{ id = 278922, filter = "forever" }, -- Legion Commander Mantle
+			{ id = 278923, filter = "forever" }, -- Grips of Tortured Worlds
+			{ id = 278924, filter = "forever" }, -- Mooncrusher Handguards
+			{ id = 278925, filter = "forever" }, -- Skullforged Pauldrons
+			{ id = 278926, filter = "forever" }, -- Fallen World Girdle
+			{ id = 278946, filter = "forever" }, -- Deepburn Mantle
+			{ id = 278951, filter = "forever" }, -- Darklash Girdle
+			{ id = 278970, filter = "forever" }, -- Legwraps of Gathering Flame
+			{ id = 278973, filter = "forever" }, -- Warhide Vest
+			{ id = 278985, filter = "forever" }, -- Felbrand
+			{ id = 278986, filter = "forever" }, -- Defiance Waistcord
+			{ id = 278988, filter = "forever" }, -- Legionmaster's Handgrips
+			{ id = 278989, filter = "forever" }, -- Worldbreaker Belt
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259913 },
 	},
 })
