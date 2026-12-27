@@ -231,6 +231,43 @@ world.activities[110] = nil
 eq(Model.GetActivityRows(2, {})[2].canCollapse, false, "a category with one group cannot be collapsed")
 
 ---------------------------------------------------------------------------
+-- The level range Auto Accept keeps to
+---------------------------------------------------------------------------
+reset()
+eq({ Model.LevelRange({ 101 }) }, { 17, 26 }, "one activity: its own suggested levels")
+eq({ Model.LevelRange({ 101, 102, 103 }) }, { 17, 60 }, "several: the lowest minimum to the highest maximum")
+eq({ Model.LevelRange({ 101, 150 }) }, { 0, 0 }, "an activity with no suggested levels leaves that end open")
+eq({ Model.LevelRange({}) }, { 0, 0 }, "nothing listed: no range")
+eq({ Model.LevelRange({ 9999 }) }, { 0, 0 }, "an activity the game does not know: no range")
+eq({ Model.AutoAcceptLevels({ 101 }, nil, nil) }, { 17, 26 }, "nothing typed: the listing's range")
+eq({ Model.AutoAcceptLevels({ 101 }, 20, nil) }, { 20, 26 }, "a typed minimum wins, the maximum still follows the listing")
+eq({ Model.AutoAcceptLevels({ 101 }, 0, 0) }, { 0, 0 }, "typed empty: no limit at that end")
+
+-- What a listing is for, by the size the game gives each activity: a raid
+-- (everything over five), a party (everything exactly five), or neither.
+-- show() is used because eq stops at the first nil.
+local function sized(activityIDs)
+	local kind, size = Model.ListingSize(activityIDs)
+	return show(kind) .. " " .. show(size)
+end
+eq({ sized({ 101 }) }, { "party 5" }, "one five-player dungeon is a party listing")
+eq({ sized({ 101, 102 }) }, { "party 5" }, "so are two of them")
+eq({ sized({ 201 }) }, { "raid 40" }, "a raid is a raid listing, with its size")
+eq({ sized({ 101, 201 }) }, { "nil 40" }, "a dungeon and a raid together are neither")
+eq({ sized({ 301 }) }, { "nil 0" }, "an activity with no size is neither")
+eq({ sized({}) }, { "nil 0" }, "nor is an empty listing")
+eq({ sized(nil) }, { "nil 0" }, "nor no listing at all")
+eq({ sized({ 99999 }) }, { "nil 0" }, "nor an activity the game knows nothing of")
+eq(Model.LevelInRange(17, 17, 26), true, "the lowest level in the range is in it")
+eq(Model.LevelInRange(26, 17, 26), true, "and the highest")
+eq(Model.LevelInRange(1, 17, 26), false, "below it is out")
+eq(Model.LevelInRange(27, 17, 26), false, "above it is out")
+eq(Model.LevelInRange(1, 0, 0), true, "no limit takes anyone")
+eq(Model.LevelInRange(60, 17, 0), true, "no maximum takes any level above the minimum")
+eq(Model.LevelInRange(nil, 17, 0), false, "an unknown level is not in a range")
+eq(Model.LevelInRange(nil, 0, 0), true, "but is fine where there is no limit")
+
+---------------------------------------------------------------------------
 -- Selection
 ---------------------------------------------------------------------------
 reset()
@@ -441,6 +478,43 @@ eq(Model.FilterByRole(all, { TANK = true, HEALER = true }, false), { 1, 2, 3, 4 
 eq(Model.FilterByRole(all, { TANK = true }, true), { 1 }, "players only drops the groups")
 eq(Model.FilterByRole(all, {}, true), { 1, 2 }, "players only on its own lists every lone player")
 eq(Model.FilterByRole({ 1, 99 }, { TANK = true }, false), { 1 }, "a result that has gone is dropped")
+-- The server lets any class tick any role. A role the class cannot play is
+-- not counted: a warlock listed as tank, healer and damage is damage.
+-- A role set as text, in a fixed order: "tank healer dps".
+local function ticked(roles)
+	if roles == nil then
+		return "nil"
+	end
+	local out = {}
+	for _, key in ipairs({ "tank", "healer", "dps" }) do
+		if roles[key] then
+			out[#out + 1] = key
+		end
+	end
+	return table.concat(out, " ")
+end
+local everyRole = { tank = true, healer = true, dps = true }
+eq(ticked(Model.PlayableRoles("WARLOCK", everyRole)), "dps", "a warlock is damage, whatever was ticked")
+eq(ticked(Model.PlayableRoles("PALADIN", everyRole)), "tank healer dps", "a paladin can be all three")
+eq(ticked(Model.PlayableRoles("DRUID", everyRole)), "tank healer dps", "so can a druid")
+eq(ticked(Model.PlayableRoles("SHAMAN", everyRole)), "healer dps", "a shaman does not tank")
+eq(ticked(Model.PlayableRoles("PRIEST", everyRole)), "healer dps", "nor does a priest")
+eq(ticked(Model.PlayableRoles("WARRIOR", everyRole)), "tank dps", "a warrior does not heal")
+eq(ticked(Model.PlayableRoles("MAGE", everyRole)), "dps", "a mage is damage")
+eq(ticked(Model.PlayableRoles("PRIEST", { tank = true })), "", "nothing the class can play: no role")
+eq(ticked(Model.PlayableRoles(nil, { tank = true })), "tank", "class not known: what was ticked stands")
+eq(ticked(Model.PlayableRoles("NEWCLASS", { healer = true })), "healer", "nor is a class this addon has not heard of second-guessed")
+eq(ticked(Model.PlayableRoles("WARLOCK", nil)), "nil", "no roles at all stays none")
+eq(ticked(everyRole), "tank healer dps", "and the roles handed in are left as they were")
+world.results[6] = { leaderName = "Lock", numMembers = 1, activityIDs = { 101 } }
+world.members[6] = { { name = "Lock", classFilename = "WARLOCK", lfgRoles = { tank = true, healer = true, dps = true } } }
+eq(Model.FilterByRole({ 1, 2, 6 }, { HEALER = true }, false), { 2 }, "the Healer filter leaves out a warlock who ticked healer")
+eq(Model.FilterByRole({ 1, 2, 6 }, { DAMAGER = true }, false), { 1, 6 }, "and still finds them as damage")
+eq(ticked(Model.DescribeResult(6).soloRoles), "dps", "the row for them shows damage only")
+world.results[6], world.members[6] = nil, nil
+eq(Model.FilterByRole(all, {}, false, true), { 3, 4, 5 }, "groups only on its own lists every group")
+eq(Model.FilterByRole(all, { TANK = true }, false, true), { 3 }, "groups only with a role: groups with room for it, no lone players")
+eq(Model.FilterByRole(all, { HEALER = true }, false, true), { 4 }, "likewise for a healer")
 
 ---------------------------------------------------------------------------
 -- Nearby: only results in the zone the player is in
@@ -533,6 +607,11 @@ UnitInParty = function(name) return grouped[name] == true end
 UnitInRaid = function() return false end
 UnitIsGroupAssistant = function() return false end
 GetPlayerInfoByGUID = function(guid) return "Class", classes[guid] end
+assert(loadfile("services/PlayerName.lua"))("LFGModern", ns)
+eq(ns.PlayerName.Key("AnNa-Realm"), "anna", "player lookup keys ignore realm and case")
+eq(ns.PlayerName.Key(""), nil, "empty player names have no lookup key")
+eq(ns.PlayerName.Key(42), nil, "non-string player names have no lookup key")
+
 assert(loadfile("services/Requests.lua"))("LFGModern", ns)
 local Requests = ns.Requests
 
@@ -616,6 +695,34 @@ eq(Requests.NextToLookUp(500), nil, "and then is left alone")
 eq(Requests.MarkInvited("dana"), true, "an invite is noted on the request")
 eq(Requests.Get("Dana").invited, true, "which stays, as invited")
 eq(Requests.MarkInvited("Nobody"), false, "there is nothing to note for someone who never asked")
+
+-- What the game says of an invite that did not take.
+ERR_ALREADY_IN_GROUP_S = "%s is already in a group."
+ERR_DECLINE_GROUP_S = "%s declines your group invitation."
+ERR_BAD_PLAYER_NAME_S = "Cannot find player '%s'."
+eq(Requests.InviteAnswer("Anna is already in a group."), false, "the game's answer about someone not invited is not ours")
+eq(Requests.Get("Anna").failed, nil, "and changes nothing")
+eq(Requests.InviteAnswer("Dana has come online."), false, "nor is any other line about someone invited")
+eq(Requests.InviteAnswer(nil), false, "nor nothing at all")
+eq(Requests.InviteAnswer("Dana is already in a group."), true, "an invited player who is already in a group")
+eq(Requests.Get("Dana").failed, "grouped", "is marked so")
+eq(Requests.Get("Dana").invited, nil, "and is no longer 'invited'")
+eq(Requests.InviteAnswer("Dana is already in a group."), false, "once")
+Requests.MarkInvited("Dana")
+eq(Requests.Get("Dana").failed, nil, "inviting again starts afresh")
+eq(Requests.InviteAnswer("Dana declines your group invitation."), true, "an invite turned down")
+eq(Requests.Get("Dana").failed, "declined", "is marked so")
+Requests.MarkInvited("Dana")
+eq(Requests.InviteAnswer("Cannot find player 'Dana'."), true, "an invite to someone who has gone")
+eq(Requests.Get("Dana").failed, "offline", "is marked so")
+Requests.MarkInvited("Bob-OtherRealm")
+eq(Requests.InviteAnswer("Bob is already in a group."), true, "the game may name them without their realm")
+Requests.Add("Bob-OtherRealm", nil, "still there?", 300)
+eq(Requests.Get("Bob-OtherRealm").failed, nil, "asking again clears it")
+Requests.MarkInvited("Dana")
+ERR_ALREADY_IN_GROUP_S = nil
+eq(Requests.InviteAnswer("Dana is already in a group."), false, "a client without that line is left alone")
+ERR_ALREADY_IN_GROUP_S = "%s is already in a group."
 eq(Requests.Remove("Dana"), true, "declining removes the request")
 eq(Requests.Remove("Dana"), false, "once")
 eq(Requests.Count(), 2, "leaving the others")
@@ -646,6 +753,95 @@ eq(Requests.CanInvite(), true, "leading it, you can")
 world.activeEntry = nil
 eq(Requests.Prune(), true, "taking the listing down")
 eq(Requests.Count(), 0, "clears every request")
+
+-- Sign-ups from players who also have the addon: a request that arrives with
+-- its details filled in.
+do
+	local function SignUp() return { classFile = "PRIEST", level = 30, roles = { healer = true }, zone = "Duskwood", note = "hi" } end
+	eq(Requests.AddSignUp("Eve", SignUp(), 10), nil, "a sign-up to a player with no listing is dropped")
+	eq(Requests.Count(), 0, "and nothing is kept")
+	world.activeEntry = { activityIDs = { 101 } }
+	world.inGroup, world.isLeader = false, false
+	eq(Requests.AddSignUp("Eve", SignUp(), 10), "new", "listed: a sign-up is a request")
+	local details = Requests.Details(Requests.Get("eve-Realm"), {})
+	eq({ details.isSignUp, details.classFile, details.level, details.roles.healer, details.area, details.note },
+		{ true, "PRIEST", 30, true, "Duskwood", "hi" }, "complete at once")
+	eq(Requests.NextToLookUp(), nil, "and needs no who lookup")
+	Requests.MarkInvited("Eve", 10)
+	eq(Requests.AddSignUp("Eve", SignUp(), 11), "updated", "signing up again is the same row")
+	eq(Requests.Get("Eve").invited, true, "and an invite still out stays out")
+	Requests.AddSignUp("Eve", SignUp(), 71)
+	eq(Requests.Get("Eve").invited, nil, "one that has lapsed, a minute on, offers Invite again")
+	eq(Requests.Add("Eve", nil, "inv pls tank", 12), "updated", "a whisper from the same player is the same row too")
+	eq(Requests.Count(), 1, "one row")
+	details = Requests.Details(Requests.Get("Eve"), {})
+	eq({ details.isSignUp, details.roles.healer, details.roles.tank or false }, { true, true, false }, "and the sign-up's details win over the whisper's wording")
+	eq(Requests.Get("Eve").message, "inv pls tank", "the whisper's text is still kept")
+	Requests.Add("Fay", nil, "inv", 13)
+	eq(Requests.AddSignUp("Fay", SignUp(), 14), "updated", "a whisperer who then signs up stays one row")
+	eq(Requests.Get("Fay").message, "inv", "keeping what they wrote")
+	Requests.Add("Gil", nil, "inv", 15)
+	eq(Requests.SignUpNames(), { "Fay", "Eve" }, "sign-ups can be listed, to tell them when the listing ends; whisperers are not among them")
+	eq(Requests.NextToLookUp().name, "Gil", "and only whisperers are looked up")
+	eq(Requests.AddSignUp("Me", SignUp(), 16), nil, "never a sign-up from yourself")
+
+	-- Withdrawing: a sign-up alone goes; one beside a whisper leaves the whisper.
+	eq(Requests.RemoveSignUp("Gil"), false, "a whisperer has no sign-up to withdraw")
+	eq(Requests.RemoveSignUp("Fay"), true, "a whisperer who also signed up can withdraw the sign-up")
+	eq(Requests.Get("Fay") ~= nil and Requests.Get("Fay").signUp == nil and Requests.Get("Fay").message, "inv", "and stays on the list as a whisper")
+	Requests.AddSignUp("Ian", SignUp(), 18)
+	eq(Requests.RemoveSignUp("Ian"), true, "someone who only signed up")
+	eq(Requests.Get("Ian"), nil, "leaves the list")
+
+	-- Declined: not listed again while the listing lasts.
+	Requests.AddSignUp("Jem", SignUp(), 19)
+	eq(Requests.Decline("Jem"), true, "declining a sign-up clears the row")
+	eq({ Requests.AddSignUp("jem-Realm", SignUp(), 20) }, { nil, "declined" }, "and their copy cannot put them back")
+	eq(Requests.Add("Jem", nil, "please?", 21), "new", "though they can still whisper, like anyone")
+	eq(Requests.Decline("Gil"), true, "declining a whisperer clears the row")
+	eq(Requests.Add("Gil", nil, "again", 22), "new", "and bars nothing")
+	-- Someone who signed up, whispered, then withdrew the sign-up: declining
+	-- what is left of them still counts as declining the sign-up.
+	Requests.Add("Lou", nil, "inv", 23)
+	Requests.AddSignUp("Lou", SignUp(), 24)
+	Requests.RemoveSignUp("Lou")
+	Requests.Decline("Lou")
+	eq({ Requests.AddSignUp("Lou", SignUp(), 25) }, { nil, "declined" }, "a decline holds for someone who had signed up, whatever the row looked like by then")
+
+	-- Room for one more invite: members, and invites still out, against five.
+	GetNumGroupMembers = function() return 0 end
+	IsInRaid = function() return false end
+	eq(Requests.HasRoom(100), true, "alone, there is room")
+	for _, name in ipairs({ "Pa", "Pb", "Pc", "Pd" }) do
+		Requests.AddSignUp(name, SignUp(), 100)
+		Requests.MarkInvited(name, 100)
+	end
+	eq(Requests.HasRoom(101), false, "four invites out fill a party of five")
+	eq(Requests.HasRoom(161), true, "invites unanswered for a minute stop holding a place")
+	eq(Requests.Get("Pa").invited, nil, "and no longer read Invited")
+	-- In a raid the limit is the size of the raid that was listed.
+	GetNumGroupMembers = function() return 10 end
+	IsInRaid = function() return true end
+	eq(Requests.HasRoom(161), true, "a raid of ten has room when nothing says how big it may be")
+	eq(Requests.HasRoom(161, 40), true, "and when a forty-player raid was listed")
+	eq(Requests.HasRoom(161, 10), false, "but not when a ten-player one was")
+	eq(Requests.HasRoom(161, 5), true, "a size of five is not a raid's: forty stands")
+	GetNumGroupMembers = function() return 0 end
+	IsInRaid = function() return false end
+
+	-- Someone who has been in the group while this listing was up.
+	eq(Requests.HasJoined("Pa"), false, "not everyone has")
+	grouped.Pa = true
+	Requests.Prune()
+	eq(Requests.Get("Pa"), nil, "one who joins leaves the list")
+	eq(Requests.HasJoined("pa-Realm"), true, "and is remembered as having joined")
+	grouped.Pa = nil
+
+	grouped.Hal = true
+	eq(Requests.AddSignUp("Hal", SignUp(), 17), nil, "nor from someone already in the group")
+	world.activeEntry = nil
+	Requests.Prune()
+end
 
 ---------------------------------------------------------------------------
 -- Your own listing and group, for the "your group" screen
@@ -750,6 +946,225 @@ eq(found[1].classFile, "PRIEST", "with the class")
 eq(found[1].guild, "Night Shift", "and guild")
 eq(found[2].area, "", "missing details are empty, not missing")
 eq(matched, 60, "and how many matched in all")
+
+---------------------------------------------------------------------------
+-- Sign-up messages between two copies of the addon (services/Comm.lua)
+---------------------------------------------------------------------------
+RAID_CLASS_COLORS = { WARRIOR = {}, PRIEST = {} }
+GetMaxPlayerLevel = function() return 60 end
+-- The file also listens for messages; that part is driven in ui_smoke_test.
+CreateFrame = function() return { RegisterEvent = function() end, SetScript = function() end } end
+ns.Compat = { IsForever = function() return true end }
+GetTime = function() return 0 end
+C_ChatInfo = { SendAddonMessage = function(prefix, text, channel, target) record("AddonMessage", prefix, text, channel, target) end }
+assert(loadfile("services/Comm.lua"))("LFGModern", ns)
+local Comm = ns.Comm
+
+eq(Comm.Encode("PING", {}), "1\tPING", "a ping is a version and a word")
+do
+	local kind, f = Comm.Decode("1\tPONG\t1")
+	eq(kind == "PONG" and f.listed, true, "a pong says listed or not")
+	-- From 0.1.5 a pong may say which levels Auto Accept keeps to, so the
+	-- applicant's copy can show it. Older copies read the first field only.
+	eq(Comm.Encode("PONG", { listed = true, minLevel = 17, maxLevel = 26 }), "1\tPONG\t1\t17\t26", "a pong may carry the Auto Accept level range")
+	eq(Comm.Encode("PONG", { listed = true }), "1\tPONG\t1", "and carries none when there is none")
+	eq(Comm.Encode("PONG", { listed = false, minLevel = 17, maxLevel = 26 }), "1\tPONG\t0", "nor when nothing is listed")
+	eq(Comm.Encode("PONG", { listed = true, minLevel = 17, maxLevel = 999 }), "1\tPONG\t1", "nor a range that is not levels")
+	kind, f = Comm.Decode("1\tPONG\t1\t17\t0")
+	eq({ kind, f.listed, f.minLevel, f.maxLevel }, { "PONG", true, 17, 0 }, "the range reads back, 0 being no limit")
+	kind, f = Comm.Decode("1\tPONG\t1")
+	eq({ kind, f.minLevel == nil, f.maxLevel == nil }, { "PONG", true, true }, "a pong without one has none")
+	eq(Comm.Decode("1\tPONG\t1\t17"), nil, "half a range is not a message")
+	eq(Comm.Decode("1\tPONG\t1\t17\t999"), nil, "nor is a level nobody can be")
+	eq(Comm.Decode("1\tPONG\t1\tx\t26"), nil, "nor anything that is not a number")
+	-- How a range reads on a listing.
+	eq(Model.LevelRangeText(17, 26), "17-26", "a range reads low to high")
+	eq(Model.LevelRangeText(17, 0), "17+", "no upper limit reads as and above")
+	eq(Model.LevelRangeText(0, 26), "1-26", "no lower limit starts at 1")
+	eq(Model.LevelRangeText(0, 0), nil, "no limits is no range to show")
+	eq(Model.LevelRangeText(nil, 26), nil, "nor is half of one")
+	local text = Comm.Encode("APPLY", { classFile = "WARRIOR", level = 42, roles = { tank = true, dps = true }, zone = "Westfall", note = "can tank" })
+	eq(text, "1\tAPPLY\tWARRIOR\t42\tTD\tWestfall\tcan tank", "a sign-up carries class, level, roles, zone and note")
+	kind, f = Comm.Decode(text)
+	eq(kind, "APPLY", "and reads back")
+	eq({ f.classFile, f.level, f.roles.tank, f.roles.dps, f.roles.healer or false, f.zone, f.note },
+		{ "WARRIOR", 42, true, true, false, "Westfall", "can tank" }, "the same")
+	-- Item level rides after the note, where a 0.1.3 copy does not look, so
+	-- old and new copies still understand each other.
+	text = Comm.Encode("APPLY", { classFile = "WARRIOR", level = 42, roles = { tank = true }, zone = "Westfall", note = "can tank", itemLevel = 187 })
+	eq(text, "1\tAPPLY\tWARRIOR\t42\tT\tWestfall\tcan tank\t187", "a sign-up carries item level last, when it is known")
+	kind, f = Comm.Decode(text)
+	eq({ kind, f and f.itemLevel, f and f.note }, { "APPLY", 187, "can tank" }, "and it reads back, the note untouched")
+	_, f = Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT\tWestfall\tcan tank")
+	eq(f and f.itemLevel, nil, "a sign-up from a copy that sends none has none")
+	eq(Comm.Encode("APPLY", { classFile = "WARRIOR", level = 42, roles = { tank = true }, zone = "x", note = "", itemLevel = 0 }),
+		"1\tAPPLY\tWARRIOR\t42\tT\tx\t", "no item level worth the name is not sent")
+	eq(Comm.Encode("APPLY", { classFile = "WARRIOR", level = 42, roles = { tank = true }, zone = "x", note = "", itemLevel = 187.6 }),
+		"1\tAPPLY\tWARRIOR\t42\tT\tx\t\t187", "a fraction is sent as the whole number below it")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT\tx\t\tabc"), nil, "an item level that is not a number is refused")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT\tx\t\t0"), nil, "nor zero")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT\tx\t\t99999"), nil, "nor one too long to be real")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT\tx\t\t-5"), nil, "nor a negative")
+	local longNote = Comm.Encode("APPLY", { classFile = "WARRIOR", level = 60, roles = { tank = true }, zone = "x", note = ("n"):rep(400), itemLevel = 187 })
+	eq({ #longNote <= 255, longNote:sub(-4) }, { true, "\t187" }, "a long note is cut to leave the item level its room")
+	eq(Comm.Encode("STATUS", { status = "invited" }), "1\tSTATUS\tinvited", "a status is one word")
+	eq(Comm.Encode("STATUS", { status = "kicked" }), nil, "and only a known one is sent")
+	eq(Comm.Encode("DANCE", {}), nil, "an unknown kind is not sent")
+
+	-- What arrives is another player's doing and may be forged.
+	eq(Comm.Decode("2\tPING"), nil, "an unknown version is ignored")
+	eq(Comm.Decode("1\tDANCE"), nil, "an unknown word is ignored")
+	eq(Comm.Decode("1\tAPPLY\tDRAGON\t42\tT\tx\t"), nil, "a class that is not a class is refused")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t0\tT\tx\t"), nil, "level 0 is refused")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t61\tT\tx\t"), nil, "a level over the cap is refused")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\tabc\tT\tx\t"), nil, "a level that is not a number is refused")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t4.5\tT\tx\t"), nil, "nor a fraction")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tTX\tx\t"), nil, "roles are T, H and D only")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\t\tx\t"), nil, "and at least one")
+	eq(Comm.Decode("1\tAPPLY\tWARRIOR\t42\tT"), nil, "a sign-up with fields missing is refused")
+	eq(Comm.Decode("1\tSTATUS\tkicked"), nil, "a status is invited, declined or gone")
+	eq(Comm.Decode("1\tPONG\tyes"), nil, "a pong is 1 or 0")
+	eq(Comm.Decode(nil), nil, "nothing is ignored")
+	eq(Comm.Decode(""), nil, "an empty message is ignored")
+	eq(Comm.Decode("1"), nil, "a version alone is ignored")
+	_, f = Comm.Decode("1\tAPPLY\tPRIEST\t10\tH\tStormwind\t|cffff0000red|r |Hitem:1|h[x]|h")
+	eq(f.note:find("|", 1, true), nil, "colour codes and links in a note are defused")
+	eq(Comm.Clean("a\tb\nc", 10), "abc", "tabs and newlines cannot split a field")
+	eq(Comm.Clean("héllo", 2), "hé", "text is cut by characters, not bytes")
+	local long = Comm.Encode("APPLY", { classFile = "WARRIOR", level = 60, roles = { tank = true, healer = true, dps = true },
+		zone = ("z"):rep(80), note = ("é"):rep(200) })
+	kind, f = Comm.Decode(long)
+	eq(#long <= 255, true, "a long zone and note still fit one message")
+	eq(kind == "APPLY" and #f.zone, 64, "and decode, the zone cut to its limit")
+	eq(#f.note > 0 and #f.note % 2, 0, "the note cut between characters, not inside one")
+end
+
+---------------------------------------------------------------------------
+-- Saved settings (services/Options.lua)
+---------------------------------------------------------------------------
+assert(loadfile("services/Options.lua"))("LFGModern", ns)
+do
+	local Options = ns.Options
+	LFGModernDB = nil
+	eq(Options.Get("oneClickSignUp"), false, "one-click sign-up is off until it is turned on")
+	eq(LFGModernDB, nil, "and reading a setting saves nothing")
+	LFGModernDB = { position = { x = 1, y = 2 } }
+	Options.Set("oneClickSignUp", true)
+	eq(LFGModernDB.options.oneClickSignUp, true, "a setting is saved")
+	eq(Options.Get("oneClickSignUp"), true, "and read back")
+	eq(LFGModernDB.position.x, 1, "beside what was already saved, which is left alone")
+	Options.Set("oneClickSignUp", false)
+	eq(Options.Get("oneClickSignUp"), false, "off is remembered as off")
+	eq(Options.Get("signUpRoles"), nil, "a setting with no default and nothing saved is nil")
+	LFGModernDB = nil
+end
+
+---------------------------------------------------------------------------
+-- The applicant's side of a sign-up (services/Applications.lua)
+---------------------------------------------------------------------------
+UnitClass = function() return "Warrior", "WARRIOR" end
+GetRealZoneText = function() return "Westfall" end
+assert(loadfile("services/Applications.lua"))("LFGModern", ns)
+do
+	local Apps = ns.Applications
+	local function sentTo() local call = lastCall("AddonMessage") return call and call.args[4], call and call.args[2] end
+
+	eq(Apps.Presence("Anna", 0), nil, "nothing is known of a leader never asked")
+	eq(Apps.Ask("Anna", 0), true, "selecting a listing asks its leader")
+	eq({ sentTo() }, { "Anna", "1\tPING" }, "with a ping")
+	eq(Apps.Presence("Anna", 1), "asking", "and waits for the answer")
+	eq(Apps.Ask("Anna", 1), false, "without asking again meanwhile")
+	eq(Apps.Presence("Anna", 4), "no", "no answer in three seconds means no addon")
+	eq(Apps.Ask("Anna", 30), false, "which is remembered for a minute")
+	eq(Apps.Presence("Anna", 70), nil, "and then forgotten, to be asked again")
+
+	Apps.Ask("Bea", 100)
+	Apps.OnPong("Bea-Realm", { listed = true }, 101)
+	eq(Apps.Presence("bea", 101), "yes", "an answer is remembered, realm and capitals aside")
+	eq(Apps.Presence("Bea", 402), nil, "for five minutes")
+	Apps.OnPong("Stranger", { listed = true }, 101)
+	eq(Apps.Presence("Stranger", 101), nil, "an answer nobody asked for is ignored")
+	Apps.Ask("Late", 100)
+	eq(Apps.Presence("Late", 110), "no", "no answer yet reads as no")
+	eq(Apps.OnPong("Late", { listed = true }, 110), true, "but a slow answer still counts")
+	eq(Apps.Presence("Late", 110), "yes", "and is believed")
+	Apps.Ask("Later", 100)
+	eq(Apps.OnPong("Later", { listed = true }, 170), false, "one that comes after the asking is forgotten does not")
+
+	-- A sign-up being written when the answer goes stale is still sent.
+	Apps.Ask("Hy", 2000)
+	Apps.OnPong("Hy", { listed = true }, 2001)
+	eq(Apps.Presence("Hy", 2302), nil, "an answer five minutes old is not offered any more")
+	eq(Apps.Apply("Hy", { tank = true }, "", 2310), true, "but a sign-up begun while it was is sent")
+	Apps.Cancel("Hy")
+	Apps.Ask("Ivy", 2000)
+	Apps.OnPong("Ivy", { listed = true }, 2001)
+	eq(Apps.Apply("Ivy", { tank = true }, "", 2400), false, "not one long after")
+
+	Apps.Ask("Cal", 100)
+	Apps.OnPong("Cal", { listed = false }, 101)
+	eq(Apps.Presence("Cal", 101), "no", "a leader with the addon but no listing counts as no")
+	eq(Apps.Apply("Cal", { tank = true }, "", 101), false, "and cannot be signed up to")
+
+	Apps.Ask("Bea", 500)
+	Apps.OnPong("Bea", { listed = true }, 501)
+	eq(Apps.Apply("Bea", {}, "", 502), false, "nor can anyone with no role ticked")
+	eq(Apps.Apply("Bea", { healer = true }, "hi", 502), true, "signing up")
+	eq({ sentTo() }, { "Bea", "1\tAPPLY\tWARRIOR\t20\tH\tWestfall\thi" }, "sends your class, level, roles, zone and note")
+	-- With an item level to report (the equipped one, as the character sheet
+	-- shows), that goes too.
+	GetAverageItemLevel = function() return 190.4, 187.9 end
+	Apps.Ask("Dot", 500)
+	Apps.OnPong("Dot", { listed = true }, 501)
+	Apps.Apply("Dot", { healer = true }, "hi", 502)
+	eq({ sentTo() }, { "Dot", "1\tAPPLY\tWARRIOR\t20\tH\tWestfall\thi\t187" }, "and your equipped item level, where the game has one")
+	GetAverageItemLevel = nil
+	Apps.Cancel("Dot", 502)
+	eq(Apps.Status("bea-Realm", 503), "applied", "and is remembered")
+	eq(Apps.OnStatus("Stranger", { status = "invited" }, 503), false, "an answer from someone never applied to is ignored")
+	eq(Apps.Status("Stranger", 503), nil, "and shows nothing")
+	eq(Apps.OnStatus("Bea-Realm", { status = "invited" }, 510), true, "the leader's answer")
+	eq(Apps.Status("Bea", 511), "invited", "shows")
+	eq(Apps.OnStatus("Bea", { status = "invited" }, 700), false, "said again, it changes nothing, and does not keep the sign-up alive")
+	eq(Apps.Status("Bea", 811), nil, "and clears five minutes later")
+
+	Apps.Ask("Dee", 900)
+	Apps.OnPong("Dee", { listed = true }, 901)
+	Apps.Apply("Dee", { dps = true }, "", 902)
+	eq(Apps.OnStatus("Dee", { status = "declined" }, 903) and Apps.Status("Dee", 903), "declined", "a decline shows too")
+	eq(Apps.OnStatus("Dee", { status = "invited" }, 903), false, "and is not taken back")
+	eq(Apps.Status("Dee", 903), "declined", "it stays a decline")
+	Apps.Apply("Dee", { dps = true }, "", 904)
+	eq(Apps.Status("Dee", 904), "applied", "and can be followed by another go")
+	eq(Apps.OnStatus("Dee", { status = "gone" }, 905), true, "a listing that ends")
+	eq(Apps.Status("Dee", 905), nil, "takes the sign-up with it")
+	eq(Apps.Presence("Dee", 906), nil, "and what was known of that leader is forgotten")
+	eq(Apps.Apply("Dee", { dps = true }, "", 906), false, "so it cannot be signed up to again unasked")
+	eq(Apps.Ask("Dee", 906), true, "but the next look at them asks afresh, in case they have listed again")
+
+	Apps.Ask("Eli", 900)
+	Apps.OnPong("Eli", { listed = true }, 901)
+	Apps.Apply("Eli", { dps = true }, "", 906)
+	eq(Apps.Cancel("Eli"), true, "cancelling")
+	eq({ sentTo() }, { "Eli", "1\tCANCEL" }, "tells the leader")
+	eq(Apps.Status("Eli", 907), nil, "and withdraws it")
+	eq(Apps.Cancel("Eli"), false, "there is nothing to cancel twice")
+
+	-- Joining a group withdraws what is still waiting, and forgets the rest.
+	Apps.Ask("Fox Fo", 1000)
+	Apps.OnPong("Fox Fo", { listed = true }, 1001)
+	Apps.Ask("Gem", 1000)
+	Apps.OnPong("Gem", { listed = true }, 1001)
+	Apps.Apply("Fox Fo", { tank = true }, "", 1002)
+	Apps.Apply("Gem", { tank = true }, "", 1002)
+	Apps.OnStatus("Gem", { status = "invited" }, 1003)
+	local before = #world.calls
+	eq(Apps.CancelAll(), true, "joining a group withdraws every sign-up")
+	eq(#world.calls - before, 1, "telling only the leader still to answer")
+	eq({ sentTo() }, { "Fox Fo", "1\tCANCEL" }, "by the name they were signed up to under")
+	eq({ Apps.Status("Fox Fo", 1004), Apps.Status("Gem", 1004) }, {}, "and none is left")
+	eq(Apps.CancelAll(), false, "with none, there is nothing to withdraw")
+end
 
 ---------------------------------------------------------------------------
 print(("%d checks, %d failed"):format(count, failures))

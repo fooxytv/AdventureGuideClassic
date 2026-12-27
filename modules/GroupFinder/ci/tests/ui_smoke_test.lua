@@ -46,10 +46,6 @@ local function NewFrame(frameType, name, parent, template)
 	if template == "PortraitFrameTemplate" then
 		frame.TitleContainer = NewFrame("Frame", nil, frame)
 		frame.TitleContainer.TitleText = NewFrame("FontString", nil, frame)
-	elseif template == "EyeTemplate" then
-		frame.StartSearchingAnimation = function(self) self.anim = "searching" end
-		frame.StartHoverAnimation = function(self) self.anim = "hover" end
-		frame.StopAnimating = function(self) self.anim = nil end
 	elseif template == "LargeSideTabButtonTemplate" then
 		frame.Icon = NewFrame("Texture", nil, frame)
 	end
@@ -225,7 +221,7 @@ CreateAtlasMarkup = function(atlas) return "<" .. atlas .. ">" end
 -- This client has the role icons but not retail's class-coloured discs, which is
 -- the case the addon has to cope with by tinting a plain disc.
 C_Texture = { GetAtlasInfo = function(atlas) return atlas:find("role%-micro") and {} or nil end }
-RAID_CLASS_COLORS = { WARRIOR = { r = 1, g = 1, b = 1 } }
+RAID_CLASS_COLORS = { WARRIOR = { r = 1, g = 1, b = 1 }, PRIEST = { r = 1, g = 1, b = 1 } }
 NORMAL_FONT_COLOR = { r = 1, g = 0.8, b = 0 }
 HIGHLIGHT_FONT_COLOR = { r = 1, g = 1, b = 1 }
 GRAY_FONT_COLOR = { r = 0.5, g = 0.5, b = 0.5 }
@@ -251,6 +247,10 @@ Menu = { ModifyMenu = function(tag, callback) menuAdditions[tag] = callback end 
 local playerZone = "Wailing Caverns"
 GetRealZoneText = function() return playerZone end
 hooksecurefunc = function(object, method, hook)
+	-- The two-argument form hooks a global function by name.
+	if type(object) == "string" then
+		object, method, hook = _G, object, method
+	end
 	local original = object[method]
 	object[method] = function(...)
 		original(...)
@@ -326,6 +326,13 @@ C_FriendList = {
 	GetNumWhoResults = function() return #whoResults, whoTotal end,
 	GetWhoInfo = function(index) return whoResults[index] end,
 }
+-- Hidden messages between two copies of the addon, and who is ignored.
+local ignored = {}
+C_FriendList.IsIgnored = function(name) return ignored[name] == true end
+C_ChatInfo = { RegisterAddonMessagePrefix = record("RegisterPrefix"), SendAddonMessage = record("AddonMessage") }
+GetMaxPlayerLevel = function() return 60 end
+local clientLocale = "enUS"
+GetLocale = function() return clientLocale end
 FriendsFrame_ShowDropdown = record("PlayerMenu")
 -- In a group there is one other member.
 UnitExists = function(unit) return unit == "player" or (inGroup and unit == "party1") end
@@ -339,8 +346,18 @@ C_CVar = {
 }
 C_AddOns = { IsAddOnLoaded = function() return true end, LoadAddOn = noop }
 C_LFGInfo = { CanPlayerUsePremadeGroup = function() return true end }
-C_PartyInfo = { InviteUnit = record("InviteUnit") }
-ChatFrameUtil = { SendTell = record("SendTell") }
+C_PartyInfo = { InviteUnit = record("InviteUnit"), ConvertToRaid = record("ConvertToRaid"), UninviteUnit = record("UninviteUnit") }
+StaticPopupDialogs = {}
+StaticPopup_Show = record("PopupShow")
+local chatFilters = {}
+ChatFrameUtil = {
+	SendTell = record("SendTell"),
+	AddMessageEventFilter = function(event, callback) chatFilters[event] = callback end,
+}
+ERR_CHAT_PLAYER_NOT_FOUND_S = "No player named '%s' is currently playing."
+ERR_ALREADY_IN_GROUP_S = "%s is already in a group."
+ERR_DECLINE_GROUP_S = "%s declines your group invitation."
+ERR_BAD_PLAYER_NAME_S = "Cannot find player '%s'."
 C_LFGListRoles = {
 	GetRoles = function() return { tank = true } end,
 	GetSavedRoles = function() return { tank = true } end,
@@ -435,11 +452,14 @@ LFGBrowseUtil_ReportAdvertisement = record("ReportAdvertisement")
 -- Harness
 ---------------------------------------------------------------------------
 local failures, checks = 0, 0
+-- The real print: parts of this file stand in for it to see what the addon
+-- says in chat, and a failure in one of those must still be shown.
+local say = print
 local function check(condition, what)
 	checks = checks + 1
 	if not condition then
 		failures = failures + 1
-		print("FAIL " .. what)
+		say("FAIL " .. what)
 	end
 end
 
@@ -476,7 +496,7 @@ local function LoadManifest(path)
 end
 LoadManifest("LFGModern.toc")
 local UI, state = ns.UI, ns.state
-check(#loaded == 16,"the .toc reaches every file (" .. #loaded .. " loaded)")
+check(#loaded == 28, "the .toc reaches every file (" .. #loaded .. " loaded)")
 
 ---------------------------------------------------------------------------
 -- Opening
@@ -622,7 +642,27 @@ check(#search.FilterDropdown.menuItems == 8, "filter lists the group, its activi
 -- The role filter is a row of tick boxes on the screen itself.
 -- Result 1 is a lone tank; result 2 is a group with a tank and no healer.
 check(#search.RoleChecks == 3 and search.RoleChecks[2].role == "HEALER", "a tick box per role")
-local tankCheck, healerCheck, playersOnlyCheck = search.RoleChecks[1], search.RoleChecks[2], search.PlayersOnly
+local tankCheck, healerCheck = search.RoleChecks[1], search.RoleChecks[2]
+-- A tick means two things, so hovering says both: who can fill the role, and
+-- which groups still want it.
+check(type(tankCheck.detail) == "string" and tankCheck.detail:find("can tank", 1, true) ~= nil
+	and tankCheck.detail:find("need a tank", 1, true) ~= nil, "the tank tick box says what ticking it shows")
+check(type(healerCheck.detail) == "string" and healerCheck.detail:find("need a healer", 1, true) ~= nil
+	and search.RoleChecks[3].detail ~= healerCheck.detail, "and each role has its own wording")
+-- Who to show is one dropdown: everyone, lone players only, or groups only.
+local function ShowOnly(what)
+	for _, item in ipairs(search.ShowDropdown.menuItems) do
+		if item.data == what then
+			item.setSelected(item.data)
+			return item
+		end
+	end
+	error("the show dropdown has no entry for " .. tostring(what))
+end
+local showItems = search.ShowDropdown.menuItems
+check(#showItems == 3 and showItems[1].text == "Everyone" and showItems[2].text == "Players only" and showItems[3].text == "Groups only",
+	"one dropdown offers everyone, players only and groups only")
+check(showItems[1].isSelected(showItems[1].data) and not showItems[2].isSelected(showItems[2].data), "and starts on everyone")
 Click(tankCheck)
 check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 1, "ticking Tank shows the player who can tank, hides the group that has one")
 Click(tankCheck)
@@ -630,21 +670,26 @@ Click(healerCheck)
 check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 2, "ticking Healer shows the group that needs one, hides the tank")
 Click(tankCheck)
 check(#search.ScrollBox.rows == 2, "ticking both shows both")
-Click(playersOnlyCheck)
+ShowOnly("players")
 check(state.playersOnly and #search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 1, "players only hides the group")
 Click(tankCheck)
 Click(healerCheck)
 check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 1, "players only with no role ticked lists every lone player")
-Click(playersOnlyCheck)
-check(next(state.roleFilter) == nil and not state.playersOnly and #search.ScrollBox.rows == 2, "clearing the role filter shows everything")
+local groupsItem = ShowOnly("groups")
+check(state.groupsOnly and not state.playersOnly and groupsItem.isSelected(groupsItem.data), "choosing groups only takes the place of players only")
+check(#search.ScrollBox.rows == 1 and search.ScrollBox.rows[1].resultID == 2, "groups only hides the lone player")
+Click(tankCheck)
+check(#search.ScrollBox.rows == 0, "with Tank ticked too, a group that already has one is hidden as well")
+Click(tankCheck)
+ShowOnly("all")
+check(next(state.roleFilter) == nil and not state.playersOnly and not state.groupsOnly and #search.ScrollBox.rows == 2, "back on everyone, with no role ticked, everything shows")
 
 -- Nearby: only who is in the zone you are in. Result 1 is in Westfall, result
 -- 2 in Duskwood, and the player starts out in Wailing Caverns.
 RESULTS[2].leaderArea = "Duskwood"
 -- A tick box is also clicked through its label, and no further: a reach wider
 -- than the label lands on the next tick box along.
-check(search.PlayersOnly.hitRight == -(search.PlayersOnly.Label:GetStringWidth() + 4), "Players only is clickable as far as its label and no further")
-check(search.Nearby.hitRight == -(search.Nearby.Label:GetStringWidth() + 4), "and so is Nearby")
+check(search.Nearby.hitRight == -(search.Nearby.Label:GetStringWidth() + 4), "Nearby is clickable as far as its label and no further")
 local searchesBeforeNearby = count("Search")
 Click(search.Nearby)
 check(state.nearbyOnly and #search.ScrollBox.rows == 0, "nearby hides everyone who is in another zone")
@@ -768,6 +813,46 @@ Fire(UI.eye.Hover, "OnEnter")
 check(UI.eye.anim == "hover", "it reacts to the mouse over it")
 Fire(UI.eye.Hover, "OnLeave")
 check(UI.eye.anim == "searching", "and goes back to looking around")
+-- Each animation is its own part of the eye: one shown and playing at a time.
+local eyeParts = UI.eye.parts
+check(eyeParts.searching:IsShown() and eyeParts.searching.Anim:IsPlaying() and not eyeParts.hover:IsShown()
+	and not eyeParts.hover.Anim:IsPlaying(), "only the animation in use is shown and playing")
+-- Clicked, it gets annoyed, as the game's own eye does: a click or two is
+-- nothing, three quickly set it off, and it calms down when left alone.
+Fire(UI.eye.Hover, "OnMouseUp", "RightButton")
+Fire(UI.eye.Hover, "OnMouseUp", "RightButton")
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "searching", "right clicks do not bother it")
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "searching", "nor does one click")
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+Fire(UI.eye, "OnUpdate", 0.1)
+check(UI.eye.anim == "searching", "nor a second")
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "pokeStart" and eyeParts.pokeStart:IsShown() and not eyeParts.searching:IsShown(), "three quick clicks annoy it")
+Fire(UI.eye.Hover, "OnEnter")
+check(UI.eye.anim == "pokeStart", "the mouse moving over it does not interrupt that")
+Fire(UI.eye.Hover, "OnLeave")
+check(UI.eye.anim == "pokeStart" and UI.eye:IsShown(), "nor does it moving away")
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+eyeParts.pokeStart.Anim.playing = false
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "pokeLoop", "still being clicked when that ends, it stays annoyed")
+Fire(UI.eye, "OnUpdate", 1)
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "pokeEnd", "left alone, it starts to calm down")
+eyeParts.pokeEnd.Anim.playing = false
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "searching" and eyeParts.searching:IsShown() and not eyeParts.pokeEnd:IsShown(), "and goes back to looking around")
+-- Clicked a long time apart, it is never annoyed.
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+Fire(UI.eye, "OnUpdate", 1)
+Fire(UI.eye.Hover, "OnMouseUp", "LeftButton")
+Fire(UI.eye, "OnUpdate", 0.01)
+check(UI.eye.anim == "searching", "clicks a second apart do not add up")
+Fire(UI.eye, "OnUpdate", 1)
 check(LFGListingComment:GetParent() == commentHome, "and the note box goes back to Blizzard")
 check(state.filter[101] and state.filter[102], "with the search filtered to what was listed")
 check(requests.Heading.text == "2 activities", "your group is headed by what it is listed for")
@@ -786,8 +871,10 @@ state.submitted = true
 FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
 check(requests:IsVisible() and count("Search") == searchesWhenListed, "a confirmed edit sends no search of its own")
 
+state.groupsOnly = true
 Click(requests.FindPlayersButton)
 check(search:IsVisible() and count("Search") == searchesWhenListed + 1, "Find Players searches for who else is looking")
+check(state.groupsOnly == false, "and a Groups only filter left on does not hide the players it is there to find")
 Click(search.BackButton)
 check(requests:IsVisible(), "and Back returns to your group, not the categories")
 
@@ -822,12 +909,12 @@ check(state.categoryID == 2 and state.filter[102], "for the activity asked for")
 -- with nobody listed Start a Group is offered for what was searched.
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 check(#search.ScrollBox.rows == 2 and not search.StartGroupButton:IsShown(), "with groups listed for the dungeon, no Start a Group")
-Click(search.PlayersOnly)
+ShowOnly("players")
 Click(search.RoleChecks[1])
 local hiddenByFilter = #search.ScrollBox.rows == 0
 check(not hiddenByFilter or not search.StartGroupButton:IsShown(), "nor when it is only our filters hiding them")
 Click(search.RoleChecks[1])
-Click(search.PlayersOnly)
+ShowOnly("all")
 visibleResults = {}
 FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
 check(#search.ScrollBox.rows == 0 and search.StartGroupButton:IsShown(), "nobody listed for the dungeon: Start a Group is offered")
@@ -1127,7 +1214,10 @@ local function tooltipFact(label)
 	return nil
 end
 check(tooltipHas("<Click to look up level and location>") and tooltipHas("<Right click for options>"), "which says what clicking does")
-check(requests.Columns[1].Label.text == "Name" and requests.Columns[3].Label.text == "Level", "the list has column headings")
+check(requests.Columns[1].Label.text == "Name" and requests.Columns[2].Label.text == "Role"
+	and requests.Columns[3].Label.text == "iLvl" and requests.Columns[4].Label.text == "Level",
+	"the list has column headings, item level after role as on retail")
+check(annaRow.ItemLevel.text == "", "a whisperer's item level is not known, so the column is empty for them")
 
 -- Nobody has to ask: the player's next click in the game world looks up the
 -- newest request, since a who search is only allowed during a click.
@@ -1184,7 +1274,7 @@ now = 1130
 Whisper("Anna", "still looking?", "guid-anna")
 check(#requests.ScrollBox.rows == 2 and requests.ScrollBox.rows[1].Name.text == "Anna", "a second whisper keeps one row and moves it up")
 annaRow, bobRow = requests.ScrollBox.rows[1], requests.ScrollBox.rows[2]
-check(bobRow.Status.text == "2 min ago" and annaRow.Status.text == "", "an older request says how long ago")
+check(bobRow.Status.text == "2m ago" and annaRow.Status.text == "", "an older request says how long ago")
 
 -- Result 1 is a solo listing; make it Anna's so her level and role are known.
 RESULTS[1].leaderName = "Anna"
@@ -1199,6 +1289,24 @@ check(count("InviteUnit") == invitesBefore + 1 and last("InviteUnit").args[1] ==
 check(ns.Requests.Count() == 2, "and keeps the request until they join")
 check(requests.ScrollBox.rows[1].Status.text == "Invited", "marked as invited")
 check(not requests.ScrollBox.rows[1].InviteButton:IsShown() and requests.ScrollBox.rows[2].InviteButton:IsShown(), "with the Invite button gone from that row only")
+
+-- The game answers that the invite did not take: the row says why, and Invite
+-- is offered again.
+local invitesSent = count("InviteUnit")
+FireEvent("CHAT_MSG_SYSTEM", "Bob is already in a group.")
+check(requests.ScrollBox.rows[1].Status.text == "Invited", "the game's line about someone not invited changes nothing")
+FireEvent("CHAT_MSG_SYSTEM", "Anna is already in a group.")
+annaRow = requests.ScrollBox.rows[1]
+check(annaRow.Status.text == "In a group", "an invite to someone already in a group says so")
+check(annaRow.InviteButton:IsShown(), "and offers Invite again")
+Click(annaRow.InviteButton)
+FireEvent("CHAT_MSG_SYSTEM", "Anna declines your group invitation.")
+check(requests.ScrollBox.rows[1].Status.text == "Declined", "an invite turned down says so")
+Click(requests.ScrollBox.rows[1].InviteButton)
+FireEvent("CHAT_MSG_SYSTEM", "Cannot find player 'Anna'.")
+check(requests.ScrollBox.rows[1].Status.text == "Offline", "an invite to someone who has gone says so")
+Click(requests.ScrollBox.rows[1].InviteButton)
+check(count("InviteUnit") == invitesSent + 3 and requests.ScrollBox.rows[1].Status.text == "Invited", "inviting again reads Invited again")
 bobRow = requests.ScrollBox.rows[2]
 
 -- Everything else is on the right-click menu.
@@ -1218,6 +1326,16 @@ check(last("UnitSetRole") ~= nil and last("UnitSetRole").args[2] == "TANK", "and
 local setRoles = count("UnitSetRole")
 FireEvent("GROUP_ROSTER_UPDATE")
 check(count("UnitSetRole") == setRoles, "once only")
+
+-- An ordinary member sees who asked but cannot invite, and is told why.
+isLeader = false
+requests:Refresh()
+local memberRow = requests.ScrollBox.rows[1]
+check(not memberRow.InviteButton:IsEnabled() and memberRow.InviteButton.reason == "Only the group leader can invite.",
+	"a member's Invite button is greyed and says only the leader can invite")
+isLeader = true
+requests:Refresh()
+check(requests.ScrollBox.rows[1].InviteButton:IsEnabled() and requests.ScrollBox.rows[1].InviteButton.reason == nil, "the leader's is not")
 
 -- In a group you do not lead, you cannot invite.
 isLeader = false
@@ -1302,6 +1420,1289 @@ whoResults = { { fullName = "Zed", level = 20, raceStr = "Human", classStr = "Ma
 whoTotal = 1
 FireEvent("WHO_LIST_UPDATE")
 check(who:IsVisible() and #who.ScrollBox.rows == 1, "who results that are not a lookup of ours open our Who screen")
+
+---------------------------------------------------------------------------
+-- Sign-up messages
+---------------------------------------------------------------------------
+-- A message from another player's copy of the addon arriving.
+local function Receive(sender, text, channel)
+	FireEvent("CHAT_MSG_ADDON", "LFGModern", text, channel or "WHISPER", sender)
+end
+
+do
+	local Comm = ns.Comm
+	FireEvent("PLAYER_LOGIN")
+	check(count("RegisterPrefix") >= 1 and last("RegisterPrefix").args[1] == "LFGModern", "the addon asks the game for its messages")
+	-- A ping that is heard is answered with a pong, so the pongs sent count
+	-- the pings heard.
+	local got = setmetatable({}, { __len = function()
+		local pongs = 0
+		for _, call in ipairs(calls) do
+			if call.name == "AddonMessage" and call.args[2]:find("^1\tPONG") then
+				pongs = pongs + 1
+			end
+		end
+		return pongs
+	end })
+	check(Comm.Send("Anna", "PING", {}) and last("AddonMessage").args[1] == "LFGModern" and last("AddonMessage").args[2] == "1\tPING"
+		and last("AddonMessage").args[3] == "WHISPER" and last("AddonMessage").args[4] == "Anna", "a ping goes out as a hidden whisper to one player")
+	local sent = count("AddonMessage")
+	check(not Comm.Send("", "PING", {}) and not Comm.Send("Anna", "DANCE", {}) and count("AddonMessage") == sent,
+		"nothing is sent to nobody, or that does not encode")
+	Receive("Anna-Realm", "1\tPING")
+	check(#got == 1 and last("AddonMessage").args[4] == "Anna-Realm", "a ping that arrives is heard, and answered to its sender")
+	Receive("Anna-Realm", "1\tPING")
+	Receive("Anna-Realm", "1\tPING")
+	check(#got == 3, "a few in quick succession are all heard: someone changing their mind in a hurry")
+	Receive("Anna-Realm", "1\tPING")
+	Receive("anna", "1\tPING")
+	check(#got == 3, "but a flood is dropped, however the name is written")
+	now = now + 3
+	Receive("Anna-Realm", "1\tPING")
+	check(#got == 4, "and after a pause they are heard again")
+	now = now + 3
+	Receive("Anna-Realm", "1\tPING", "PARTY")
+	FireEvent("CHAT_MSG_ADDON", "OtherAddon", "1\tPING", "WHISPER", "Anna-Realm")
+	Receive(UnitName("player"), "1\tPING")
+	ignored["Bob"] = true
+	Receive("Bob", "1\tPING")
+	Receive("Cara", "1\tDANCE")
+	check(#got == 4, "other channels, other addons, yourself, ignored players and rubbish are all dropped")
+	ignored["Bob"] = nil
+	check(Comm.SameName("Anna-Realm", "anna") and not Comm.SameName("Anna", "Hanna") and not Comm.SameName(nil, nil),
+		"names match without realm or capitals")
+	check(Comm.SameName("Foxy Fo", "foxy fo") and not Comm.SameName("Foxy Fo", "Foxy"), "a first name and surname are one name")
+
+	-- A message to someone who has logged off makes the game say so in chat.
+	-- The player did not whisper anyone, so that line is kept from them.
+	local hide = chatFilters.CHAT_MSG_SYSTEM
+	check(type(hide) == "function", "the game's chat is asked to let us filter system lines")
+	Comm.Send("Foxy Fo", "PING", {})
+	check(hide(nil, "CHAT_MSG_SYSTEM", "No player named 'Foxy Fo' is currently playing.") == true, "the 'no player named' line for someone just messaged is hidden")
+	check(not hide(nil, "CHAT_MSG_SYSTEM", "No player named 'Someone Else' is currently playing."), "but not for a name the player whispered themselves")
+	check(not hide(nil, "CHAT_MSG_SYSTEM", "Foxy Fo has come online."), "nor any other line about them")
+	now = now + 6
+	check(not hide(nil, "CHAT_MSG_SYSTEM", "No player named 'Foxy Fo' is currently playing."), "and only for a few seconds after the message")
+end
+
+---------------------------------------------------------------------------
+-- Options
+---------------------------------------------------------------------------
+do
+	local printed = {}
+	local realPrint = print
+	print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+
+	-- No options pages on this client: the command changes the setting.
+	LFGModernDB = nil
+	SlashCmdList.LFGMODERN("options")
+	check(ns.Options.Get("oneClickSignUp") == true and #printed == 1, "without options pages, /lfgmodern options turns the setting on and says so")
+	SlashCmdList.LFGMODERN("options")
+	check(ns.Options.Get("oneClickSignUp") == false, "and off again")
+
+	-- With them: one page, made once, opened by the command.
+	local pages, boxes, opened = {}, {}, {}
+	Settings = {
+		RegisterVerticalLayoutCategory = function(name)
+			pages[#pages + 1] = name
+			return { GetID = function() return 77 end }
+		end,
+		RegisterProxySetting = function(_, variable, _, name, _, get, set) return { variable = variable, name = name, get = get, set = set } end,
+		CreateCheckbox = function(_, setting, tooltip) boxes[#boxes + 1] = { setting = setting, tooltip = tooltip } end,
+		RegisterAddOnCategory = record("RegisterAddOnCategory"),
+		OpenToCategory = function(id) opened[#opened + 1] = id end,
+	}
+	FireEvent("ADDON_LOADED", "Blizzard_Settings")
+	FireEvent("ADDON_LOADED", "SomethingElse")
+	check(#pages == 1 and pages[1] == "LFGModern" and count("RegisterAddOnCategory") == 1, "the options page is made once")
+	check(#boxes == 3 and boxes[1].setting.name == "Sign up with one click" and boxes[1].tooltip ~= nil, "with the one-click tick box on it")
+	check(boxes[3].setting.name == "Remove players Auto Accept invited at the wrong level" and boxes[3].tooltip ~= nil,
+		"and one for removing players Auto Accept invited at the wrong level")
+	check(boxes[2] ~= nil and boxes[2].setting.name == "Accept invites from groups I signed up to" and boxes[2].tooltip ~= nil, "and the one for accepting invites")
+	check(ns.Options.Get("autoAcceptInvites") == false and boxes[2].setting.get() == false, "which starts off")
+	boxes[2].setting.set(true)
+	check(ns.Options.Get("autoAcceptInvites") == true and boxes[2].setting.get() == true, "and saves and reads its setting")
+	boxes[2].setting.set(false)
+	local said = #printed
+	SlashCmdList.LFGMODERN("autoaccept")
+	check(ns.Options.Get("autoAcceptInvites") == true and #printed == said + 1, "/lfgmodern autoaccept turns it on and says so")
+	SlashCmdList.LFGMODERN("autoaccept")
+	check(ns.Options.Get("autoAcceptInvites") == false, "and off again")
+
+	-- /lfgmodern test: made-up requests, to try the list without real players.
+	local before = ns.Requests.Count()
+	activeEntry = nil
+	said = #printed
+	SlashCmdList.LFGMODERN("test")
+	check(ns.Requests.Count() == before and #printed == said + 1, "/lfgmodern test with nothing listed adds nothing and says why")
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	before = ns.Requests.Count()
+	local invitesBeforeTest = count("InviteUnit")
+	SlashCmdList.LFGMODERN("test 6")
+	check(ns.Requests.Count() == before + 6, "/lfgmodern test 6 adds six requests (" .. (ns.Requests.Count() - before) .. ")")
+	local signUps, whispers, withItemLevel = 0, 0, 0
+	-- A digit in each name: no character can be called that, so nothing the
+	-- list does with a made-up row can reach a real player.
+	for _, name in ipairs({ "Test 1", "Test 2", "Test 3", "Test 4", "Test 5", "Test 6" }) do
+		local request = ns.Requests.Get(name)
+		if request and request.signUp then
+			signUps = signUps + 1
+			withItemLevel = withItemLevel + (request.signUp.itemLevel and 1 or 0)
+		elseif request then
+			whispers = whispers + 1
+		end
+	end
+	check(signUps > 0 and whispers > 0 and signUps + whispers == 6, "a mix of sign-ups and whispers, under names nobody has")
+	check(withItemLevel == signUps, "the sign-ups carry an item level")
+	check(count("InviteUnit") == invitesBeforeTest, "with Auto Accept off, nobody is invited")
+	SlashCmdList.LFGMODERN("test 500")
+	check(ns.Requests.Count() <= before + 40, "however many are asked for, no more than forty")
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	check(ns.Requests.Count() == 0, "and they go with the listing, like any other request")
+	boxes[1].setting.set(true)
+	check(ns.Options.Get("oneClickSignUp") == true and boxes[1].setting.get() == true, "which saves and reads the setting")
+	boxes[1].setting.set(false)
+	SlashCmdList.LFGMODERN("options")
+	check(#opened == 1 and opened[1] == 77 and ns.Options.Get("oneClickSignUp") == false, "and /lfgmodern options opens the page, changing nothing")
+
+	print = realPrint
+	LFGModernDB = nil
+	Settings = nil
+end
+
+---------------------------------------------------------------------------
+-- Signing up to a group whose leader has the addon too
+---------------------------------------------------------------------------
+do
+	local function RunTimers()
+		local due = timers
+		timers = {}
+		for _, callback in ipairs(due) do
+			callback()
+		end
+	end
+	local function Row(resultID)
+		for _, row in ipairs(search.ScrollBox.rows) do
+			if row.resultID == resultID then
+				return row
+			end
+		end
+	end
+	local function Sent() return last("AddonMessage").args[2], last("AddonMessage").args[4] end
+	local button = search.MessageButton
+
+	-- A paladin for this part: a class that can play every role, so any of
+	-- the sign-up window's tick boxes can be ticked.
+	local realClass = UnitClass
+	UnitClass = function() return "Paladin", "PALADIN" end
+	RAID_CLASS_COLORS.PALADIN = { r = 1, g = 1, b = 1 }
+
+	-- Forever's names are a first name and a surname.
+	RESULTS[2].leaderName = "Foxy Fo"
+	LFGModernDB = nil
+	activeEntry = nil
+	state.categoryID, state.selectedResult = 2, nil
+	visibleResults = { 1, 2 }
+	ns.Open("search")
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	RunTimers()
+	now = now + 400
+
+	-- Selecting a listing asks its leader's copy, without a word in chat.
+	local tells = count("SendTell")
+	Click(Row(2))
+	local text, target = Sent()
+	check(text == "1\tPING" and target == "Foxy Fo", "selecting a listing quietly asks its leader's copy of the addon")
+	check(button.text == "Send Message", "until it answers the button is Send Message, as ever")
+	Receive("Foxy Fo-Realm", "1\tPONG\t1")
+	check(button.text == "Sign Up" and button:IsEnabled(), "a leader with the addon and a listing can be signed up to")
+
+	-- The dialog: roles and a note.
+	Click(button)
+	local dialog = UI.signUp
+	check(dialog ~= nil and dialog:IsShown() and dialog.Leader.text == "Foxy Fo", "Sign Up asks for roles and a note first")
+	check(dialog.RoleChecks[1]:GetChecked() and not dialog.RoleChecks[2]:GetChecked() and dialog.ConfirmButton:IsEnabled(),
+		"starting from the roles saved for listing")
+	Click(dialog.RoleChecks[1])
+	check(not dialog.ConfirmButton:IsEnabled(), "with no role ticked there is nothing to sign up as")
+	local sentBefore = count("AddonMessage")
+	Click(dialog.CancelButton)
+	check(not dialog:IsShown() and count("AddonMessage") == sentBefore and button.text == "Sign Up", "Cancel sends nothing")
+	Click(button)
+	Click(dialog.RoleChecks[1])
+	Click(dialog.RoleChecks[2])
+	dialog.Note:SetText("can |cffff0000heal|r")
+	Click(dialog.ConfirmButton)
+	text, target = Sent()
+	check(text == "1\tAPPLY\tPALADIN\t20\tH\tWailing Caverns\tcan cffff0000healr" and target == "Foxy Fo",
+		"signing up sends class, level, roles, zone and the note, with colour codes defused")
+	check(not dialog:IsShown() and LFGModernDB.options.signUpRoles.healer == true and not LFGModernDB.options.signUpRoles.tank,
+		"and remembers the roles for next time")
+	check(Row(2).Comment.text == "Applied" and button.text == "Cancel Sign Up", "the listing then reads Applied, and the button cancels")
+	check(count("SendTell") == tells, "all without a whisper")
+
+	-- The leader answers.
+	Receive("Foxy Fo", "1\tSTATUS\tinvited")
+	check(Row(2).Comment.text == "Invited" and button.text == "Sign Up", "an invite shows on the listing, and signing up again is open should it not arrive")
+	now = now + 301
+	RunTimers()
+	check(Row(2).Comment.text ~= "Invited", "and clears after five minutes")
+
+	-- Declined, with one click this time.
+	Click(Row(2))
+	Click(Row(2))
+	now = now + 1
+	Receive("Foxy Fo", "1\tPONG\t1")
+	ns.Options.Set("oneClickSignUp", true)
+	Click(button)
+	text = Sent()
+	check(not dialog:IsShown() and text == "1\tAPPLY\tPALADIN\t20\tH\tWailing Caverns\t", "with one click on, Sign Up sends the roles last used and no note")
+	Receive("Foxy Fo", "1\tSTATUS\tdeclined")
+	check(Row(2).Comment.text == "Declined" and button.text == "Send Message", "a decline shows too")
+	ns.Options.Set("oneClickSignUp", false)
+
+	-- Cancelling.
+	now = now + 301
+	RunTimers()
+	Click(Row(2))
+	Click(Row(2))
+	now = now + 1
+	Receive("Foxy Fo", "1\tPONG\t1")
+	Click(button)
+	Click(dialog.ConfirmButton)
+	check(button.text == "Cancel Sign Up", "signed up again")
+	Click(button)
+	text, target = Sent()
+	check(text == "1\tCANCEL" and target == "Foxy Fo" and button.text == "Sign Up" and Row(2).Comment.text ~= "Applied", "Cancel Sign Up tells the leader and clears it")
+
+	-- The window belongs to the listing it was opened for.
+	Click(button)
+	check(dialog:IsShown(), "the window is open for Foxy Fo")
+	Click(Row(1))
+	check(not dialog:IsShown(), "selecting another listing closes the sign-up window")
+	-- A listing of one: a leader who has only just listed reads the same as a
+	-- lone player looking, so it is asked like any other.
+	text, target = Sent()
+	check(text == "1\tPING" and target == "Tanky" and button.text == "Send Message", "a listing of one is asked too")
+	Receive("Tanky", "1\tPONG\t1")
+	check(button.text == "Sign Up", "and can be signed up to when its copy answers")
+	Click(Row(2))
+	Click(button)
+	check(dialog:IsShown(), "open again")
+	search:Hide()
+	check(not dialog:IsShown(), "leaving the screen closes it too")
+	search:Show()
+
+	-- A listing that ends while signed up.
+	Click(button)
+	Click(dialog.ConfirmButton)
+	now = now + 3
+	Receive("Foxy Fo", "1\tSTATUS\tgone")
+	check(Row(2).Comment.text ~= "Applied" and button.text == "Send Message", "a listing that ends takes the sign-up with it")
+	Click(Row(2))
+	Click(Row(2))
+	text, target = Sent()
+	check(text == "1\tPING" and target == "Foxy Fo", "and the next look at that leader asks afresh")
+	now = now + 1
+	Receive("Foxy Fo", "1\tPONG\t1")
+	check(button.text == "Sign Up", "so a listing put straight back up can be signed up to")
+
+	-- A decline lasts as long as the listing it was about, and no longer.
+	Click(button)
+	Click(dialog.ConfirmButton)
+	now = now + 3
+	Receive("Foxy Fo", "1\tSTATUS\tdeclined")
+	check(Row(2).Comment.text == "Declined" and button.text == "Send Message", "declined: nothing more to ask of this listing")
+	now = now + 3
+	Receive("Foxy Fo", "1\tSTATUS\tgone")
+	check(Row(2).Comment.text ~= "Declined", "when the listing that declined you ends, so does the decline")
+	Click(Row(2))
+	Click(Row(2))
+	now = now + 1
+	Receive("Foxy Fo", "1\tPONG\t1")
+	check(button.text == "Sign Up", "and the leader's next listing can be signed up to")
+
+	-- Joining a group withdraws what is still waiting.
+	Click(button)
+	Click(dialog.ConfirmButton)
+	check(button.text == "Cancel Sign Up", "signed up, then invited elsewhere")
+	inGroup = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	text, target = Sent()
+	check(text == "1\tCANCEL" and target == "Foxy Fo" and Row(2).Comment.text ~= "Applied" and button.text == "Send Message",
+		"joining a group withdraws the sign-up, and in a group there is nothing to sign up to")
+	inGroup = false
+	FireEvent("GROUP_ROSTER_UPDATE")
+
+	-- The game asks for a role again on its invite window. For an invite from
+	-- a leader signed up to, the roles signed up as are already ticked there.
+	local function RoleButton()
+		local roleButton = CreateFrame("Button")
+		roleButton.checkButton = CreateFrame("CheckButton")
+		roleButton.checkButton:SetEnabled(true)
+		return roleButton
+	end
+	LFGInvitePopupRoleButtonTank, LFGInvitePopupRoleButtonHealer, LFGInvitePopupRoleButtonDPS = RoleButton(), RoleButton(), RoleButton()
+	LFGInvitePopup = { allowMultipleRoles = true }
+	LFGInvitePopup_UpdateAcceptButton = record("UpdateAcceptButton")
+	-- The game's own: one role open means it is ticked, otherwise none are.
+	LFGInvitePopup_Update = function()
+		LFGInvitePopupRoleButtonTank.checkButton:SetChecked(false)
+		LFGInvitePopupRoleButtonHealer.checkButton:SetChecked(false)
+		LFGInvitePopupRoleButtonDPS.checkButton:SetChecked(false)
+	end
+	UI.InstallInviteRoles()
+	local function Ticked()
+		return (LFGInvitePopupRoleButtonTank.checkButton:GetChecked() and "T" or "")
+			.. (LFGInvitePopupRoleButtonHealer.checkButton:GetChecked() and "H" or "")
+			.. (LFGInvitePopupRoleButtonDPS.checkButton:GetChecked() and "D" or "")
+	end
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, true)
+	check(Ticked() == "", "an invite from someone not signed up to is left as the game shows it")
+	Click(Row(2))
+	Click(Row(2))
+	Click(button)
+	Click(dialog.RoleChecks[3])
+	Click(dialog.ConfirmButton)
+	check(last("AddonMessage").args[2]:find("\tHD\t", 1, true) ~= nil, "signed up as healer and damage")
+	local accepts = count("UpdateAcceptButton")
+	LFGInvitePopup_Update("|cff00ff00Foxy Fo|r", true, true, true, true)
+	check(Ticked() == "HD" and count("UpdateAcceptButton") == accepts + 1, "the game's invite window comes with the signed-up roles ticked, ready to accept")
+	LFGInvitePopupRoleButtonHealer.checkButton:SetEnabled(false)
+	LFGInvitePopup_Update("Foxy Fo", true, false, true, true)
+	check(Ticked() == "D", "a role the group has no room for is not ticked")
+	LFGInvitePopupRoleButtonHealer.checkButton:SetEnabled(true)
+	LFGInvitePopup.allowMultipleRoles = false
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, false)
+	check(Ticked() == "", "where only one role may be taken and two were offered, the choice is left to the player")
+	LFGInvitePopup_Update("Stranger", true, true, true, true)
+	check(Ticked() == "", "and another player's invite is untouched")
+
+	-- With the option on, that invite is accepted too, as the roles ticked.
+	AcceptGroup = record("AcceptGroup")
+	StaticPopupSpecial_Hide = record("PopupHide")
+	local realPrint, said = print, {}
+	print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
+	LFGInvitePopup.allowMultipleRoles = true
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, true)
+	check(count("AcceptGroup") == 0, "an invite is not accepted for the player unless they asked for that")
+	ns.Options.Set("autoAcceptInvites", true)
+	LFGInvitePopup_Update("Stranger", true, true, true, true)
+	check(count("AcceptGroup") == 0, "nor, when they did, one from someone not signed up to")
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, false)
+	check(count("AcceptGroup") == 0, "nor one where the role is still to be chosen")
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, true, true)
+	check(count("AcceptGroup") == 0, "nor one that comes with a quest session to agree to")
+	LFGInvitePopup_Update("Foxy Fo", true, true, true, true)
+	local accepted = last("AcceptGroup")
+	check(count("AcceptGroup") == 1 and accepted.args[1] == false and accepted.args[2] == true and accepted.args[3] == true,
+		"an invite from the leader signed up to is accepted, as the roles signed up with")
+	check(#said == 1 and said[1]:find("Foxy Fo", 1, true) ~= nil, "and chat says whose")
+	check(count("PopupHide") == 0, "the game's window stays until the invite has taken")
+	inGroup = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupHide") == 1 and last("PopupHide").args[1] == LFGInvitePopup, "and closes once in the group")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupHide") == 1, "once")
+	text, target = Sent()
+	check(text == "1\tCANCEL" and target == "Foxy Fo", "the sign-up it came of is withdrawn, as on joining any group")
+	inGroup = false
+	FireEvent("GROUP_ROSTER_UPDATE")
+	ns.Options.Set("autoAcceptInvites", false)
+	print = realPrint
+	dialog.RoleChecks[3]:SetChecked(false)
+	ns.Options.Set("signUpRoles", { healer = true })
+
+	-- A leader without the addon: nothing changes for them or for you.
+	now = now + 301
+	Click(Row(2))
+	Click(Row(2))
+	text, target = Sent()
+	check(text == "1\tPING" and target == "Foxy Fo", "a leader not heard from lately is asked")
+	now = now + 4
+	RunTimers()
+	check(button.text == "Send Message", "no answer: the button stays Send Message")
+	Click(button)
+	check(count("SendTell") == tells + 1 and last("SendTell").args[1] == "Foxy Fo", "and whispers, exactly as before")
+
+	-- Nobody can make it look otherwise.
+	Receive("Stranger", "1\tSTATUS\tinvited")
+	Receive("Foxy Fo", "1\tSTATUS\tinvited")
+	check(Row(1).Comment.text ~= "Invited" and Row(2).Comment.text ~= "Invited", "a status from someone never signed up to shows nowhere")
+	Receive("Tanky", "1\tPONG\t1")
+	Click(Row(1))
+	check(button.text ~= "Sign Up", "and an answer nobody asked for is not believed")
+	Click(Row(2))
+
+	-- A leader whose answer is slow (a loading screen, a busy server) still
+	-- has the addon: the answer counts when it comes.
+	check(button.text == "Send Message", "still Send Message while unanswered")
+	Receive("Foxy Fo", "1\tPONG\t1")
+	check(button.text == "Sign Up", "a slow answer still turns the button to Sign Up")
+
+	-- A sign-up that cannot be sent says so; it is not dropped in silence.
+	Click(button)
+	now = now + 400
+	local realPrint, said = print, {}
+	print = function(...) said[#said + 1] = table.concat({ ... }, " ") end
+	local sentBefore = count("AddonMessage")
+	Click(dialog.ConfirmButton)
+	text, target = Sent()
+	check(#said == 1 and said[1]:find("Foxy Fo", 1, true) ~= nil, "a sign-up written after the leader's answer went stale tells the player it was not sent")
+	check(count("AddonMessage") == sentBefore + 1 and text == "1\tPING" and target == "Foxy Fo", "and asks the leader afresh")
+	print = realPrint
+	now = now + 70
+	state.selectedResult = nil
+	UnitClass = realClass
+end
+
+---------------------------------------------------------------------------
+-- Sign-ups arriving for your own listing
+---------------------------------------------------------------------------
+do
+	local function Sent() return last("AddonMessage").args[2], last("AddonMessage").args[4] end
+	local function RequestRow(name)
+		for _, row in ipairs(requests.ScrollBox.rows) do
+			if row.requestName == name then
+				return row
+			end
+		end
+	end
+	now = now + 10
+
+	-- Not listed: a ping says so, and a sign-up goes nowhere.
+	activeEntry = nil
+	Receive("Finn Fo", "1\tPING")
+	local text, target = Sent()
+	check(text == "1\tPONG\t0" and target == "Finn Fo", "with no listing, a ping is answered 'not listed'")
+	Receive("Finn Fo", "1\tAPPLY\tPRIEST\t30\tH\tDuskwood\thello")
+	text, target = Sent()
+	check(ns.Requests.Count() == 0 and text == "1\tSTATUS\tgone" and target == "Finn Fo",
+		"and a sign-up to nothing is not listed: their copy is told there is no listing")
+
+	-- Listed.
+	now = now + 3
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	Receive("Finn Fo", "1\tPING")
+	text, target = Sent()
+	check(text == "1\tPONG\t1" and target == "Finn Fo", "listed, a ping is answered 'listed'")
+	local whoSearches = count("SendWho")
+	Receive("Finn Fo", "1\tAPPLY\tPRIEST\t30\tH\tDuskwood\thello |cffff0000x|r |Hitem:1|h[y]|h\t187")
+	check(ns.Requests.Count() == 1, "a sign-up is a request")
+	ns.Open("requests")
+	local finn = RequestRow("Finn Fo")
+	check(finn ~= nil and finn.SignUpMark:IsShown() and finn.Level.text == 30 and finn.Roles.text:find("heal", 1, true) ~= nil,
+		"on the list at once with its mark, level and role")
+	check(finn.ItemLevel.text == 187, "and the item level their copy of the addon sent")
+	local linesBefore = #(GameTooltip.plainLines or {})
+	Fire(finn, "OnEnter")
+	local sawNote, sawLink, sawLookup = false, false, false
+	for index = linesBefore + 1, #GameTooltip.plainLines do
+		local shown = tostring(GameTooltip.plainLines[index])
+		sawNote = sawNote or shown:find("hello", 1, true) ~= nil
+		sawLink = sawLink or shown:find("|", 1, true) ~= nil and shown:find("hello", 1, true) ~= nil
+		sawLookup = sawLookup or shown:find("look up", 1, true) ~= nil
+	end
+	check(sawNote and not sawLink, "its tooltip shows the note as plain text, links and colours defused")
+	check(not sawLookup and count("SendWho") == whoSearches, "and there is nothing to look up")
+	Fire(finn, "OnLeave")
+
+	-- A whisperer beside them has no mark.
+	Whisper("Hal", "inv pls", nil)
+	check(RequestRow("Hal") ~= nil and not RequestRow("Hal").SignUpMark:IsShown(), "a whisperer's row has no sign-up mark")
+
+	-- Invite and decline tell the applicant; a whisperer is told nothing.
+	local invites = count("InviteUnit")
+	Click(RequestRow("Finn Fo").InviteButton)
+	text, target = Sent()
+	check(count("InviteUnit") == invites + 1 and last("InviteUnit").args[1] == "Finn Fo" and text == "1\tSTATUS\tinvited" and target == "Finn Fo",
+		"Invite invites, and tells their copy so")
+	Receive("Gus", "1\tAPPLY\tWARRIOR\t20\tTD\tWestfall\t")
+	Click(RequestRow("Gus").DeclineButton)
+	text, target = Sent()
+	check(text == "1\tSTATUS\tdeclined" and target == "Gus" and RequestRow("Gus") == nil, "Decline tells them and clears the row")
+	-- Their copy cannot put them back, or ring the bell again.
+	now = now + 3
+	local sounds = count("PlaySound")
+	Receive("Gus", "1\tAPPLY\tWARRIOR\t20\tTD\tWestfall\t")
+	text, target = Sent()
+	check(RequestRow("Gus") == nil and count("PlaySound") == sounds and text == "1\tSTATUS\tdeclined" and target == "Gus",
+		"someone declined who signs up again is told no again, with no row and no sound")
+	local sentBefore = count("AddonMessage")
+	Click(RequestRow("Hal").DeclineButton)
+	check(count("AddonMessage") == sentBefore and RequestRow("Hal") == nil, "declining a whisperer sends nothing to anyone")
+
+	-- The applicant cancels.
+	Receive("Finn Fo", "1\tCANCEL")
+	check(RequestRow("Finn Fo") == nil, "a cancelled sign-up leaves the list")
+	Whisper("Ida", "inv", nil)
+	Receive("Ida", "1\tCANCEL")
+	check(RequestRow("Ida") ~= nil, "but a cancel cannot remove someone who only whispered")
+	Receive("Ida", "1\tAPPLY\tPRIEST\t30\tH\tDuskwood\t")
+	check(RequestRow("Ida").SignUpMark:IsShown(), "a whisperer who then signs up gets the mark")
+	now = now + 3
+	Receive("Ida", "1\tCANCEL")
+	check(RequestRow("Ida") ~= nil and not RequestRow("Ida").SignUpMark:IsShown(), "and withdrawing the sign-up leaves their whisper on the list")
+
+	-- The listing ends: sign-ups and those declined are told, whisperers are not.
+	Receive("Jo", "1\tAPPLY\tPRIEST\t30\tH\tDuskwood\t")
+	local callsBefore = #calls
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	local told = {}
+	for index = callsBefore + 1, #calls do
+		if calls[index].name == "AddonMessage" then
+			told[#told + 1] = calls[index].args[4] .. ":" .. calls[index].args[2]
+		end
+	end
+	table.sort(told)
+	check(table.concat(told, " ") == "Gus:1\tSTATUS\tgone Jo:1\tSTATUS\tgone",
+		"when the listing ends, those who signed up and those it declined are told, and nobody else (" .. table.concat(told, " ") .. ")")
+	check(ns.Requests.Count() == 0, "and the list is cleared")
+
+	-- A new listing is a new chance for someone declined on the last.
+	now = now + 3
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	Receive("Gus", "1\tAPPLY\tWARRIOR\t20\tTD\tWestfall\t")
+	check(ns.Requests.Get("Gus") ~= nil and ns.Requests.Get("Gus").signUp ~= nil, "on the next listing, someone declined before can sign up")
+
+	-- Auto Accept, as on retail's create screen: a sign-up is invited as it
+	-- arrives, without the leader's click.
+	local create = UI.panels.create
+	check(create.AutoAccept ~= nil and create.AutoAccept.Label.text == "Auto Accept", "the create screen has an Auto Accept tick box")
+	local invites = count("InviteUnit")
+	check(count("InviteUnit") == invites and ns.Requests.Get("Gus").invited == nil, "unticked, a sign-up waits for the leader")
+	Click(create.AutoAccept)
+	check(ns.Options.Get("autoAcceptSignUps") == true, "ticking it turns auto accept on")
+	now = now + 3
+	Receive("Kay", "1\tAPPLY\tPRIEST\t20\tH\tDuskwood\t")
+	text, target = Sent()
+	check(count("InviteUnit") == invites + 1 and last("InviteUnit").args[1] == "Kay" and text == "1\tSTATUS\tinvited" and target == "Kay",
+		"ticked, a sign-up is invited as it arrives and told so")
+	check(ns.Requests.Get("Kay").invited == true, "and reads Invited on the list")
+	now = now + 3
+	Receive("Kay", "1\tAPPLY\tPRIEST\t20\tH\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and ns.Requests.Get("Kay").invited == true, "signing up again while that invite is out sends no second one")
+	Whisper("Lee", "inv pls", nil)
+	check(count("InviteUnit") == invites + 1, "a whisper still waits for the leader")
+	-- No room: three in the party and one invite out already. A dungeon and
+	-- a raid are listed together, so the listing does not say which this is.
+	local realMembers = GetNumGroupMembers
+	activeEntry = { activityIDs = { 101, 201 } }
+	inGroup, isLeader = true, true
+	GetNumGroupMembers = function() return 4 end
+	local popups, converts = count("PopupShow"), count("ConvertToRaid")
+	Receive("Max", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and ns.Requests.Get("Max") ~= nil, "with no room left a sign-up is listed, not invited")
+	check(count("PopupShow") == popups, "four in the party and an invite out is not a full party: nothing is asked")
+	-- A full party: one more needs a raid, and that is the leader's call. The
+	-- pop-up warns what a raid costs; nothing converts without its button.
+	-- If the game has no pop-up free to show, that does not count as asked.
+	GetNumGroupMembers = function() return 5 end
+	local realPopup = StaticPopup_Show
+	StaticPopup_Show = function() return nil end
+	Receive("Mo", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	StaticPopup_Show = realPopup
+	now = now + 3
+	Receive("Max", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("ConvertToRaid") == converts, "Auto Accept never converts a full party on its own")
+	check(count("PopupShow") == popups + 1 and last("PopupShow").args[1] == "LFGMODERN_CONVERT_TO_RAID" and last("PopupShow").args[4] == "Max",
+		"it asks the leader whether to convert, for that player")
+	local dialog = StaticPopupDialogs.LFGMODERN_CONVERT_TO_RAID
+	check(dialog ~= nil and dialog.text:find("raid", 1, true) ~= nil and dialog.text:find("quest", 1, true) ~= nil,
+		"and the pop-up warns what a raid means for quests")
+	GetNumGroupMembers = function() return 3 end
+	isLeader = false
+	Receive("Ned", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and ns.Requests.Get("Ned") ~= nil, "nor by someone who may not invite")
+	isLeader = true
+	Receive("Oz", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 2 and last("InviteUnit").args[1] == "Oz", "with room, and leading, the next one is")
+	GetNumGroupMembers = realMembers
+	activeEntry = { activityIDs = { 101 } }
+	inGroup, isLeader = false, false
+
+	-- Auto Accept keeps to a level range: the listing's own (the Deadmines,
+	-- 17 to 26) unless the leader types another. Outside it, a sign-up waits.
+	invites = count("InviteUnit")
+	ns.state.selected = { [101] = true }
+	create:UpdateLevels()
+	check(create.MinLevel.text == "17" and create.MaxLevel.text == "26",
+		"the level boxes start at what the ticked activities suggest (" .. tostring(create.MinLevel.text) .. "-" .. tostring(create.MaxLevel.text) .. ")")
+	ns.state.selected = { [101] = true, [201] = true }
+	create:UpdateLevels()
+	check(create.MinLevel.text == "17" and create.MaxLevel.text == "60", "and follow what is ticked")
+	ns.state.selected = {}
+	create:UpdateLevels()
+	check(create.MinLevel.text == "" and create.MaxLevel.text == "", "blank where nothing suggests a level")
+	Receive("Pip", "1\tAPPLY\tWARRIOR\t1\tD\tElwynn\t")
+	check(count("InviteUnit") == invites and ns.Requests.Get("Pip") ~= nil and ns.Requests.Get("Pip").invited == nil,
+		"a level 1 is listed, not invited: the leader still decides")
+	Receive("Quin", "1\tAPPLY\tWARRIOR\t27\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites and ns.Requests.Get("Quin") ~= nil, "nor is someone above the range")
+	create.MaxLevel.text = "40"
+	Fire(create.MaxLevel, "OnTextChanged", true)
+	check(ns.Options.Get("autoAcceptMaxLevel") == 40, "a typed maximum is kept")
+	Receive("Rex", "1\tAPPLY\tWARRIOR\t35\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and last("InviteUnit").args[1] == "Rex", "and widens who is invited")
+	check(ns.Requests.Get("Pip").invited == nil, "the typed maximum leaves the minimum where the listing put it")
+	create.MinLevel.text = ""
+	Fire(create.MinLevel, "OnTextChanged", true)
+	check(ns.Options.Get("autoAcceptMinLevel") == 0, "an emptied box is no limit")
+	create.MinLevel.text = "17"
+	Fire(create.MinLevel, "OnTextChanged", false)
+	check(ns.Options.Get("autoAcceptMinLevel") == 0, "the screen filling a box in is not the leader typing")
+	ns.state.selected = { [101] = true }
+	create:UpdateLevels()
+	check(create.MinLevel.text == "" and create.MaxLevel.text == "40", "the boxes show what was typed over what is suggested")
+
+	-- The party full again, later in the same listing: asked once already
+	-- (above), so Auto Accept does not ask again. A click on Invite does.
+	local realRaid = IsInRaid
+	activeEntry = { activityIDs = { 101, 201 } }
+	inGroup, isLeader = true, true
+	GetNumGroupMembers = function() return 5 end
+	invites = count("InviteUnit")
+	popups, converts = count("PopupShow"), count("ConvertToRaid")
+	Receive("Tia", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("PopupShow") == popups and count("InviteUnit") == invites and ns.Requests.Get("Tia") ~= nil,
+		"asked once for a listing: later sign-ups wait on the list without asking again")
+	popups = popups - 1
+	requests:Refresh()
+	Click(RequestRow("Tia").InviteButton)
+	check(count("InviteUnit") == invites and count("PopupShow") == popups + 2 and last("PopupShow").args[4] == "Tia",
+		"clicking Invite with the party full asks too, and sends nothing yet")
+	-- The pop-up can sit there while things change: its button goes by what
+	-- is true when it is clicked.
+	dialog.OnAccept(nil, "Nobody")
+	check(count("ConvertToRaid") == converts and count("InviteUnit") == invites,
+		"Convert for someone no longer on the list does nothing")
+	isLeader = false
+	dialog.OnAccept(nil, "Tia")
+	check(count("ConvertToRaid") == converts and count("InviteUnit") == invites, "nor for a player who may no longer invite")
+	isLeader = true
+	dialog.OnAccept(nil, "Tia")
+	check(count("ConvertToRaid") == converts + 1 and count("InviteUnit") == invites + 1 and last("InviteUnit").args[1] == "Tia",
+		"Convert makes it a raid and sends that invite")
+	-- Someone left while it was up: there is room, so no raid is needed.
+	GetNumGroupMembers = function() return 3 end
+	Receive("Vic", "1\tAPPLY\tWARRIOR\t1\tD\tElwynn\t")
+	dialog.OnAccept(nil, "Vic")
+	check(count("ConvertToRaid") == converts + 1 and count("InviteUnit") == invites + 2 and last("InviteUnit").args[1] == "Vic",
+		"with room again, Convert just invites: the party stays a party")
+	invites = invites + 1
+	GetNumGroupMembers = function() return 5 end
+	IsInRaid = function() return true end
+	Receive("Uma", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 2 and last("InviteUnit").args[1] == "Uma" and count("PopupShow") == popups + 2,
+		"in a raid Auto Accept carries on, with nothing more to ask")
+	IsInRaid = realRaid
+	GetNumGroupMembers = realMembers
+	activeEntry = { activityIDs = { 101 } }
+	inGroup, isLeader = false, false
+
+	-- What a full party means follows what is listed, by the size the game
+	-- gives each activity.
+	-- A five-player dungeon (the Deadmines): a raid could not go in, so no
+	-- raid is offered. Invite is greyed and says why.
+	inGroup, isLeader = true, true
+	GetNumGroupMembers = function() return 5 end
+	invites, popups, converts = count("InviteUnit"), count("PopupShow"), count("ConvertToRaid")
+	now = now + 3
+	Receive("Wes", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	requests:Refresh()
+	local wes = RequestRow("Wes").InviteButton
+	check(count("InviteUnit") == invites and ns.Requests.Get("Wes") ~= nil, "a dungeon listed and five in the party: a sign-up is listed, not invited")
+	check(not wes:IsEnabled() and wes.reason == "Your group is full.", "its Invite button is greyed and says the group is full (" .. tostring(wes.reason) .. ")")
+	Fire(wes, "OnClick", "LeftButton")
+	check(count("PopupShow") == popups and count("InviteUnit") == invites and count("ConvertToRaid") == converts,
+		"and a click that got through would offer no raid and send nothing")
+	Fire(RequestRow("Wes"), "OnClick", "RightButton")
+	check(contextMenu.title == "Wes" and contextMenu.buttons[2].text == "Group Invite" and not contextMenu.buttons[2].enabled,
+		"nor can the right-click menu's Group Invite be used")
+	GetNumGroupMembers = function() return 4 end
+	requests:Refresh()
+	wes = RequestRow("Wes").InviteButton
+	check(wes:IsEnabled() and wes.reason == nil, "with a place free the button is back")
+	isLeader = false
+	GetNumGroupMembers = function() return 5 end
+	requests:Refresh()
+	wes = RequestRow("Wes").InviteButton
+	check(not wes:IsEnabled() and wes.reason == "Only the group leader can invite.", "a member is told only the leader can invite, full or not")
+	isLeader = true
+
+	-- A raid (Molten Core): the party becomes a raid when the first player
+	-- joins, without asking, and once only.
+	activeEntry = { activityIDs = { 201 } }
+	GetNumGroupMembers = function() return 2 end
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts, "a party that was there before the raid was listed is left a party")
+	inGroup, isLeader = false, false
+	FireEvent("GROUP_ROSTER_UPDATE")
+	inGroup, isLeader = true, false
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts, "a group formed for the raid, but not led: nothing is converted")
+	isLeader = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts + 1 and count("PopupShow") == popups, "leading, with the first player in, the party is converted without asking")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts + 1, "it is tried once for a group, whatever the server made of it")
+	-- The server may refuse: still a party at five, so the leader is asked,
+	-- and that pop-up's button is a click.
+	GetNumGroupMembers = function() return 5 end
+	now = now + 3
+	Receive("Xan", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	requests:Refresh()
+	check(RequestRow("Xan").InviteButton:IsEnabled(), "a raid listed and still a party of five: Invite is not greyed")
+	Click(RequestRow("Xan").InviteButton)
+	check(count("PopupShow") == popups + 1 and last("PopupShow").args[4] == "Xan" and count("InviteUnit") == invites,
+		"and clicking it asks to convert, as before")
+	-- Once it is a raid, the sign-ups Auto Accept had no room for are
+	-- invited: Xan just now, Wes from when the party was full, and those
+	-- left waiting further up.
+	IsInRaid = function() return true end
+	GetNumGroupMembers = function() return 10 end
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("InviteUnit") >= invites + 2 and ns.Requests.Get("Xan").invited == true and ns.Requests.Get("Wes").invited == true,
+		"becoming a raid invites the sign-ups that were waiting for room")
+	invites = count("InviteUnit")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("InviteUnit") == invites, "each of them once")
+	-- In the raid, Auto Accept goes by the size that was listed.
+	now = now + 61
+	Receive("Yul", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and last("InviteUnit").args[1] == "Yul", "a raid of ten for a 40-player listing has room")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("InviteUnit") == invites + 1 and ns.Requests.Get("Xan").invited == nil,
+		"an invite that went unanswered is not sent a second time")
+	ACTIVITIES[201].maxNumPlayers = 10
+	now = now + 61
+	Receive("Abe", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(count("InviteUnit") == invites + 1 and ns.Requests.Get("Abe") ~= nil, "the same raid for a ten-player listing is full: the next waits on the list")
+	ACTIVITIES[201].maxNumPlayers = 40
+	IsInRaid = realRaid
+
+	-- A new group, for a new raid listing, is converted again.
+	inGroup, isLeader = false, false
+	GetNumGroupMembers = realMembers
+	FireEvent("GROUP_ROSTER_UPDATE")
+	inGroup, isLeader = true, true
+	GetNumGroupMembers = function() return 2 end
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts + 2, "the next group formed for a raid is converted too")
+	-- Without a listing, joining a group converts nothing.
+	inGroup, isLeader = false, false
+	FireEvent("GROUP_ROSTER_UPDATE")
+	GetNumGroupMembers = realMembers
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	inGroup, isLeader = true, true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts + 2, "a group for a dungeon listing is left a party")
+	inGroup, isLeader = false, false
+	FireEvent("GROUP_ROSTER_UPDATE")
+	-- Alone, with a raid listed since the game last said anything (a reload):
+	-- inviting from the list is what says a group is being formed for it.
+	activeEntry = { activityIDs = { 201 } }
+	requests:Refresh()
+	Click(RequestRow("Abe").InviteButton)
+	inGroup, isLeader = true, true
+	GetNumGroupMembers = function() return 2 end
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("ConvertToRaid") == converts + 3, "a group that starts with an invite from the list, for a raid, is converted")
+	inGroup, isLeader = false, false
+	GetNumGroupMembers = realMembers
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("GROUP_ROSTER_UPDATE")
+
+	Click(create.AutoAccept)
+	check(ns.Options.Get("autoAcceptSignUps") == false, "unticking turns it off")
+	-- It is for the one listing, as on retail: gone when that comes down.
+	Click(create.AutoAccept)
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	check(ns.Options.Get("autoAcceptSignUps") == false, "Auto Accept ends with the listing it was ticked for")
+	check(ns.Options.Get("autoAcceptMinLevel") == nil and ns.Options.Get("autoAcceptMaxLevel") == nil,
+		"and so do the levels typed for it")
+	-- Levels typed and then left (Back, or a log out) are not waiting for
+	-- some later listing: the create screen opens on what is ticked.
+	ns.Options.Set("autoAcceptMaxLevel", 26)
+	ns.state.selected = { [201] = true }
+	UI.ShowPanel("create")
+	check(ns.Options.Get("autoAcceptMaxLevel") == nil and create.MaxLevel.text == "60",
+		"levels typed for a listing that never went up are gone when the create screen next opens")
+	-- Ticked ahead of listing, it waits for that listing.
+	ns.Options.Set("autoAcceptSignUps", true)
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(ns.Options.Get("autoAcceptSignUps") == true, "ticked before listing, it is kept for the listing to come")
+	ns.Options.Set("autoAcceptSignUps", false)
+end
+
+---------------------------------------------------------------------------
+-- 0.1.5: an expired listing, a level that was not what it said, the range on
+-- a listing, the roles a class can sign up as, and who else has the addon
+---------------------------------------------------------------------------
+do
+	local function Sent() return last("AddonMessage").args[2], last("AddonMessage").args[4] end
+	local function Row(resultID)
+		for _, row in ipairs(search.ScrollBox.rows) do
+			if row.resultID == resultID then
+				return row
+			end
+		end
+	end
+	local printed = {}
+	local realPrint = print
+	print = function(...) printed[#printed + 1] = table.concat({ ... }, " ") end
+	local dialogs = StaticPopupDialogs
+	local Apps = ns.Applications
+	LFGModernDB = nil
+
+	-- The server takes a listing down after a while and says nothing a lone
+	-- player sees. It is offered again, as it was.
+	activeEntry = nil
+	ns.Model.Submit({ [101] = true }, false, nil, nil)
+	local posted = last("CreateListing").args[1]
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	local popups, listings = count("PopupShow"), count("CreateListing")
+	local function RunTimers()
+		local due = timers
+		timers = {}
+		for _, callback in ipairs(due) do
+			callback()
+		end
+	end
+	-- Auto Accept on with typed levels, and two people waiting.
+	ns.Options.Set("autoAcceptSignUps", true)
+	ns.Options.Set("autoAcceptMinLevel", 30)
+	ns.Options.Set("autoAcceptMaxLevel", 40)
+	Whisper("Wait Ing", "inv pls", nil)
+	Receive("Sign Up", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(ns.Requests.Count() == 2, "two people waiting on the listing")
+	-- The listing goes first, then the word that it timed out.
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	check(count("PopupShow") == popups, "a listing going is not by itself a timeout")
+	FireEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
+	check(count("PopupShow") == popups + 1 and last("PopupShow").args[1] == "LFGMODERN_LISTING_EXPIRED",
+		"a listing the server timed out asks whether to list it again")
+	check(count("CreateListing") == listings, "and lists nothing without the click")
+	check(ns.Options.Get("autoAcceptSignUps") ~= true and ns.Requests.Count() == 0, "Auto Accept and the list went with the listing")
+	dialogs.LFGMODERN_LISTING_EXPIRED.OnAccept(nil, last("PopupShow").args[4])
+	check(count("CreateListing") == listings + 1 and last("CreateListing").args[1].activityIDs[1] == posted.activityIDs[1],
+		"List Again lists what was listed")
+	activeEntry = { activityIDs = { 101 } }
+	dialogs.LFGMODERN_LISTING_EXPIRED.OnAccept(nil, last("PopupShow").args[4])
+	check(count("CreateListing") == listings + 1, "with a listing up already the button does nothing")
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	check(ns.Options.Get("autoAcceptSignUps") == true and ns.Options.Get("autoAcceptMinLevel") == 30
+		and ns.Options.Get("autoAcceptMaxLevel") == 40, "listed again, Auto Accept and its typed levels are as they were")
+	check(ns.Requests.Count() == 2, "and so are the people who were waiting")
+	ns.Options.Set("autoAcceptMinLevel", nil)
+	ns.Options.Set("autoAcceptMaxLevel", nil)
+	ns.Options.Set("autoAcceptSignUps", false)
+
+	-- The word first, then the listing going: asked all the same.
+	now = now + 400
+	popups = count("PopupShow")
+	FireEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
+	check(count("PopupShow") == popups, "told of a timeout while the listing still shows, it waits")
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	check(count("PopupShow") == popups + 1, "and asks once the listing has gone")
+	-- Cancel, then a listing made afresh: nothing of the old one comes back.
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	check(ns.Requests.Count() == 0 and ns.Options.Get("autoAcceptSignUps") ~= true, "a listing made afresh starts empty, Auto Accept off")
+
+	-- Taken down by hand: no word of a timeout, so nothing is asked.
+	now = now + 400
+	popups = count("PopupShow")
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	check(count("PopupShow") == popups, "unlisting by hand asks nothing")
+
+	-- A listing that is not what this copy last sent (made in the game's own
+	-- window, or a group leader's): not ours to list again.
+	now = now + 400
+	activeEntry = { activityIDs = { 202 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	FireEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
+	check(count("PopupShow") == popups, "a listing this copy did not send is not offered again")
+	-- Nor one in a group the player does not lead.
+	now = now + 400
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+	inGroup, isLeader = true, false
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	FireEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
+	check(count("PopupShow") == popups, "a member is not asked to list their leader's group again")
+	inGroup, isLeader = false, false
+
+	for _, scenario in ipairs({ "different activity", "fresh submission", "late confirmation", "failed update" }) do
+		now = now + 400
+		ns.Model.Submit({ [101] = true }, false)
+		activeEntry = { activityIDs = { 101 } }
+		FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+		ns.Options.Set("autoAcceptSignUps", true)
+		ns.Options.Set("autoAcceptMinLevel", 30)
+		Whisper("Old Request", "inv pls", nil)
+		activeEntry = nil
+		FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+		FireEvent("LFG_LIST_ENTRY_EXPIRED_TIMEOUT")
+		dialogs.LFGMODERN_LISTING_EXPIRED.OnAccept(nil, last("PopupShow").args[4])
+		if scenario == "fresh submission" then
+			ns.Model.Submit({ [101] = true }, false)
+		elseif scenario == "late confirmation" then
+			now = now + 600
+		elseif scenario == "failed update" then
+			FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+		end
+		activeEntry = { activityIDs = { scenario == "different activity" and 202 or 101 } }
+		FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+		check(ns.Options.Get("autoAcceptSignUps") ~= true and ns.Options.Get("autoAcceptMinLevel") == nil
+			and ns.Requests.Count() == 0, scenario .. " does not inherit expired listing settings or requests")
+		activeEntry = nil
+		FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+	end
+	now = now + 400
+	activeEntry = { activityIDs = { 101 } }
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", true)
+
+	-- A ping is answered with the levels Auto Accept keeps to, while it is on.
+	now = now + 400
+	ns.Options.Set("autoAcceptSignUps", true)
+	Receive("Finn Fo", "1\tPING")
+	local text, target = Sent()
+	check(text == "1\tPONG\t1\t17\t26" and target == "Finn Fo", "with Auto Accept on, a ping's answer carries its level range (" .. tostring(text) .. ")")
+	ns.Options.Set("autoAcceptSignUps", false)
+	now = now + 3
+	Receive("Finn Fo", "1\tPING")
+	check(Sent() == "1\tPONG\t1", "with it off there is no range to tell")
+	ns.Options.Set("autoAcceptSignUps", true)
+
+	-- Auto Accept goes by the level a sign-up says. Once they are in the
+	-- group the game says their real one: outside the range, the leader is
+	-- asked whether to remove them.
+	local realLevel, realMembers = UnitLevel, GetNumGroupMembers
+	local levels = { ["Liar Li"] = 12, ["Fibb Er"] = 40, ["Clic Ked"] = 5 }
+	UnitLevel = function(unit) return levels[unit] or 20 end
+	GetNumGroupMembers = function() return 2 end
+	now = now + 3
+	Receive("Liar Li", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(last("InviteUnit").args[1] == "Liar Li", "a sign-up saying level 20 is invited by Auto Accept")
+	inGroup, isLeader = true, true
+	groupMembers["Liar Li"] = true
+	popups = count("PopupShow")
+	local kicks = count("UninviteUnit")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1 and last("PopupShow").args[1] == "LFGMODERN_OUT_OF_RANGE" and last("PopupShow").args[4] == "Liar Li",
+		"joined, and really level 12: the leader is asked whether to remove them")
+	local asked = dialogs.LFGMODERN_OUT_OF_RANGE and dialogs.LFGMODERN_OUT_OF_RANGE.text or ""
+	check(asked:find("Liar Li", 1, true) ~= nil and asked:find("12", 1, true) ~= nil and asked:find("17-26", 1, true) ~= nil,
+		"the pop-up names them, their level and the range (" .. asked .. ")")
+	check(count("UninviteUnit") == kicks, "nobody is removed without the click")
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1, "asked once for a player, not at every change to the group")
+	dialogs.LFGMODERN_OUT_OF_RANGE.OnAccept(nil, "Liar Li")
+	check(count("UninviteUnit") == kicks + 1 and last("UninviteUnit").args[1] == "Liar Li", "Remove removes them")
+	groupMembers["Liar Li"] = nil
+	dialogs.LFGMODERN_OUT_OF_RANGE.OnAccept(nil, "Liar Li")
+	check(count("UninviteUnit") == kicks + 1, "and does nothing for someone who has already left")
+	-- In range: nothing to ask.
+	now = now + 3
+	Receive("Hon Est", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	groupMembers["Hon Est"] = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1 and count("UninviteUnit") == kicks + 1, "someone whose level is what they said is left alone")
+	-- Invited by a click: the leader chose them, whatever their level.
+	Whisper("Clic Ked", "inv pls", nil)
+	requests:Refresh()
+	for _, row in ipairs(requests.ScrollBox.rows) do
+		if row.Name.text and row.Name.text:find("Clic Ked", 1, true) then
+			Click(row.InviteButton)
+		end
+	end
+	check(last("InviteUnit").args[1] == "Clic Ked", "a whisperer invited by a click")
+	groupMembers["Clic Ked"] = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1 and count("UninviteUnit") == kicks + 1, "is never checked: the leader chose them")
+	-- Auto Accept's invite was not taken up, and the leader then invites
+	-- with a click: that is the leader's choice too.
+	levels["Sec Ond"] = 5
+	now = now + 3
+	Receive("Sec Ond", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	check(last("InviteUnit").args[1] == "Sec Ond", "Auto Accept invites a sign-up")
+	FireEvent("CHAT_MSG_SYSTEM", "Sec Ond declines your group invitation.")
+	requests:Refresh()
+	local invites = count("InviteUnit")
+	for _, row in ipairs(requests.ScrollBox.rows) do
+		if row.Name.text and row.Name.text:find("Sec Ond", 1, true) then
+			Click(row.InviteButton)
+		end
+	end
+	check(count("InviteUnit") == invites + 1, "they decline, and the leader clicks Invite on their row")
+	groupMembers["Sec Ond"] = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1 and count("UninviteUnit") == kicks + 1,
+		"one the leader then invited with a click is not checked either")
+	-- A level gained between signing up and joining is not a lie.
+	levels["Grew Up"] = 27
+	now = now + 3
+	Receive("Grew Up", "1\tAPPLY\tWARRIOR\t26\tD\tDuskwood\t")
+	groupMembers["Grew Up"] = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1 and count("UninviteUnit") == kicks + 1,
+		"someone who said 26 and joined at 27 levelled up, and is left alone")
+	-- A level the game does not have yet (they are far away) is looked for
+	-- again shortly, without waiting for the group to change.
+	levels["Far Away"] = 0
+	now = now + 3
+	Receive("Far Away", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	now = now + 89
+	groupMembers["Far Away"] = true
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("PopupShow") == popups + 1, "nothing is asked while their level is unknown")
+	levels["Far Away"] = 9
+	now = now + 2
+	RunTimers()
+	check(count("PopupShow") == popups + 2 and last("PopupShow").args[4] == "Far Away", "a late joiner's level is still checked after the invite window ends")
+	popups = popups + 1
+	-- An unavailable level must not keep the timer alive for the whole group session.
+	do
+		local reads, levelFor, tracked, reported = 0, UnitLevel, "Never Near", 0
+		UnitLevel = function(unit)
+			if unit == tracked then reads = reads + 1; return reported end
+			return levelFor(unit)
+		end
+		now = now + 3
+		Receive("Never Near", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+		groupMembers["Never Near"] = true
+		FireEvent("GROUP_ROSTER_UPDATE")
+		check(reads > 0, "a joined player's unknown level is checked initially")
+		local before, prompts, removals = reads, count("PopupShow"), count("UninviteUnit")
+		now = now + 10
+		RunTimers()
+		before = reads
+		RunTimers()
+		RunTimers()
+		check(reads == before and count("PopupShow") == prompts and count("UninviteUnit") == removals,
+			"after the deadline an unknown level is not polled on a timer or used to remove anyone")
+		-- They stay on the list: a disconnect or a long loading screen must
+		-- not let a false level through. The next roster change looks again.
+		FireEvent("GROUP_ROSTER_UPDATE")
+		check(reads > before and count("PopupShow") == prompts, "a roster change looks again, and still asks nothing while unknown")
+		before = reads
+		RunTimers()
+		check(reads == before, "without starting the timer again")
+		reported = 9
+		now = now + 60
+		FireEvent("GROUP_ROSTER_UPDATE")
+		check(count("PopupShow") == prompts + 1 and last("PopupShow").args[4] == "Never Near",
+			"once the game reports the level, however late, the leader is asked")
+		popups = popups + 1
+		reported = 0
+		groupMembers["Never Near"] = nil
+		for _, name in ipairs({ "Late Arrival", "Left Early" }) do
+			tracked = name
+			now = now + 3
+			Receive(name, "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+			check(last("InviteUnit").args[1] == name, name .. ": invite sent")
+			if name == "Late Arrival" then
+				now = now + 90
+			else
+				groupMembers[name] = true
+				FireEvent("GROUP_ROSTER_UPDATE")
+				groupMembers[name] = nil
+				FireEvent("GROUP_ROSTER_UPDATE")
+			end
+			before = reads
+			groupMembers[name] = true
+			FireEvent("GROUP_ROSTER_UPDATE")
+			RunTimers()
+			check(reads == before, name .. ": joining does not restart verification")
+			groupMembers[name] = nil
+		end
+		UnitLevel = levelFor
+	end
+	-- The option: removed without asking, and chat says who and why once
+	-- they have gone.
+	ns.Options.Set("autoRemoveOutOfRange", true)
+	now = now + 3
+	Receive("Fibb Er", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	groupMembers["Fibb Er"] = true
+	local said = #printed
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("UninviteUnit") == kicks + 2 and last("UninviteUnit").args[1] == "Fibb Er" and count("PopupShow") == popups + 1,
+		"with the option on, someone out of range is removed without asking")
+	check(#printed == said, "chat does not say removed before they have gone")
+	groupMembers["Fibb Er"] = nil
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(#printed == said + 1 and printed[#printed]:find("Fibb Er", 1, true) ~= nil and printed[#printed]:find("40", 1, true) ~= nil,
+		"and chat says who and why")
+	-- The game may not let an addon remove a player without a click. Then
+	-- they are still there a moment later, and the leader is asked instead.
+	levels["Stay Er"] = 50
+	now = now + 3
+	Receive("Stay Er", "1\tAPPLY\tWARRIOR\t20\tD\tDuskwood\t")
+	groupMembers["Stay Er"] = true
+	said = #printed
+	FireEvent("GROUP_ROSTER_UPDATE")
+	check(count("UninviteUnit") == kicks + 3 and count("PopupShow") == popups + 1, "a removal is tried")
+	now = now + 3
+	RunTimers()
+	check(count("PopupShow") == popups + 2 and last("PopupShow").args[4] == "Stay Er" and #printed == said,
+		"a removal that did not happen asks the leader, and chat does not claim it")
+	ns.Options.Set("autoRemoveOutOfRange", false)
+	ns.Options.Set("autoAcceptSignUps", false)
+	groupMembers["Hon Est"], groupMembers["Clic Ked"], groupMembers["Fibb Er"] = nil, nil, nil
+	groupMembers["Sec Ond"], groupMembers["Grew Up"], groupMembers["Far Away"], groupMembers["Stay Er"] = nil, nil, nil, nil
+	inGroup, isLeader = false, false
+	UnitLevel, GetNumGroupMembers = realLevel, realMembers
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+
+	-- The applicant's side of that range.
+	now = now + 400
+	check(Apps.Ask("Ran Ge", now), "asking a leader")
+	Receive("Ran Ge", "1\tPONG\t1\t17\t26")
+	local min, max = Apps.Range("Ran Ge", now)
+	check(min == 17 and max == 26, "their answer's level range is remembered with it")
+	check(Apps.Ask("Pla In", now), "asking another")
+	Receive("Pla In", "1\tPONG\t1")
+	check(Apps.Range("Pla In", now) == nil and Apps.Range("No Body", now) == nil, "no range from a leader who sent none, or was never asked")
+
+	-- Signing up: only the roles the player's class can play (a warrior here).
+	ns.Options.Set("signUpRoles", { tank = true, healer = true })
+	local offered = UI.SignUpRoles()
+	check(offered.tank == true and offered.healer == nil, "a role the class cannot play is not offered, even if it was saved")
+	UI.ShowSignUp("Ran Ge", function() end)
+	local roleChecks = UI.signUp.RoleChecks
+	check(roleChecks[1]:IsEnabled() and not roleChecks[2]:IsEnabled() and roleChecks[3]:IsEnabled() and not roleChecks[2]:GetChecked(),
+		"and its tick box in the sign-up window is greyed")
+	UI.HideSignUp()
+	ns.Options.Set("signUpRoles", nil)
+
+	-- The search screen asks the leaders it lists, and marks who answers.
+	now = now + 400
+	RESULTS[2].leaderName = "Foxy Fo"
+	state.categoryID, state.selectedResult = 2, nil
+	state.roleFilter, state.playersOnly, state.groupsOnly, state.nearbyOnly = {}, false, false, false
+	visibleResults = { 1, 2 }
+	local sent = count("AddonMessage")
+	ns.Open("search")
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	check(count("AddonMessage") == sent + 1 and Sent() == "1\tPING", "results coming in quietly ask a leader's copy of the addon")
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	check(count("AddonMessage") == sent + 1, "one at a time: the list drawn again does not send a second at once")
+	now = now + 1
+	RunTimers()
+	check(count("AddonMessage") == sent + 2 and Sent() == "1\tPING", "and the next a second later")
+	check(Row(2).Name.text:find("groupfinder-eye-frame", 1, true) == nil, "nobody is marked before they answer")
+	Receive("Foxy Fo", "1\tPONG\t1")
+	check(Row(2).Name.text:find("groupfinder-eye-frame", 1, true) ~= nil, "a leader who answers gets the addon's eye before their name")
+	check(Row(1).Name.text:find("groupfinder-eye-frame", 1, true) == nil, "one who does not is left unmarked")
+	sent = count("AddonMessage")
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	now = now + 100
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	check(count("AddonMessage") == sent, "the same leaders are not asked again a moment later")
+	inGroup = true
+	now = now + 400
+	FireEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
+	check(count("AddonMessage") == sent, "nor is anyone asked by a player already in a group, who cannot sign up")
+	inGroup = false
+	RESULTS[2].leaderName = "Leader"
+
+	-- A message the game dropped (too many at once) was not sent, and is
+	-- not remembered as sent.
+	local realSend = C_ChatInfo.SendAddonMessage
+	C_ChatInfo.SendAddonMessage = function() return 9 end
+	now = now + 400
+	check(Apps.Ask("Thro Ttled", now) == false, "a ping the game dropped is not counted as asked")
+	C_ChatInfo.SendAddonMessage = function() return 0 end
+	now = now + 3
+	check(Apps.Ask("Thro Ttled", now) == true, "and can be asked properly afterwards")
+	C_ChatInfo.SendAddonMessage = realSend
+
+	print = realPrint
+end
+
+---------------------------------------------------------------------------
+-- The addon's own words in the client's language
+---------------------------------------------------------------------------
+do
+	check(ns.strings == nil, "an English client loads no translation")
+	check(ns.L("LFGMODERN_KEEP", "Keep") == "Keep", "and reads the English given where a string is used")
+
+	-- Each file is for its own language and does nothing on any other.
+	local function Load(file, locale)
+		local scratch = {}
+		clientLocale = locale
+		assert(loadfile("locales/" .. file .. ".lua"))("LFGModern", scratch)
+		clientLocale = "enUS"
+		return scratch.strings
+	end
+	check(Load("deDE", "frFR") == nil, "the German file leaves a French client alone")
+	local german = Load("deDE", "deDE")
+	check(type(german) == "table" and german.LFGMODERN_KEEP == "Behalten", "and gives a German client its words")
+	check(Load("esES", "esMX") ~= nil and Load("esES", "esES") ~= nil, "Spanish serves both Spanish clients")
+	check(Load("frFR", "frFR") ~= nil and Load("ruRU", "ruRU") ~= nil, "French and Russian load on their own clients")
+
+	-- Where the game has a word of its own, in its own language, that wins.
+	ns.strings = german
+	check(ns.L("LFGMODERN_KEEP", "Keep") == "Behalten", "a translated string is shown in place of the English")
+	SIGN_UP = "Bewerben"
+	check(ns.L("SIGN_UP", "Sign Up") == "Bewerben", "the game's own word wins over the addon's translation of it")
+	SIGN_UP = nil
+	check(ns.L("SIGN_UP", "Sign Up") == "Anmelden", "which is used only where the game has none")
+	check(ns.L("LFGMODERN_NOT_A_KEY", "English") == "English", "and a string with no translation stays English")
+	ns.strings = nil
+end
+
+---------------------------------------------------------------------------
+-- Both ends together: what one copy sends, the other understands
+---------------------------------------------------------------------------
+do
+	-- Every message this copy sends is handed back to it as if another player
+	-- had sent it, so the same code plays applicant and leader in turn.
+	local function Loop(asFrom)
+		local text = last("AddonMessage").args[2]
+		now = now + 1
+		Receive(asFrom, text)
+	end
+	local Apps = ns.Applications
+	now = now + 400
+	activeEntry = { activityIDs = { 101 } }
+	check(Apps.Ask("Kit Ka", now), "applicant: ask")
+	Loop("Lee Lo") -- the leader hears the ping, and answers
+	Loop("Kit Ka") -- the applicant hears the pong
+	check(Apps.Presence("Kit Ka", now) == "yes", "leader's answer understood")
+	check(Apps.Apply("Kit Ka", { tank = true, dps = true }, "a note", now), "applicant: sign up")
+	Loop("Lee Lo") -- the leader hears the sign-up
+	local request = ns.Requests.Get("Lee Lo")
+	check(request ~= nil and request.signUp.roles.tank and request.signUp.roles.dps and request.signUp.note == "a note"
+		and request.signUp.zone == "Wailing Caverns", "the sign-up arrives whole")
+	ns.Open("requests")
+	for _, row in ipairs(requests.ScrollBox.rows) do
+		if row.requestName == "Lee Lo" then
+			Click(row.InviteButton)
+		end
+	end
+	Loop("Kit Ka") -- the applicant hears the answer
+	check(Apps.Status("Kit Ka", now) == "invited", "and the leader's invite is understood")
+	activeEntry = nil
+	FireEvent("LFG_LIST_ACTIVE_ENTRY_UPDATE", false)
+end
 
 print(("%d checks, %d failed"):format(checks, failures))
 os.exit(failures == 0 and 0 or 1)

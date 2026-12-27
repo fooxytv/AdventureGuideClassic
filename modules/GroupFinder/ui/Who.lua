@@ -1,7 +1,3 @@
--- The Who tab: search for players by name, zone, class or level, as "/who" does,
--- and whisper or invite from the list. The stock finder has this on its third
--- side tab; this is the same thing in our window.
-
 local _, ns = ...
 
 local UI = ns.UI
@@ -23,8 +19,6 @@ local function Invite(name)
 	end
 end
 
--- Right-click: the game's own player menu (whisper, invite, add friend, ignore)
--- when this client has it, otherwise the two things that matter here.
 local function ShowPlayerMenu(row)
 	local name = row.playerName
 	if not name then
@@ -35,8 +29,12 @@ local function ShowPlayerMenu(row)
 	elseif MenuUtil then
 		MenuUtil.CreateContextMenu(row, function(_, root)
 			root:CreateTitle(name)
-			root:CreateButton(L("SEND_MESSAGE", "Send Message"), function() SendTell(name) end)
-			local invite = root:CreateButton(L("GROUP_INVITE", "Group Invite"), function() Invite(name) end)
+			root:CreateButton(L("SEND_MESSAGE", "Send Message"), function()
+				SendTell(name)
+			end)
+			local invite = root:CreateButton(L("GROUP_INVITE", "Group Invite"), function()
+				Invite(name)
+			end)
 			invite:SetEnabled(Requests.CanInvite())
 		end)
 	end
@@ -82,16 +80,25 @@ local function CreateRowWidgets(row, panel)
 		end
 	end)
 
-	-- The guild does not fit on the row.
 	row:SetScript("OnEnter", function(self)
 		local player = self.player
 		if not player then
 			return
 		end
-		local color = player.classFile and RAID_CLASS_COLORS[player.classFile] or HIGHLIGHT_FONT_COLOR
+		local color = player.classFile and RAID_CLASS_COLORS[player.classFile]
+			or HIGHLIGHT_FONT_COLOR
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(player.name, color.r, color.g, color.b)
-		GameTooltip:AddLine(L("UNIT_LEVEL_TEMPLATE", "Level %d"):format(player.level or 0) .. " " .. player.race .. " " .. player.class, 1, 1, 1)
+		GameTooltip:AddLine(
+			L("UNIT_LEVEL_TEMPLATE", "Level %d"):format(player.level or 0)
+				.. " "
+				.. player.race
+				.. " "
+				.. player.class,
+			1,
+			1,
+			1
+		)
 		if player.guild ~= "" then
 			GameTooltip:AddLine("<" .. player.guild .. ">", 1, 1, 1)
 		end
@@ -129,13 +136,14 @@ function UI.BuildWho()
 		panel.SearchBox:ClearFocus()
 	end
 
-	-- Name, zone, class or level range, exactly as typed after "/who".
 	panel.SearchBox = CreateFrame("EditBox", nil, panel, "InputBoxTemplate")
 	panel.SearchBox:SetSize(250, 20)
 	panel.SearchBox:SetPoint("TOPLEFT", 72, -50)
 	panel.SearchBox:SetAutoFocus(false)
 	panel.SearchBox:SetScript("OnEnterPressed", Search)
-	panel.SearchBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+	panel.SearchBox:SetScript("OnEscapePressed", function(self)
+		self:ClearFocus()
+	end)
 
 	panel.SearchButton = UI.CreateButton(panel, L("SEARCH", "Search"), 90)
 	panel.SearchButton:SetPoint("LEFT", panel.SearchBox, "RIGHT", 8, 0)
@@ -167,7 +175,6 @@ function UI.BuildWho()
 	panel.Status:SetPoint("CENTER", panel.Inset)
 	panel.Status:SetWidth(280)
 
-	-- "12 Players Total", as on the stock list.
 	panel.Totals = panel:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
 	panel.Totals:SetPoint("BOTTOMLEFT", 12, 9)
 	panel.Totals:SetJustifyH("LEFT")
@@ -206,14 +213,22 @@ function UI.BuildWho()
 		if not stillThere then
 			self.selected = nil
 		end
-		self.ScrollBox:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
+		self.ScrollBox:SetDataProvider(
+			CreateDataProvider(elements),
+			ScrollBoxConstants.RetainScrollPosition
+		)
 
 		local totals = L("WHO_FRAME_TOTAL_TEMPLATE", "%d Players Total"):format(total)
 		if total > Who.MAX_SHOWN then
-			totals = totals .. "  " .. L("WHO_FRAME_SHOWN_TEMPLATE", "(%d shown)"):format(Who.MAX_SHOWN)
+			totals = totals
+				.. "  "
+				.. L("WHO_FRAME_SHOWN_TEMPLATE", "(%d shown)"):format(Who.MAX_SHOWN)
 		end
 		self.Totals:SetText(self.searched and totals or "")
-		self.Status:SetText(self.searched and #elements == 0 and L("LFG_LIST_NO_RESULTS_FOUND", "No results found.") or "")
+		self.Status:SetText(
+			self.searched and #elements == 0 and L("LFG_LIST_NO_RESULTS_FOUND", "No results found.")
+				or ""
+		)
 		self:UpdateButtons()
 	end
 
@@ -221,7 +236,6 @@ function UI.BuildWho()
 		self:UpdateResults()
 	end
 
-	-- While this tab is up, who results come here and not to the chat window.
 	panel:SetScript("OnShow", function()
 		Who.SetListening(true)
 	end)

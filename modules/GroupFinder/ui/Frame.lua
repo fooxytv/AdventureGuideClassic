@@ -1,7 +1,3 @@
--- The window itself: a standard Blizzard portrait frame holding three views
--- (pick a category, search results, create a listing), laid out the way retail's
--- Premade Groups is.
-
 local _, ns = ...
 
 local UI = {}
@@ -15,8 +11,24 @@ UI.HEIGHT = 500
 UI.panels = {}
 UI.current = "category"
 
--- A view that fills the window. Each view gets :Refresh() when it is shown and
--- may define :OnEvent(event, ...).
+local TABS = {
+	{
+		key = "groups",
+		icon = "Interface\\ICONS\\INV_Helmet_08",
+		tooltip = { "LFGLIST_NAME", "Premade Groups" },
+	},
+	{
+		key = "who",
+		icon = "Interface\\ICONS\\INV_OwlDragonMount",
+		tooltip = { "WHO_LIST", "Who List" },
+	},
+}
+local SEARCH_TIMEOUT = 5
+local EYE_NATIVE_SIZE = 45
+local EYE_STILL_SIZE = 50
+local FRAME_NAME = "LFGModernFrame"
+local PANEL_INFO = { area = "left", pushable = 7, whileDead = 1 }
+
 function UI.NewPanel(name)
 	local panel = CreateFrame("Frame", nil, UI.frame)
 	panel:SetAllPoints()
@@ -27,8 +39,6 @@ end
 
 function UI.ShowPanel(name)
 	UI.current = name
-	-- The group screens share one side tab; remember which of them was up, so
-	-- coming back from the Who tab returns to it.
 	if name ~= "who" then
 		UI.groupPanel = name
 	end
@@ -42,17 +52,6 @@ function UI.ShowPanel(name)
 	end
 end
 
----------------------------------------------------------------------------
--- Side tabs
----------------------------------------------------------------------------
--- The icon tabs down the window's right edge, as on the stock finder: one for
--- the group screens, one for the Who list.
-
-local TABS = {
-	{ key = "groups", icon = "Interface\\ICONS\\INV_Helmet_08", tooltip = { "LFGLIST_NAME", "Premade Groups" } },
-	{ key = "who", icon = "Interface\\ICONS\\INV_OwlDragonMount", tooltip = { "WHO_LIST", "Who List" } },
-}
-
 function UI.CurrentTab()
 	return UI.current == "who" and "who" or "groups"
 end
@@ -65,7 +64,6 @@ function UI.SetTab(key)
 		UI.ShowPanel("who")
 	else
 		local panel = UI.groupPanel or "category"
-		-- The listing may have come or gone while the Who tab was up.
 		if panel == "category" and C_LFGList.HasActiveEntryInfo() then
 			panel = "requests"
 		end
@@ -81,14 +79,11 @@ function UI.UpdateTabs()
 end
 
 local function CreateTab(frame, info, previous)
-	-- Blizzard's own side tab, the one the stock finder's tabs are made from.
 	local tab = CreateFrame("Frame", nil, frame, "LargeSideTabButtonTemplate")
 	tab.key = info.key
 	tab.tooltipText = L(info.tooltip[1], info.tooltip[2])
 	tab.Icon:SetTexture(info.icon)
 	tab.Icon:SetTexCoord(0.03125, 0.96875, 0.03125, 0.96875)
-	-- As the stock finder's tabs: the icon fills the tab and is cut to its shape
-	-- by the template's mask. The template sizes it whenever the tab is (un)lit.
 	tab.fillToInterior = true
 	if previous then
 		tab:SetPoint("TOPLEFT", previous, "BOTTOMLEFT", 0, -2)
@@ -101,7 +96,6 @@ local function CreateTab(frame, info, previous)
 	tab:SetScript("OnEnter", tab.OnEnter)
 	tab:SetScript("OnLeave", tab.OnLeave)
 	tab:SetScript("OnMouseUp", function(self, button, upInside)
-		-- The template's own handler presses the icon back out and plays the sound.
 		if self.OnMouseUp then
 			self:OnMouseUp(button, upInside)
 		end
@@ -112,7 +106,6 @@ local function CreateTab(frame, info, previous)
 	return tab
 end
 
--- The dark inset every view sits its content in, with retail's group finder art.
 function UI.CreateInset(panel, top, bottom)
 	local inset = CreateFrame("Frame", nil, panel, "InsetFrameTemplate")
 	inset:SetPoint("TOPLEFT", 6, top)
@@ -133,8 +126,6 @@ function UI.CreateButton(panel, text, width)
 	return button
 end
 
--- The square refresh button from retail's group finder: a real button that
--- presses in, with the refresh arrow on it.
 function UI.CreateRefreshButton(panel, tooltip)
 	local button = CreateFrame("Button", nil, panel)
 	button:SetSize(32, 32)
@@ -153,14 +144,18 @@ function UI.CreateRefreshButton(panel, tooltip)
 	end)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(tooltip, HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+		GameTooltip:SetText(
+			tooltip,
+			HIGHLIGHT_FONT_COLOR.r,
+			HIGHLIGHT_FONT_COLOR.g,
+			HIGHLIGHT_FONT_COLOR.b
+		)
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", GameTooltip_Hide)
 	return button
 end
 
--- A disabled button still explains itself on hover, as Blizzard's do.
 function UI.SetButtonReason(button, reason)
 	button.reason = reason
 	if button.reasonHooked then
@@ -171,7 +166,14 @@ function UI.SetButtonReason(button, reason)
 	button:HookScript("OnEnter", function(self)
 		if self.reason and not self:IsEnabled() then
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-			GameTooltip:SetText(self.reason, RED_FONT_COLOR.r, RED_FONT_COLOR.g, RED_FONT_COLOR.b, 1, true)
+			GameTooltip:SetText(
+				self.reason,
+				RED_FONT_COLOR.r,
+				RED_FONT_COLOR.g,
+				RED_FONT_COLOR.b,
+				1,
+				true
+			)
 			GameTooltip:Show()
 		end
 	end)
@@ -183,8 +185,6 @@ function UI.CategoryName(categoryID)
 	return info and info.name or ""
 end
 
--- Sends a search for the current category and filter, and puts the window in its
--- "searching" state. Has to run from a click or key press.
 function UI.StartSearch()
 	local state = ns.state
 	if Model.Search(state.categoryID, state.filter) then
@@ -192,9 +192,6 @@ function UI.StartSearch()
 	end
 end
 
--- Marks a search as under way. If the server never answers (a search sent without
--- a click is dropped silently), stop saying "Searching" after a few seconds.
-local SEARCH_TIMEOUT = 5
 local searchToken = 0
 
 function UI.ExpectResults()
@@ -217,50 +214,89 @@ function UI.ExpectResults()
 	end)
 end
 
--- The eye in the window's corner is Blizzard's own animated eye (the minimap
--- queue button's), laid over the still portrait: it looks around while you are
--- listed and reacts when the mouse is over it, and is hidden otherwise so the
--- still portrait shows. Drawn at the size its art was made for and scaled as a
--- whole, which is how it stays sharp.
-local EYE_NATIVE_SIZE = 45
+-- The eye's animations, as the game's own eye has them: the sheets, their
+-- grids and timings are those of its EyeTemplate. The addon plays them itself
+-- so the eye does not depend on which template a client happens to have.
+local EYE_ANIMS = {
+	searching = { atlas = "groupfinder-eye-flipbook-searching", rows = 8, columns = 11, frames = 80, duration = 2, loop = true },
+	hover = { atlas = "groupfinder-eye-flipbook-mouseover", rows = 1, columns = 12, frames = 12, duration = 0.4 },
+	pokeStart = { atlas = "groupfinder-eye-flipbook-poke-initial", rows = 6, columns = 11, frames = 66, duration = 1.5 },
+	pokeLoop = { atlas = "groupfinder-eye-flipbook-poke-loop", rows = 6, columns = 11, frames = 62, duration = 1.5, loop = true },
+	pokeEnd = { atlas = "groupfinder-eye-flipbook-poke-end", rows = 4, columns = 11, frames = 38, duration = 1.2 },
+}
+local EYE_POKES = { pokeStart = true, pokeLoop = true, pokeEnd = true }
 
--- The same eye built by hand, for a client without Blizzard's template: the
--- sheet of frames it plays while searching, at the size the art was made for.
-local function CreateFlipbookEye(container)
-	local eye = CreateFrame("Frame", nil, container)
-	eye:SetSize(EYE_NATIVE_SIZE, EYE_NATIVE_SIZE)
-	eye.Texture = eye:CreateTexture(nil, "OVERLAY")
-	eye.Texture:SetAtlas("groupfinder-eye-flipbook-searching")
-	eye.Texture:SetSize(44, 44)
-	eye.Texture:SetPoint("CENTER")
-	-- 80 frames in 8 rows of 11, over two seconds: Blizzard's own numbers.
-	eye.Anim = eye:CreateAnimationGroup()
-	eye.Anim:SetLooping("REPEAT")
-	local flip = eye.Anim:CreateAnimation("FlipBook")
-	flip:SetTarget(eye.Texture)
-	flip:SetDuration(2)
+-- Being clicked annoys it. Each click adds to its anger, which drains away
+-- in about a second: two quick clicks set it off, and it stays annoyed while
+-- the clicking goes on.
+local EYE_ANGER_PER_CLICK = 30
+local EYE_ANGER_PER_SECOND = 60
+local EYE_ANGER_STARTS = 60
+local EYE_ANGER_ENDS = 75
+local EYE_ANGER_MOST = 90
+
+local function CreateEyePart(eye, info)
+	local part = CreateFrame("Frame", nil, eye)
+	part:SetAllPoints(eye)
+	part:Hide()
+	part.Texture = part:CreateTexture(nil, "ARTWORK")
+	part.Texture:SetAtlas(info.atlas)
+	part.Texture:SetSize(44, 44)
+	part.Texture:SetPoint("CENTER")
+	part.Anim = part:CreateAnimationGroup()
+	part.Anim:SetLooping(info.loop and "REPEAT" or "NONE")
+	part.Anim:SetToFinalAlpha(true)
+	local flip = part.Anim:CreateAnimation("FlipBook")
+	flip:SetTarget(part.Texture)
+	flip:SetDuration(info.duration)
 	flip:SetOrder(1)
-	flip:SetFlipBookRows(8)
-	flip:SetFlipBookColumns(11)
-	flip:SetFlipBookFrames(80)
+	flip:SetFlipBookRows(info.rows)
+	flip:SetFlipBookColumns(info.columns)
+	flip:SetFlipBookFrames(info.frames)
 	flip:SetFlipBookFrameWidth(0)
 	flip:SetFlipBookFrameHeight(0)
-	local function play(self)
-		if not self.Anim:IsPlaying() then
-			self.Anim:Play()
-		end
-	end
-	eye.StartSearchingAnimation = play
-	eye.StartHoverAnimation = play
-	eye.StopAnimating = function(self)
-		self.Anim:Stop()
-	end
-	return eye
+	return part
 end
 
--- Blizzard's eye is made of several small frames, one per animation, each fixed
--- to the game's middle layer. Left like that they sit behind our window, where
--- they play unseen, so they are brought up to just above the portrait.
+local function PlayEye(eye, name)
+	if eye.anim == name then
+		return
+	end
+	local was = eye.anim and eye.parts[eye.anim]
+	if was then
+		was.Anim:Stop()
+		was:Hide()
+	end
+	eye.anim = name
+	local part = name and eye.parts[name]
+	if part then
+		part:Show()
+		part.Anim:Play()
+	end
+end
+
+-- What the eye does when nothing has annoyed it.
+local function RestingEye(eye)
+	return eye.hovered and "hover" or (C_LFGList.HasActiveEntryInfo() and "searching") or nil
+end
+
+local function UpdateEyeMood(eye, elapsed)
+	local anim = eye.anim
+	local finished = anim and not eye.parts[anim].Anim:IsPlaying()
+	if anim == "pokeStart" and finished then
+		PlayEye(eye, eye.anger >= EYE_ANGER_ENDS and "pokeLoop" or "pokeEnd")
+	elseif anim == "pokeLoop" and eye.anger < EYE_ANGER_ENDS then
+		PlayEye(eye, "pokeEnd")
+	elseif anim == "pokeEnd" and finished then
+		eye.anim = nil
+		eye.parts.pokeEnd:Hide()
+		UI.UpdateEye()
+	elseif (anim == "hover" or anim == "searching") and eye.anger >= EYE_ANGER_STARTS then
+		PlayEye(eye, "pokeStart")
+	end
+	eye.anger = math.max(eye.anger - EYE_ANGER_PER_SECOND * (elapsed or 0), 0)
+end
+
 local function RaiseEye(eye)
 	local container = eye:GetParent()
 	if not container then
@@ -274,24 +310,48 @@ local function RaiseEye(eye)
 		end
 		part:SetFrameLevel(level)
 	end
+	-- The frame that hears the mouse sits above the eye's own parts. Below
+	-- them it never hears it where one of those parts takes the mouse.
+	if eye.Hover then
+		if strata then
+			eye.Hover:SetFrameStrata(strata)
+		end
+		eye.Hover:SetFrameLevel(level + 1)
+	end
 end
 
 local function CreateEye(frame)
 	local container = frame.PortraitContainer or frame
-	local ok, eye = pcall(CreateFrame, "Frame", nil, container, "EyeTemplate")
-	if not ok or not eye or not eye.StartSearchingAnimation then
-		eye = CreateFlipbookEye(container)
+	local eye = CreateFrame("Frame", nil, container)
+	eye:SetSize(EYE_NATIVE_SIZE, EYE_NATIVE_SIZE)
+	eye.anger = 0
+	eye.parts = {}
+	for name, info in pairs(EYE_ANIMS) do
+		eye.parts[name] = CreateEyePart(eye, info)
 	end
+	eye:SetScript("OnUpdate", UpdateEyeMood)
+	-- The stock window draws the still eye at 50 and plays the animation on
+	-- it at its own 44. Here the still eye fills the portrait, and the
+	-- animation is scaled by the same amount so the two line up. Stretching
+	-- the animation to the portrait's full width, as this once did, made it
+	-- bigger than the eye beneath it and visibly soft. The portrait itself is
+	-- a black disc behind them, so nothing shows through around the art.
 	local portrait = container.portrait
 	local width = portrait and portrait:GetWidth() or 0
-	if not width or width < 20 then
+	if type(width) ~= "number" or width < 20 then
 		width = 62
 	end
-	eye:SetScale(width / EYE_NATIVE_SIZE)
+	if portrait then
+		portrait:SetColorTexture(0, 0, 0, 1)
+	end
+	eye.Still = container:CreateTexture(nil, "OVERLAY", nil, 7)
+	eye.Still:SetAtlas("groupfinder-eye-frame")
+	eye.Still:SetSize(width, width)
+	eye.Still:SetPoint("CENTER", portrait or container, "CENTER", 0, 0)
+	eye:SetScale(width / EYE_STILL_SIZE)
 	eye:SetPoint("CENTER", portrait or container, "CENTER", 0, 0)
 	eye:Hide()
 
-	-- The mouse over the corner, whether or not the eye is showing.
 	eye.Hover = CreateFrame("Frame", nil, container)
 	eye.Hover:SetAllPoints(portrait or eye)
 	eye.Hover:EnableMouse(true)
@@ -303,6 +363,11 @@ local function CreateEye(frame)
 		eye.hovered = false
 		UI.UpdateEye()
 	end)
+	eye.Hover:SetScript("OnMouseUp", function(_, button)
+		if button == "LeftButton" and eye.anim then
+			eye.anger = math.min(eye.anger + EYE_ANGER_PER_CLICK, EYE_ANGER_MOST)
+		end
+	end)
 	return eye
 end
 
@@ -311,25 +376,16 @@ function UI.UpdateEye()
 	if not eye then
 		return
 	end
-	-- Each time, as a window that is brought to the front moves up a layer.
 	RaiseEye(eye)
-	local mode = eye.hovered and "hover" or (C_LFGList.HasActiveEntryInfo() and "searching") or nil
-	if mode == eye.mode then
+	-- Annoyed, it finishes that first: UpdateEyeMood comes back here after.
+	if EYE_POKES[eye.anim] then
 		return
 	end
-	eye.mode = mode
+	local mode = RestingEye(eye)
 	eye:SetShown(mode ~= nil)
-	if mode == "hover" then
-		eye:StartHoverAnimation()
-	elseif mode == "searching" then
-		eye:StartSearchingAnimation()
-	else
-		eye:StopAnimating()
-	end
+	PlayEye(eye, mode)
 end
 
--- A small square button with an icon on it, in the same art as the refresh
--- button: the tick and the cross on a request.
 function UI.CreateSquareIconButton(parent, size, atlas, texture, tooltip)
 	local button = CreateFrame("Button", nil, parent)
 	button:SetSize(size, size)
@@ -340,7 +396,6 @@ function UI.CreateSquareIconButton(parent, size, atlas, texture, tooltip)
 	button.Icon = button:CreateTexture(nil, "ARTWORK", nil, 5)
 	button.Icon:SetSize(size / 2, size / 2)
 	button.Icon:SetPoint("CENTER", -1, 0)
-	-- An atlas this client does not have leaves the plain texture.
 	if not button.Icon:SetAtlas(atlas) then
 		button.Icon:SetTexture(texture)
 	end
@@ -354,7 +409,12 @@ function UI.CreateSquareIconButton(parent, size, atlas, texture, tooltip)
 	end)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText(tooltip, HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+		GameTooltip:SetText(
+			tooltip,
+			HIGHLIGHT_FONT_COLOR.r,
+			HIGHLIGHT_FONT_COLOR.g,
+			HIGHLIGHT_FONT_COLOR.b
+		)
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", GameTooltip_Hide)
@@ -374,21 +434,14 @@ local function OnEvent(_, event, ...)
 	elseif event == "LFG_LIST_SEARCH_FAILED" then
 		state.searching, state.searchFailed = false, true
 	elseif event == "LFG_LIST_ACTIVE_ENTRY_UPDATE" and state.submitted then
-		-- The answer to a listing we posted, changed or removed.
 		state.submitted = false
 		if C_LFGList.HasActiveEntryInfo() then
-			-- Listed: show "your group", as retail does. The filter is set to what
-			-- was listed, so Find Players searches for who else is after the same
-			-- thing. That search cannot be sent from here: the game only allows
-			-- one from a click, and this is the server's answer arriving.
 			local createdNew = ...
 			local entry = C_LFGList.GetActiveEntryInfo()
 			state.categoryID = Model.GetActiveCategory() or state.categoryID
 			state.filter = {}
 			Model.SetMany(state.filter, entry.activityIDs, true)
 			if not createdNew then
-				-- For a brand new listing Blizzard's finder, still loaded behind
-				-- ours, plays this sound itself.
 				PlaySound(SOUNDKIT.PVP_ENTER_QUEUE)
 			end
 			UI.ShowPanel("requests")
@@ -406,16 +459,6 @@ local function OnEvent(_, event, ...)
 	end
 end
 
----------------------------------------------------------------------------
--- Where the window sits
----------------------------------------------------------------------------
--- To begin with it is docked: the game places it like one of its own panels.
--- Dragging it by the title bar sets it free; it then stays where it was dropped,
--- between sessions too, until "/lfgmodern reset" docks it again.
-
-local FRAME_NAME = "LFGModernFrame"
-local PANEL_INFO = { area = "left", pushable = 7, whileDead = 1 }
-
 local function SavedPosition()
 	return type(LFGModernDB) == "table" and LFGModernDB.position or nil
 end
@@ -424,7 +467,6 @@ function UI.IsFree()
 	return SavedPosition() ~= nil
 end
 
--- A docked panel closes on Escape by itself; a free one has to be on this list.
 local function SetEscapeCloses(closes)
 	for index = #UISpecialFrames, 1, -1 do
 		if UISpecialFrames[index] == FRAME_NAME then
@@ -436,8 +478,6 @@ local function SetEscapeCloses(closes)
 	end
 end
 
--- Puts the window where the saved setting says. Only while it is hidden, or
--- already free: the game must not be left managing a panel that has moved.
 local function ApplyPlacement(frame)
 	local position = SavedPosition()
 	frame:ClearAllPoints()
@@ -447,15 +487,11 @@ local function ApplyPlacement(frame)
 		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", position.x, position.y)
 	else
 		SetEscapeCloses(false)
-		-- Registering here is what makes the game treat this like one of its own
-		-- panels: it docks on the left, pushes other panels along, and closes on Escape.
 		UIPanelWindows[FRAME_NAME] = PANEL_INFO
 		frame:SetPoint("TOPLEFT", 16, -116)
 	end
 end
 
--- Switches between docked (position nil) and free, closing and reopening the
--- window around the change so the game's panel manager lets go of it cleanly.
 local function ChangePlacement(frame, position)
 	local wasShown = frame:IsShown()
 	UI.quiet = true
@@ -474,7 +510,6 @@ local function ChangePlacement(frame, position)
 end
 
 local function StartMove(frame)
-	-- Undocking closes a game panel, which addon code may not do in combat.
 	if not UI.IsFree() and InCombatLockdown() then
 		return
 	end
@@ -488,7 +523,6 @@ local function StopMove(frame)
 	end
 	frame.isMoving = false
 	frame:StopMovingOrSizing()
-	-- The position is kept in our own saved setting, not the game's layout cache.
 	frame:SetUserPlaced(false)
 
 	local position = { x = frame:GetLeft(), y = frame:GetTop() }
@@ -503,7 +537,6 @@ local function StopMove(frame)
 	end
 end
 
--- Docks the window again. False when that has to wait until combat is over.
 function UI.ResetPosition()
 	if not UI.IsFree() then
 		return true
@@ -531,19 +564,20 @@ function UI.Build()
 	frame:EnableMouse(true)
 	frame:Hide()
 
-	frame:SetPortraitAtlasRaw("groupfinder-eye-frame")
 	UI.eye = CreateEye(frame)
 	frame.TitleContainer.TitleText:SetText(L("LFG_TITLE", "Looking For Group"))
 
-	-- Docked like a game panel, or wherever it was last dragged to.
 	ApplyPlacement(frame)
 	frame:SetMovable(true)
 	frame:SetClampedToScreen(true)
-	-- Dragged by its title bar, like the game's own movable windows.
 	frame.TitleContainer:EnableMouse(true)
 	frame.TitleContainer:RegisterForDrag("LeftButton")
-	frame.TitleContainer:SetScript("OnDragStart", function() StartMove(frame) end)
-	frame.TitleContainer:SetScript("OnDragStop", function() StopMove(frame) end)
+	frame.TitleContainer:SetScript("OnDragStart", function()
+		StartMove(frame)
+	end)
+	frame.TitleContainer:SetScript("OnDragStop", function()
+		StopMove(frame)
+	end)
 
 	UI.BuildCategory()
 	UI.BuildSearch()
@@ -557,12 +591,10 @@ function UI.Build()
 	end
 	UI.UpdateTabs()
 
-	-- UI.quiet: the window is being closed and reopened by us, not by the player.
 	frame:SetScript("OnShow", function()
 		if not UI.quiet then
 			PlaySound(SOUNDKIT.IG_CHARACTER_INFO_OPEN)
 		end
-		-- With a listing up, the window's home is "your group", not the categories.
 		if UI.current == "category" and C_LFGList.HasActiveEntryInfo() then
 			UI.current = "requests"
 		end
@@ -570,7 +602,6 @@ function UI.Build()
 		UI.ShowPanel(UI.current)
 	end)
 	frame:SetScript("OnHide", function()
-		-- Closed in the middle of a drag (Escape): drop it where it is.
 		StopMove(frame)
 		if not UI.quiet then
 			PlaySound(SOUNDKIT.IG_CHARACTER_INFO_CLOSE)

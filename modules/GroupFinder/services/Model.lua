@@ -1,16 +1,8 @@
--- The part of the addon with no frames in it: what the group finder offers, what is
--- ticked, whether a listing may be posted, and what is sent to the server.
---
--- It mirrors the rules in Blizzard_GroupFinder_VanillaStyle (Forever's own finder)
--- so a listing made here behaves exactly like one made in the stock window. Kept
--- free of frames so ci/tests/model_test.lua can run it without the game.
-
 local _, ns = ...
 
 local Model = {}
 ns.Model = Model
 
--- Same artwork retail's Premade Groups uses for each category.
 local CATEGORY_ATLAS = {
 	[2] = "groupfinder-button-dungeons",
 	[114] = "groupfinder-button-raids-warlords",
@@ -20,8 +12,25 @@ local CATEGORY_ATLAS = {
 }
 local CATEGORY_ATLAS_DEFAULT = "groupfinder-button-questing"
 
+local LEVEL_FILTER_CVAR = "disableSuggestedLevelActivityFilter"
+local ROLE_ROOM = { TANK = 1, HEALER = 1, DAMAGER = 3 }
+local ROLE_RANK = { TANK = 1, HEALER = 2, DAMAGER = 3 }
+local MAX_MEMBERS_LISTED = 40
+local CLASS_ROLES = {
+	WARRIOR = { tank = true, dps = true },
+	PALADIN = { tank = true, healer = true, dps = true },
+	DRUID = { tank = true, healer = true, dps = true },
+	PRIEST = { healer = true, dps = true },
+	SHAMAN = { healer = true, dps = true },
+	HUNTER = { dps = true },
+	ROGUE = { dps = true },
+	MAGE = { dps = true },
+	WARLOCK = { dps = true },
+}
+
 local function CanEdit()
-	return not IsInGroup(LE_PARTY_CATEGORY_HOME) or UnitIsGroupLeader("player", LE_PARTY_CATEGORY_HOME)
+	return not IsInGroup(LE_PARTY_CATEGORY_HOME)
+		or UnitIsGroupLeader("player", LE_PARTY_CATEGORY_HOME)
 end
 Model.CanEdit = CanEdit
 
@@ -29,14 +38,6 @@ local function ActivityName(info)
 	return info.shortName ~= "" and info.shortName or info.fullName
 end
 Model.ActivityName = ActivityName
-
----------------------------------------------------------------------------
--- What is on offer
----------------------------------------------------------------------------
-
--- The game's own setting, shared with the stock finder: when on, activities are
--- offered whatever level they suggest.
-local LEVEL_FILTER_CVAR = "disableSuggestedLevelActivityFilter"
 
 function Model.IgnoresSuggestedLevel()
 	return C_CVar.GetCVarBool(LEVEL_FILTER_CVAR) and true or false
@@ -46,9 +47,6 @@ function Model.SetIgnoreSuggestedLevel(ignore)
 	C_CVar.SetCVar(LEVEL_FILTER_CVAR, ignore and "1" or "0")
 end
 
--- Activities in a category (optionally one activity group; 0 is "no group") that
--- suit the player's level. An activity the player is already listed for is always
--- kept, so an existing listing can be edited.
 function Model.GetFilteredActivities(categoryID, groupID)
 	local activities = C_LFGList.GetAvailableActivities(categoryID, groupID)
 	if Model.IgnoresSuggestedLevel() then
@@ -76,7 +74,6 @@ function Model.GetFilteredActivities(categoryID, groupID)
 	return out
 end
 
--- Categories that have something to offer, in the server's order.
 function Model.GetCategories()
 	local out = {}
 	for _, categoryID in ipairs(C_LFGList.GetAvailableCategories()) do
@@ -106,6 +103,64 @@ local function ActivityRow(activityID, indent)
 	}
 end
 
+function Model.LevelRange(activityIDs)
+	local low, high
+	for _, activityID in ipairs(activityIDs) do
+		local info = C_LFGList.GetActivityInfoTable(activityID)
+		local min = info and info.minLevelSuggestion or 0
+		local max = info and info.maxLevelSuggestion or 0
+		low = math.min(low or min, min)
+		high = (high == 0 or max == 0) and 0 or math.max(high or max, max)
+	end
+	return low or 0, high or 0
+end
+
+function Model.AutoAcceptLevels(activityIDs, typedMin, typedMax)
+	local min, max = Model.LevelRange(activityIDs)
+	return typedMin or min, typedMax or max
+end
+
+-- What a listing is for, by the size the game gives each activity: "raid"
+-- when every one takes more than five, "party" when every one takes exactly
+-- five, nil for a mix or where the game gives no size. The size is the
+-- game's word, so a dungeon it allows ten in is a raid here.
+local PARTY_SIZE = 5
+
+function Model.ListingSize(activityIDs)
+	local kind, largest = nil, 0
+	for index, activityID in ipairs(activityIDs or {}) do
+		local info = C_LFGList.GetActivityInfoTable(activityID)
+		local size = info and info.maxNumPlayers or 0
+		local this = (size > PARTY_SIZE and "raid") or (size == PARTY_SIZE and "party") or "mixed"
+		kind = (index == 1 or kind == this) and this or "mixed"
+		largest = math.max(largest, size)
+	end
+	if kind == "mixed" then
+		kind = nil
+	end
+	return kind, largest
+end
+
+function Model.LevelRangeText(min, max)
+	if type(min) ~= "number" or type(max) ~= "number" or (min == 0 and max == 0) then
+		return nil
+	end
+	if max == 0 then
+		return ("%d+"):format(min)
+	end
+	return ("%d-%d"):format(math.max(min, 1), max)
+end
+
+function Model.LevelInRange(level, min, max)
+	if min == 0 and max == 0 then
+		return true
+	end
+	if type(level) ~= "number" then
+		return false
+	end
+	return (min == 0 or level >= min) and (max == 0 or level <= max)
+end
+
 local function ActivityBefore(a, b)
 	if a.orderIndex ~= b.orderIndex then
 		return a.orderIndex > b.orderIndex
@@ -127,11 +182,6 @@ local function GroupBefore(a, b)
 	return strcmputf8i(a.name, b.name) < 0
 end
 
--- The activity list for a category as flat rows, ready for a scrolling list:
--- ungrouped activities, then each activity group's header followed by its
--- activities. `collapsed` maps activityGroupID -> true/false for groups the player
--- has opened or closed; a group they have not touched starts closed when nothing
--- in it suits their level and there is more than one group.
 function Model.GetActivityRows(categoryID, collapsed)
 	local rows = {}
 
@@ -195,10 +245,6 @@ function Model.GetActivityRows(categoryID, collapsed)
 	return rows
 end
 
----------------------------------------------------------------------------
--- What is ticked. A selection is a plain table of activityID -> true.
----------------------------------------------------------------------------
-
 function Model.SelectedList(selected)
 	local out = {}
 	for activityID, on in pairs(selected) do
@@ -216,7 +262,6 @@ function Model.SetMany(selected, activityIDs, on)
 	end
 end
 
--- "all", "some" or "none" of the given activities are ticked.
 function Model.GroupState(activityIDs, selected)
 	local ticked = 0
 	for _, activityID in ipairs(activityIDs) do
@@ -230,14 +275,14 @@ function Model.GroupState(activityIDs, selected)
 	return ticked == #activityIDs and "all" or "some"
 end
 
--- The category of the player's current listing, if they have one.
 function Model.GetActiveCategory()
 	local entry = C_LFGList.GetActiveEntryInfo()
-	local info = entry and entry.activityIDs[1] and C_LFGList.GetActivityInfoTable(entry.activityIDs[1])
+	local info = entry
+		and entry.activityIDs[1]
+		and C_LFGList.GetActivityInfoTable(entry.activityIDs[1])
 	return info and info.categoryID or nil
 end
 
--- What should be ticked when the create view opens for a category.
 function Model.InitialSelection(categoryID)
 	local selected = {}
 	local entry = C_LFGList.GetActiveEntryInfo()
@@ -253,12 +298,6 @@ function Model.InitialSelection(categoryID)
 	return selected
 end
 
----------------------------------------------------------------------------
--- Listing
----------------------------------------------------------------------------
-
--- Whether the selection may be posted. Returns ok, and when it may not and the
--- player deserves to know why, the text to show them.
 function Model.CanList(selected, comment, commentRequired)
 	local hasEntry = C_LFGList.HasActiveEntryInfo()
 	if not CanEdit() then
@@ -270,8 +309,6 @@ function Model.CanList(selected, comment, commentRequired)
 		return false, LFG_LIST_TOO_MANY_ACTIVITIES_SELECTED
 	end
 	if #activityIDs == 0 then
-		-- With a listing up, posting nothing takes it down. Without one there is
-		-- nothing to post.
 		return hasEntry
 	end
 	if commentRequired and (comment == nil or comment == "") then
@@ -299,11 +336,12 @@ function Model.CanList(selected, comment, commentRequired)
 	return true
 end
 
--- Posts, updates or removes the listing to match the selection. Returns "create",
--- "update" or "remove", or nil when there was nothing to do. Must be called from a
--- click: the server calls need a hardware event. The comment is not passed here;
--- the client reads it from Blizzard's own comment box.
+local RELIST_CONFIRM_WINDOW = 10
+local lastListing
+local relistDeadline
+
 function Model.Submit(selected, newPlayerFriendly, questID, playstyle)
+	relistDeadline = nil
 	local activityIDs = Model.SelectedList(selected)
 	local hasEntry = C_LFGList.HasActiveEntryInfo()
 
@@ -315,21 +353,17 @@ function Model.Submit(selected, newPlayerFriendly, questID, playstyle)
 		return nil
 	end
 
-	-- The server silently drops a listing that carries a quest it has no quest
-	-- groups for (nothing is listed and no failure is reported), so the quest
-	-- goes along only when the game says it may. Otherwise the listing is an
-	-- ordinary one for the zone.
-	local canCarryQuest = questID ~= nil and C_LFGList.CanCreateQuestGroup ~= nil
+	local canCarryQuest = questID ~= nil
+		and C_LFGList.CanCreateQuestGroup ~= nil
 		and C_LFGList.CanCreateQuestGroup(questID) == true
 
 	local data = {
 		activityIDs = activityIDs,
 		newPlayerFriendly = newPlayerFriendly and true or false,
 		questID = canCarryQuest and questID or nil,
-		-- Left out entirely when none is chosen, so a listing made here is then
-		-- identical to one made in the stock window, which never sends one.
 		generalPlaystyle = Model.CleanPlaystyle(playstyle),
 	}
+	lastListing = data
 	if hasEntry then
 		C_LFGList.UpdateListing(data)
 		return "update"
@@ -338,12 +372,46 @@ function Model.Submit(selected, newPlayerFriendly, questID, playstyle)
 	return "create"
 end
 
----------------------------------------------------------------------------
--- Playstyle: retail's four-way "what kind of group is this" setting
----------------------------------------------------------------------------
+local function MatchesLastListing(activityIDs)
+	if not lastListing or type(activityIDs) ~= "table" then
+		return false
+	end
+	if #activityIDs ~= #lastListing.activityIDs then
+		return false
+	end
+	local sent = {}
+	for _, activityID in ipairs(lastListing.activityIDs) do
+		sent[activityID] = true
+	end
+	for _, activityID in ipairs(activityIDs) do
+		if not sent[activityID] then
+			return false
+		end
+	end
+	return true
+end
 
--- The values of Enum.LFGEntryGeneralPlaystyle, in menu order, with the client's
--- string for each and a fallback for a client that has none.
+function Model.CanRelist(activityIDs)
+	return MatchesLastListing(activityIDs)
+		and not C_LFGList.HasActiveEntryInfo()
+		and Model.CanEdit()
+end
+
+function Model.Relist(activityIDs)
+	if not Model.CanRelist(activityIDs) then
+		return false
+	end
+	relistDeadline = GetTime() + RELIST_CONFIRM_WINDOW
+	C_LFGList.CreateListing(lastListing)
+	return true
+end
+
+function Model.ConfirmRelist(activityIDs)
+	local deadline = relistDeadline
+	relistDeadline = nil
+	return deadline ~= nil and GetTime() < deadline and MatchesLastListing(activityIDs)
+end
+
 Model.PLAYSTYLES = {
 	{ value = 1, key = "GROUP_FINDER_GENERAL_PLAYSTYLE1", fallback = "Learning" },
 	{ value = 2, key = "GROUP_FINDER_GENERAL_PLAYSTYLE2", fallback = "Fun (Relaxed)" },
@@ -351,7 +419,6 @@ Model.PLAYSTYLES = {
 	{ value = 4, key = "GROUP_FINDER_GENERAL_PLAYSTYLE4", fallback = "Expert" },
 }
 
--- A real playstyle value, or nil for "none" (which the server sends as 0).
 function Model.CleanPlaystyle(playstyle)
 	for _, entry in ipairs(Model.PLAYSTYLES) do
 		if entry.value == playstyle then
@@ -361,7 +428,6 @@ function Model.CleanPlaystyle(playstyle)
 	return nil
 end
 
--- The text for a playstyle, or nil when there is none.
 function Model.PlaystyleName(playstyle)
 	for _, entry in ipairs(Model.PLAYSTYLES) do
 		if entry.value == playstyle then
@@ -372,10 +438,6 @@ function Model.PlaystyleName(playstyle)
 	return nil
 end
 
--- Narrows search results to the ticked playstyles. `wanted` maps playstyle value
--- -> true; nothing ticked means no filtering. As on retail, a listing with no
--- playstyle at all always stays -- on Forever that is every listing made from the
--- stock window, and every lone player.
 function Model.FilterByPlaystyle(resultIDs, wanted)
 	if next(wanted) == nil then
 		return resultIDs
@@ -391,18 +453,26 @@ function Model.FilterByPlaystyle(resultIDs, wanted)
 	return out
 end
 
--- Roles, in the order the game lists them, with the key each goes by in a lone
--- player's listing.
 Model.ROLES = {
 	{ role = "TANK", key = "tank" },
 	{ role = "HEALER", key = "healer" },
 	{ role = "DAMAGER", key = "dps" },
 }
 
--- How many more of a role a group has room for. The server says so outright;
--- if it ever does not, fall back to a five-player group's one tank, one healer
--- and three damage.
-local ROLE_ROOM = { TANK = 1, HEALER = 1, DAMAGER = 3 }
+function Model.PlayableRoles(classFilename, roles)
+	if type(roles) ~= "table" then
+		return nil
+	end
+	local can = classFilename and CLASS_ROLES[classFilename]
+	local out = {}
+	for _, entry in ipairs(Model.ROLES) do
+		if roles[entry.key] and (not can or can[entry.key]) then
+			out[entry.key] = true
+		end
+	end
+	return out
+end
+
 local function RoleSpotsLeft(counts, role)
 	local remaining = counts[role .. "_REMAINING"]
 	if type(remaining) == "number" then
@@ -411,23 +481,20 @@ local function RoleSpotsLeft(counts, role)
 	return ROLE_ROOM[role] - (counts[role] or 0)
 end
 
--- Narrows search results by role. `wanted` maps role ("TANK", ...) -> true.
---   A lone player stays if they can fill one of the ticked roles.
---   A group stays if it still has room for one of them.
--- `playersOnly` drops every group, for a leader who is only recruiting. With no
--- role ticked and playersOnly off, nothing is filtered.
-function Model.FilterByRole(resultIDs, wanted, playersOnly)
+function Model.FilterByRole(resultIDs, wanted, playersOnly, groupsOnly)
 	local anyRole = next(wanted) ~= nil
-	if not anyRole and not playersOnly then
+	if not anyRole and not playersOnly and not groupsOnly then
 		return resultIDs
 	end
 	local out = {}
 	for _, resultID in ipairs(resultIDs) do
 		local info = C_LFGList.GetSearchResultInfo(resultID)
 		local keep = false
-		if info and info.numMembers == 1 then
+		if info and info.numMembers == 1 and groupsOnly then
+			keep = false
+		elseif info and info.numMembers == 1 then
 			local member = C_LFGList.GetSearchResultPlayerInfo(resultID, 1)
-			local roles = member and member.lfgRoles
+			local roles = member and Model.PlayableRoles(member.classFilename, member.lfgRoles)
 			keep = not anyRole
 			for _, entry in ipairs(Model.ROLES) do
 				if wanted[entry.role] and roles and roles[entry.key] then
@@ -436,6 +503,7 @@ function Model.FilterByRole(resultIDs, wanted, playersOnly)
 			end
 		elseif info and not playersOnly then
 			local counts = C_LFGList.GetSearchResultMemberCounts(resultID)
+			keep = not anyRole
 			for _, entry in ipairs(Model.ROLES) do
 				if wanted[entry.role] and counts and RoleSpotsLeft(counts, entry.role) > 0 then
 					keep = true
@@ -449,12 +517,6 @@ function Model.FilterByRole(resultIDs, wanted, playersOnly)
 	return out
 end
 
--- Narrows search results to the ones in `zone`, the zone the player is in:
--- where a group's leader, or a lone player, is standing. Meeting stones do not
--- summon on Forever, so this is "who could I be standing next to soon". Both
--- names come from the game in the player's own language, so they are compared
--- as they are. A result with no known location is not nearby. The player's own
--- listing always stays. With no zone, nothing is narrowed.
 function Model.FilterByArea(resultIDs, zone)
 	if type(zone) ~= "string" or zone == "" then
 		return resultIDs
@@ -465,8 +527,10 @@ function Model.FilterByArea(resultIDs, zone)
 		local info = C_LFGList.GetSearchResultInfo(resultID)
 		if info then
 			local leader = C_LFGList.GetSearchResultLeaderInfo(resultID)
-			local member = info.numMembers == 1 and C_LFGList.GetSearchResultPlayerInfo(resultID, 1) or nil
-			local area = Model.CleanArea((leader and leader.areaName) or (member and member.areaName))
+			local member = info.numMembers == 1 and C_LFGList.GetSearchResultPlayerInfo(resultID, 1)
+				or nil
+			local area =
+				Model.CleanArea((leader and leader.areaName) or (member and member.areaName))
 			if info.hasSelf or (area and area:lower() == wanted) then
 				out[#out + 1] = resultID
 			end
@@ -475,15 +539,11 @@ function Model.FilterByArea(resultIDs, zone)
 	return out
 end
 
--- The playstyle of the player's current listing, if it has one.
 function Model.GetActivePlaystyle()
 	local entry = C_LFGList.GetActiveEntryInfo()
 	return entry and Model.CleanPlaystyle(entry.generalPlaystyle) or nil
 end
 
--- What the player's own listing says, for the "your group" screen: a title (the
--- quest, the one activity, or how many activities), the note and the playstyle.
--- Nil when nothing is listed.
 function Model.DescribeActiveEntry()
 	local entry = C_LFGList.GetActiveEntryInfo()
 	if not entry then
@@ -508,8 +568,6 @@ function Model.DescribeActiveEntry()
 	}
 end
 
--- How many of each role the player's own group has, and how many players in all.
--- Alone, that is just the player.
 function Model.MyGroupCounts()
 	local counts = { TANK = 0, HEALER = 0, DAMAGER = 0, total = 0 }
 	local function Count(unit)
@@ -535,9 +593,6 @@ function Model.MyGroupCounts()
 	return counts
 end
 
--- The player's own party, one entry each ({ classFilename, role }), tanks first,
--- then healers, damage and anyone with no role: what a search result's member
--- list looks like, for drawing your group the same way. Empty in a raid.
 function Model.MyGroupMembers()
 	local members = {}
 	if IsInRaid() then
@@ -556,13 +611,12 @@ function Model.MyGroupMembers()
 			}
 		end
 	end
-	table.sort(members, function(a, b) return a.rank < b.rank end)
+	table.sort(members, function(a, b)
+		return a.rank < b.rank
+	end)
 	return members
 end
 
--- Someone listed on their own, in the same shape: one entry for each role they
--- are listed as able to fill (`roles` has tank, healer and dps flags), all in
--- their class, or a single entry with no role if they ticked none.
 function Model.SoloMembers(classFilename, roles)
 	local members = {}
 	for _, entry in ipairs(Model.ROLES) do
@@ -576,16 +630,11 @@ function Model.SoloMembers(classFilename, roles)
 	return members
 end
 
--- The player themselves, listed on their own.
 function Model.MySoloMembers()
 	local _, classFilename = UnitClass("player")
 	return Model.SoloMembers(classFilename, C_LFGListRoles.GetRoles())
 end
 
--- The role to take up on joining or forming a group: the one role the player
--- ticked when listing on their own, if they are now in a group with no role
--- set. Nil when they have a role already, or ticked none or several (then
--- there is no telling which they mean to play).
 function Model.RoleToAssume()
 	if not IsInGroup() or UnitGroupRolesAssigned("player") ~= "NONE" then
 		return nil
@@ -603,12 +652,6 @@ function Model.RoleToAssume()
 	return only
 end
 
----------------------------------------------------------------------------
--- Searching
----------------------------------------------------------------------------
-
--- Searches a category. `filter` is a selection; empty means everything in the
--- category. Returns whether a search was sent. Needs a hardware event.
 function Model.Search(categoryID, filter)
 	if not categoryID then
 		return false
@@ -618,12 +661,20 @@ function Model.Search(categoryID, filter)
 		activityIDs = Model.GetFilteredActivities(categoryID)
 	end
 
-	local filters, preferredFilters, languageFilter, crossFaction, advancedFilter = 0, 0, nil, false, nil
-	C_LFGList.Search(categoryID, filters, preferredFilters, languageFilter, crossFaction, advancedFilter, activityIDs)
+	local filters, preferredFilters, languageFilter, crossFaction, advancedFilter =
+		0, 0, nil, false, nil
+	C_LFGList.Search(
+		categoryID,
+		filters,
+		preferredFilters,
+		languageFilter,
+		crossFaction,
+		advancedFilter,
+		activityIDs
+	)
 	return true
 end
 
--- Everything a result row needs to draw itself, or nil if the result has gone.
 function Model.DescribeResult(resultID)
 	local info = C_LFGList.GetSearchResultInfo(resultID)
 	if not info then
@@ -654,18 +705,19 @@ function Model.DescribeResult(resultID)
 		activityText = activityText,
 		comment = info.comment or "",
 		playstyle = Model.PlaystyleName(info.generalPlaystyle),
-		-- The quest this group was listed for, when it was listed from a quest.
 		questID = type(info.questID) == "number" and info.questID > 0 and info.questID or nil,
-		classFilename = (leader and leader.classFilename) or (member and member.classFilename) or nil,
+		classFilename = (leader and leader.classFilename)
+			or (member and member.classFilename)
+			or nil,
 		level = member and member.level or nil,
-		soloRoles = member and member.lfgRoles or nil,
-		-- Where the leader (or the lone player) is standing. Meeting stones do
-		-- not summon on Forever, so how far away someone is matters.
+		soloRoles = member and Model.PlayableRoles(
+			(leader and leader.classFilename) or member.classFilename,
+			member.lfgRoles
+		) or nil,
 		area = Model.CleanArea((leader and leader.areaName) or (member and member.areaName)),
 	}
 end
 
--- The server sends an empty string for "unknown"; treat that as no location.
 function Model.CleanArea(areaName)
 	if type(areaName) == "string" and areaName ~= "" then
 		return areaName
@@ -673,12 +725,6 @@ function Model.CleanArea(areaName)
 	return nil
 end
 
-local ROLE_RANK = { TANK = 1, HEALER = 2, DAMAGER = 3 }
-local MAX_MEMBERS_LISTED = 40
-
--- Everyone in a result, tanks first, then healers, then damage, with the leader
--- ahead of others in the same role. Each entry has name, level, classFilename,
--- role, area and isLeader.
 function Model.GetResultMembers(resultID)
 	local info = C_LFGList.GetSearchResultInfo(resultID)
 	if not info then
@@ -714,9 +760,6 @@ function Model.GetResultMembers(resultID)
 	return members
 end
 
--- What the main button does for a result: "invite" for a lone player the local
--- player is allowed to invite, otherwise nil (a group can only be whispered --
--- Forever has no sign-up).
 function Model.ResultAction(result)
 	if not result or not result.isSolo or result.isDelisted or result.hasSelf then
 		return nil

@@ -1,7 +1,3 @@
--- Second screen: search results, laid out like retail's Premade Groups search.
--- Forever has no sign-up, so where retail has "Sign Up" this has what Forever's
--- own finder offers: whisper the leader, or invite a player who is looking.
-
 local _, ns = ...
 
 local UI = ns.UI
@@ -9,12 +5,107 @@ local L = ns.L
 local Model = ns.Model
 
 local Quest = ns.Quest
+local Applications = ns.Applications
+local Comm = ns.Comm
+local Options = ns.Options
+local NameKey = ns.PlayerName.Key
+
+local ANSWER_WAIT = 3.1
+local SIGN_UP_LASTS = 300.5
+
+local STATUS_TEXT = {
+	applied = { key = "LFGMODERN_APPLIED", text = "Applied", color = NORMAL_FONT_COLOR },
+	invited = { key = "LFG_LIST_APP_INVITED", text = "Invited", color = GREEN_FONT_COLOR },
+	declined = { key = "LFG_LIST_APP_DECLINED", text = "Declined", color = RED_FONT_COLOR },
+}
 
 local ROW_HEIGHT = 54
 local DATA_DISPLAY_WIDTH = 200
--- Between the activity and the zone on a row's second line.
 local AREA_GAP = 8
 local DELISTED = { r = 0.3, g = 0.3, b = 0.3 }
+local ICON_SIZE, ICON_STEP = 20, 22
+local MAX_ICON_SLOTS = 5
+local ROLE_ATLAS = {
+	TANK = "groupfinder-icon-role-micro-tank",
+	HEALER = "groupfinder-icon-role-micro-heal",
+	DAMAGER = "groupfinder-icon-role-micro-dps",
+}
+local CIRCLE_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+local COUNT_STEP = 38
+local COUNTS_WIDTH = 3 * COUNT_STEP
+local ROLE_COUNTS = {
+	{ role = "TANK", r = 0.22, g = 0.38, b = 0.68 },
+	{ role = "HEALER", r = 0.20, g = 0.55, b = 0.30 },
+	{ role = "DAMAGER", r = 0.65, g = 0.20, b = 0.20 },
+}
+local NOTHING_COLLAPSED = setmetatable({}, {
+	__index = function()
+		return false
+	end,
+})
+
+local function CanSignUpTo(result)
+	return result ~= nil and not result.hasSelf and not result.isDelisted and not IsInGroup()
+end
+
+function UI.ApplicationsChanged()
+	local panel = UI.panels and UI.panels.search
+	if panel and panel:IsVisible() then
+		panel:UpdateRows()
+		panel:UpdateButtons()
+	end
+end
+
+local ASK_EVERY, ASK_AT_MOST, ASK_AGAIN_AFTER = 1, 20, 300
+local askQueue, autoAskedAt, askTimerRunning = {}, {}, false
+
+local function AskSome()
+	askTimerRunning = false
+	local panel = UI.panels and UI.panels.search
+	if not panel or not panel:IsVisible() or IsInGroup() then
+		askQueue = {}
+		return
+	end
+	local name = table.remove(askQueue, 1)
+	if name then
+		local now = GetTime()
+		if Applications.Ask(name, now) then
+			autoAskedAt[NameKey(name)] = now
+		end
+	end
+	if #askQueue > 0 then
+		askTimerRunning = true
+		C_Timer.After(ASK_EVERY, AskSome)
+	end
+end
+
+local function AskLeaders(resultIDs)
+	askQueue = {}
+	if IsInGroup() then
+		return
+	end
+	local now = GetTime()
+	local queued = {}
+	for index = 1, math.min(#resultIDs, ASK_AT_MOST) do
+		local result = Model.DescribeResult(resultIDs[index])
+		local name = CanSignUpTo(result) and result.leaderName
+		local key = NameKey(name)
+		if key then
+			local askedAt = autoAskedAt[key]
+			if
+				not queued[key]
+				and (not askedAt or now - askedAt >= ASK_AGAIN_AFTER)
+				and Applications.Presence(name, now) == nil
+			then
+				queued[key] = true
+				askQueue[#askQueue + 1] = name
+			end
+		end
+	end
+	if #askQueue > 0 and not askTimerRunning then
+		AskSome()
+	end
+end
 
 local function SendTell(name)
 	if name and name ~= "" then
@@ -22,8 +113,6 @@ local function SendTell(name)
 	end
 end
 
--- The right-click menu on a result: the same entries as the stock finder's.
--- Reporting goes through Blizzard's own report window.
 local function ShowResultMenu(row)
 	local result = Model.DescribeResult(row.resultID)
 	if not result or not MenuUtil then
@@ -53,25 +142,15 @@ local function ShowResultMenu(row)
 			end)
 		end
 		if LFGBrowseUtil_ReportAdvertisement then
-			root:CreateButton(L("REPORT_GROUP_FINDER_ADVERTISEMENT", "Report Advertisement"), function()
-				LFGBrowseUtil_ReportAdvertisement(resultID, leaderName)
-			end)
+			root:CreateButton(
+				L("REPORT_GROUP_FINDER_ADVERTISEMENT", "Report Advertisement"),
+				function()
+					LFGBrowseUtil_ReportAdvertisement(resultID, leaderName)
+				end
+			)
 		end
 	end)
 end
-
----------------------------------------------------------------------------
--- Class-coloured role icons, as on retail's result rows
----------------------------------------------------------------------------
-
-local ICON_SIZE, ICON_STEP = 20, 22
-local MAX_ICON_SLOTS = 5 -- a dungeon group; anything bigger shows role counts
-local ROLE_ATLAS = {
-	TANK = "groupfinder-icon-role-micro-tank",
-	HEALER = "groupfinder-icon-role-micro-heal",
-	DAMAGER = "groupfinder-icon-role-micro-dps",
-}
-local CIRCLE_TEXTURE = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 
 local atlasKnown = {}
 local function AtlasExists(atlas)
@@ -95,9 +174,6 @@ local function CreateRoleIcon(holder, index)
 	return icon
 end
 
--- A filled slot: a disc in the member's class colour with their role on it.
--- Retail has ready-made coloured discs; where this client lacks one, a plain disc
--- is tinted with the class colour instead.
 local function ShowMember(icon, member, faded)
 	local circle = icon.ClassCircle
 	local classAtlas = "groupfinder-icon-class-color-" .. (member.classFilename or ""):lower()
@@ -139,17 +215,6 @@ local function ShowEmptySlot(icon)
 	end
 end
 
--- A group too big to draw member by member (a raid, a ten-player dungeon) shows
--- how many of each role it has: a number beside a disc in the role's colour, at
--- the same scale as the class discs so every row reads alike.
-local COUNT_STEP = 38
-local COUNTS_WIDTH = 3 * COUNT_STEP
-local ROLE_COUNTS = {
-	{ role = "TANK", r = 0.22, g = 0.38, b = 0.68 },
-	{ role = "HEALER", r = 0.20, g = 0.55, b = 0.30 },
-	{ role = "DAMAGER", r = 0.65, g = 0.20, b = 0.20 },
-}
-
 local function ShowRoleCounts(holder, counts, faded)
 	holder.Slots = holder.Slots or {}
 	holder:SetSize(COUNTS_WIDTH, ICON_SIZE)
@@ -177,16 +242,17 @@ local function ShowRoleCounts(holder, counts, faded)
 			slot.Count:SetTextColor(DELISTED.r, DELISTED.g, DELISTED.b)
 		else
 			slot.Disc:SetVertexColor(entry.r, entry.g, entry.b)
-			slot.Count:SetTextColor(HIGHLIGHT_FONT_COLOR.r, HIGHLIGHT_FONT_COLOR.g, HIGHLIGHT_FONT_COLOR.b)
+			slot.Count:SetTextColor(
+				HIGHLIGHT_FONT_COLOR.r,
+				HIGHLIGHT_FONT_COLOR.g,
+				HIGHLIGHT_FONT_COLOR.b
+			)
 		end
 		slot.RoleIcon:SetDesaturated(faded)
 		slot.RoleIcon:SetAlpha(faded and 0.5 or 1)
 	end
 end
 
--- Draws `members` ({ classFilename, role } each) into a holder frame as a strip
--- of `slots` discs, empty ones for the places not yet filled. Also used for the
--- player's own party on the "your group" screen.
 function UI.ShowClassRoles(holder, members, slots, faded)
 	holder.Icons = holder.Icons or {}
 	holder:SetSize(slots * ICON_STEP, ICON_SIZE)
@@ -212,10 +278,6 @@ local function UpdateClassRoles(row, slots, faded)
 	UI.ShowClassRoles(row.ClassRoles, Model.GetResultMembers(row.resultID), slots, faded)
 end
 
----------------------------------------------------------------------------
--- Tooltip: who is in the group and where each of them is
----------------------------------------------------------------------------
-
 local function ColorText(color, text)
 	local function byte(value)
 		return math.floor(value * 255 + 0.5)
@@ -226,10 +288,16 @@ end
 local function RoleMarkup(member, isSolo)
 	local roles = {}
 	if isSolo and member.lfgRoles then
-		-- Someone looking on their own lists every role they are willing to play.
-		if member.lfgRoles.tank then roles[#roles + 1] = "TANK" end
-		if member.lfgRoles.healer then roles[#roles + 1] = "HEALER" end
-		if member.lfgRoles.dps then roles[#roles + 1] = "DAMAGER" end
+		local playable = Model.PlayableRoles(member.classFilename, member.lfgRoles)
+		if playable.tank then
+			roles[#roles + 1] = "TANK"
+		end
+		if playable.healer then
+			roles[#roles + 1] = "HEALER"
+		end
+		if playable.dps then
+			roles[#roles + 1] = "DAMAGER"
+		end
 	else
 		roles[1] = member.role
 	end
@@ -253,23 +321,47 @@ local function ShowResultTooltip(row)
 	tip:SetText(result.activityText, NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b)
 
 	if result.isDelisted then
-		tip:AddLine(L("LFG_LIST_ENTRY_DELISTED", "Delisted"), RED_FONT_COLOR.r, RED_FONT_COLOR.g, RED_FONT_COLOR.b)
+		tip:AddLine(
+			L("LFG_LIST_ENTRY_DELISTED", "Delisted"),
+			RED_FONT_COLOR.r,
+			RED_FONT_COLOR.g,
+			RED_FONT_COLOR.b
+		)
 	elseif result.newPlayerFriendly then
-		tip:AddLine(L("LFG_LIST_NEW_PLAYER_FRIENDLY_HEADER", "New Players Welcome"), GREEN_FONT_COLOR.r, GREEN_FONT_COLOR.g, GREEN_FONT_COLOR.b)
+		tip:AddLine(
+			L("LFG_LIST_NEW_PLAYER_FRIENDLY_HEADER", "New Players Welcome"),
+			GREEN_FONT_COLOR.r,
+			GREEN_FONT_COLOR.g,
+			GREEN_FONT_COLOR.b
+		)
 	end
 
 	if result.playstyle then
 		tip:AddLine(result.playstyle, GREEN_FONT_COLOR.r, GREEN_FONT_COLOR.g, GREEN_FONT_COLOR.b)
 	end
 
-	-- Leader first, then the rest in role order. Name and level on the left,
-	-- where they are on the right.
+	local rangeText = not result.isDelisted
+		and not result.hasSelf
+		and Model.LevelRangeText(Applications.Range(result.leaderName, GetTime()))
+	if rangeText then
+		tip:AddLine(
+			L("LFGMODERN_AUTO_ACCEPT_RANGE", "Auto Accept: levels %s"):format(rangeText),
+			HIGHLIGHT_FONT_COLOR.r,
+			HIGHLIGHT_FONT_COLOR.g,
+			HIGHLIGHT_FONT_COLOR.b
+		)
+	end
+
 	local members = Model.GetResultMembers(row.resultID)
 	local function AddMember(member)
 		local color = RAID_CLASS_COLORS[member.classFilename] or NORMAL_FONT_COLOR
 		local left = RoleMarkup(member, result.isSolo) .. ColorText(color, member.name or "")
 		if member.level then
-			left = left .. ColorText(GRAY_FONT_COLOR, ("  %s %d"):format(L("LEVEL_ABBR", "Lvl"), member.level))
+			left = left
+				.. ColorText(
+					GRAY_FONT_COLOR,
+					("  %s %d"):format(L("LEVEL_ABBR", "Lvl"), member.level)
+				)
 		end
 		tip:AddDoubleLine(left, member.area or "", 1, 1, 1, 1, 1, 1)
 	end
@@ -290,8 +382,14 @@ local function ShowResultTooltip(row)
 	if not result.isSolo then
 		local counts = C_LFGList.GetSearchResultMemberCounts(row.resultID) or {}
 		tip:AddLine(" ")
-		tip:AddLine(L("LFG_LIST_TOOLTIP_MEMBERS", "Members: %d (%d/%d/%d)"):format(
-			result.numMembers, counts.TANK or 0, counts.HEALER or 0, counts.DAMAGER or 0))
+		tip:AddLine(
+			L("LFG_LIST_TOOLTIP_MEMBERS", "Members: %d (%d/%d/%d)"):format(
+				result.numMembers,
+				counts.TANK or 0,
+				counts.HEALER or 0,
+				counts.DAMAGER or 0
+			)
+		)
 	end
 
 	if result.comment ~= "" then
@@ -354,8 +452,6 @@ local function CreateRowWidgets(row, panel)
 	row.ActivityName:SetJustifyH("LEFT")
 	row.ActivityName:SetWordWrap(false)
 
-	-- Where the leader is, at the right-hand end of the activity line. A text
-	-- of its own, so it is the activity that gets cut short and never the zone.
 	row.Area = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	row.Area:SetPoint("TOPRIGHT", row.Name, "BOTTOMRIGHT")
 	row.Area:SetHeight(15)
@@ -363,29 +459,24 @@ local function CreateRowWidgets(row, panel)
 	row.Area:SetWordWrap(false)
 	row.Area:Hide()
 
-	row.Comment =row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+	row.Comment = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	row.Comment:SetPoint("TOPLEFT", row.ActivityName, "BOTTOMLEFT")
 	row.Comment:SetHeight(15)
 	row.Comment:SetJustifyH("LEFT")
 	row.Comment:SetWordWrap(false)
 
-	-- Blizzard's own role-count / class-icon strip from Forever's finder, so the
-	-- right-hand side of a row is exactly what the stock window draws. If the
-	-- template is ever renamed the row still works without it.
-	local ok, display = pcall(CreateFrame, "Frame", nil, row, "LFGVanillaListGroupDataDisplayTemplate")
+	local ok, display =
+		pcall(CreateFrame, "Frame", nil, row, "LFGVanillaListGroupDataDisplayTemplate")
 	if ok and display then
 		display:SetPoint("RIGHT", -2, -1)
 		display.showDelistButton = false
 		row.DataDisplay = display
 	end
 
-	-- For a dungeon-sized group, retail's class-coloured role icons take the
-	-- strip's place.
 	row.ClassRoles = CreateFrame("Frame", nil, row)
 	row.ClassRoles:SetPoint("RIGHT", -10, -1)
 	row.ClassRoles.Icons = {}
 
-	-- And for a bigger group, our own counts per role.
 	row.RoleCounts = CreateFrame("Frame", nil, row)
 	row.RoleCounts:SetPoint("RIGHT", -10, -1)
 	row.RoleCounts:Hide()
@@ -404,11 +495,21 @@ local function CreateRowWidgets(row, panel)
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		local state = ns.state
 		state.selectedResult = state.selectedResult ~= self.resultID and self.resultID or nil
+		if
+			state.selectedResult
+			and CanSignUpTo(result)
+			and Applications.Ask(result.leaderName, GetTime())
+		then
+			C_Timer.After(ANSWER_WAIT, function()
+				if panel:IsVisible() then
+					panel:UpdateButtons()
+				end
+			end)
+		end
 		panel:UpdateRows()
 		panel:UpdateButtons()
 	end)
 
-	-- Retail signs you up on a double click; the nearest thing here is a whisper.
 	row:SetScript("OnDoubleClick", function(self)
 		local result = Model.DescribeResult(self.resultID)
 		if result and not result.isDelisted and not result.hasSelf then
@@ -436,27 +537,28 @@ local function UpdateRow(row)
 		return
 	end
 
-	-- What goes on the right: class-coloured role icons for a dungeon-sized
-	-- group, otherwise Blizzard's strip (role counts, a lone player's roles, or
-	-- the comment).
 	local displayType, maxPlayers
 	if LFGBrowseUtil_GetBestDisplayTypeForActivityIDs then
 		displayType, maxPlayers = LFGBrowseUtil_GetBestDisplayTypeForActivityIDs(result.activityIDs)
 	end
 	local listsMembers = displayType ~= nil
-		and (displayType == Enum.LFGListDisplayType.RoleEnumerate or displayType == Enum.LFGListDisplayType.ClassEnumerate)
-	local useClassRoles = listsMembers and not result.isSolo
-		and maxPlayers ~= nil and maxPlayers > 0 and maxPlayers <= MAX_ICON_SLOTS
-	-- A bigger group whose strip would be about its members' roles gets counts.
-	-- Anything else (a player count, a comment, nothing) is left to Blizzard's.
-	local useRoleCounts = not useClassRoles and not result.isSolo
-		and (listsMembers or (displayType ~= nil and displayType == Enum.LFGListDisplayType.RoleCount))
-	-- A lone player gets the same discs as a group: one in their class colour
-	-- for each role they list, starting where a group's first disc does.
+		and (
+			displayType == Enum.LFGListDisplayType.RoleEnumerate
+			or displayType == Enum.LFGListDisplayType.ClassEnumerate
+		)
+	local useClassRoles = listsMembers
+		and not result.isSolo
+		and maxPlayers ~= nil
+		and maxPlayers > 0
+		and maxPlayers <= MAX_ICON_SLOTS
+	local useRoleCounts = not useClassRoles
+		and not result.isSolo
+		and (
+			listsMembers
+			or (displayType ~= nil and displayType == Enum.LFGListDisplayType.RoleCount)
+		)
 	local useSoloRoles = result.isSolo and not result.hasSelf and result.classFilename ~= nil
 
-	-- Worked out from the window rather than the row: a row has no width yet the
-	-- first time it is filled in.
 	local rowWidth = UI.WIDTH - 39
 	local rightWidth = 0
 	if useClassRoles then
@@ -472,7 +574,8 @@ local function UpdateRow(row)
 	row.Name:SetWidth(textWidth)
 	row.Comment:SetWidth(textWidth)
 
-	local nameColor = result.classFilename and RAID_CLASS_COLORS[result.classFilename] or NORMAL_FONT_COLOR
+	local nameColor = result.classFilename and RAID_CLASS_COLORS[result.classFilename]
+		or NORMAL_FONT_COLOR
 	local activityColor = GRAY_FONT_COLOR
 	local commentColor = HIGHLIGHT_FONT_COLOR
 	if result.isDelisted then
@@ -485,11 +588,12 @@ local function UpdateRow(row)
 	if result.isSolo and result.level then
 		name = ("%s  |cff808080%s %d|r"):format(name, L("LEVEL_ABBR", "Lvl"), result.level)
 	end
+	if CanSignUpTo(result) and Applications.Presence(result.leaderName, GetTime()) == "yes" then
+		name = CreateAtlasMarkup("groupfinder-eye-frame", 14, 14) .. " " .. name
+	end
 	row.Name:SetText(name)
 	row.Name:SetTextColor(nameColor.r, nameColor.g, nameColor.b)
 
-	-- Activity on the left, where the leader (or lone player) is on the right.
-	-- A group listed for a quest shows the quest instead of the zone it is under.
 	local activityText = result.questID and Quest.Title(result.questID) or result.activityText
 	if result.hasSelf then
 		activityText = L("LFG_SELF_LISTING", activityText)
@@ -497,13 +601,11 @@ local function UpdateRow(row)
 	row.ActivityName:SetText(activityText)
 	row.ActivityName:SetTextColor(activityColor.r, activityColor.g, activityColor.b)
 
-	-- The zone takes the room its name needs, up to half the line, and the
-	-- activity is cut short to fit beside it.
 	local areaWidth = 0
 	local showArea = result.area ~= nil and not result.hasSelf
 	if showArea then
 		local areaColor = result.isDelisted and DELISTED or HIGHLIGHT_FONT_COLOR
-		row.Area:SetWidth(0) -- no fixed width, so the next line measures the whole name
+		row.Area:SetWidth(0)
 		row.Area:SetText(result.area)
 		row.Area:SetTextColor(areaColor.r, areaColor.g, areaColor.b)
 		areaWidth = math.min(math.ceil(row.Area:GetStringWidth()), math.floor(textWidth / 2))
@@ -512,7 +614,10 @@ local function UpdateRow(row)
 	row.Area:SetShown(showArea)
 	row.ActivityName:SetWidth(textWidth - (showArea and areaWidth + AREA_GAP or 0))
 
-	local useStrip = not useClassRoles and not useSoloRoles and not useRoleCounts and displayType ~= nil
+	local useStrip = not useClassRoles
+		and not useSoloRoles
+		and not useRoleCounts
+		and displayType ~= nil
 	row.ClassRoles:SetShown(useClassRoles or useSoloRoles)
 	row.RoleCounts:SetShown(useRoleCounts)
 	if row.DataDisplay then
@@ -523,35 +628,46 @@ local function UpdateRow(row)
 	elseif useSoloRoles then
 		local members = Model.SoloMembers(result.classFilename, result.soloRoles)
 		UI.ShowClassRoles(row.ClassRoles, members, #members, result.isDelisted)
-		-- As wide as a full group's, so the discs start in the same place.
 		row.ClassRoles:SetWidth(MAX_ICON_SLOTS * ICON_STEP)
 	elseif useRoleCounts then
-		ShowRoleCounts(row.RoleCounts, C_LFGList.GetSearchResultMemberCounts(row.resultID) or {}, result.isDelisted)
+		ShowRoleCounts(
+			row.RoleCounts,
+			C_LFGList.GetSearchResultMemberCounts(row.resultID) or {},
+			result.isDelisted
+		)
 	elseif row.DataDisplay and displayType ~= nil then
-		LFGBrowseGroupDataDisplay_Update(row.DataDisplay, displayType, maxPlayers,
+		LFGBrowseGroupDataDisplay_Update(
+			row.DataDisplay,
+			displayType,
+			maxPlayers,
 			C_LFGList.GetSearchResultMemberCounts(row.resultID),
-			result.isDelisted, result.isSolo, result.soloRoles, result.comment, result.hasSelf)
+			result.isDelisted,
+			result.isSolo,
+			result.soloRoles,
+			result.comment,
+			result.hasSelf
+		)
 	end
 
-	-- Some activities show the comment in the right-hand strip instead of role
-	-- counts; do not print it twice.
 	local commentShownOnRight = useStrip and displayType == Enum.LFGListDisplayType.Comment
 	local comment = commentShownOnRight and "" or result.comment
 
-	-- Third line: the playstyle in green, as retail shows it, then the note.
 	if result.playstyle then
-		local playstyle = result.isDelisted and result.playstyle or ColorText(GREEN_FONT_COLOR, result.playstyle)
+		local playstyle = result.isDelisted and result.playstyle
+			or ColorText(GREEN_FONT_COLOR, result.playstyle)
 		comment = comment ~= "" and (playstyle .. "  " .. comment) or playstyle
+	end
+	local status = not result.isDelisted
+		and not result.hasSelf
+		and STATUS_TEXT[Applications.Status(result.leaderName, GetTime())]
+	if status then
+		comment, commentColor = L(status.key, status.text), status.color
 	end
 	row.Comment:SetText(comment)
 	row.Comment:SetTextColor(commentColor.r, commentColor.g, commentColor.b)
 
 	row.Selected:SetShown(ns.state.selectedResult == row.resultID)
 end
-
--- A selection whose every lookup answers "not collapsed", for building the filter
--- menu, which always lists every activity.
-local NOTHING_COLLAPSED = setmetatable({}, { __index = function() return false end })
 
 local function SetupFilterMenu(panel)
 	local state = ns.state
@@ -568,7 +684,11 @@ local function SetupFilterMenu(panel)
 		return Model.GroupState(row.activityIDs, state.filter) ~= "none"
 	end
 	local function ToggleGroup(row)
-		Model.SetMany(state.filter, row.activityIDs, Model.GroupState(row.activityIDs, state.filter) == "none")
+		Model.SetMany(
+			state.filter,
+			row.activityIDs,
+			Model.GroupState(row.activityIDs, state.filter) == "none"
+		)
 		UI.StartSearch()
 		panel:UpdateResults()
 	end
@@ -581,7 +701,6 @@ local function SetupFilterMenu(panel)
 		for _, row in ipairs(Model.GetActivityRows(state.categoryID, NOTHING_COLLAPSED)) do
 			if row.kind == "group" then
 				local header = root:CreateCheckbox(row.name, IsGroupSelected, ToggleGroup, row)
-				-- Several groups: each gets a sub-menu. One group: a flat list.
 				parent = row.canCollapse and header or root
 			elseif row.indent then
 				parent:CreateCheckbox(row.name, IsSelected, Toggle, row.activityID)
@@ -590,51 +709,53 @@ local function SetupFilterMenu(panel)
 			end
 		end
 
-		-- Playstyle, under its own heading as in retail's filter menu. This one
-		-- narrows the results already fetched, so it needs no new search.
 		root:CreateDivider()
 		root:CreateTitle(L("GROUP_FINDER_FILTER_PLAYSTYLE", "Playstyle"))
 		for _, entry in ipairs(Model.PLAYSTYLES) do
-			root:CreateCheckbox(Model.PlaystyleName(entry.value),
-				function(value) return state.playstyleFilter[value] == true end,
-				function(value)
-					state.playstyleFilter[value] = not state.playstyleFilter[value] or nil
-					panel:UpdateResults()
-				end,
-				entry.value)
+			root:CreateCheckbox(Model.PlaystyleName(entry.value), function(value)
+				return state.playstyleFilter[value] == true
+			end, function(value)
+				state.playstyleFilter[value] = not state.playstyleFilter[value] or nil
+				panel:UpdateResults()
+			end, entry.value)
 		end
 
-		-- The stock finder's setting: list activities whatever level they suggest.
 		root:CreateDivider()
-		root:CreateCheckbox(L("LFG_LIST_IGNORE_SUGGESTED_LEVEL", "Ignore suggested level"),
+		root:CreateCheckbox(
+			L("LFG_LIST_IGNORE_SUGGESTED_LEVEL", "Ignore suggested level"),
 			Model.IgnoresSuggestedLevel,
-			function() Model.SetIgnoreSuggestedLevel(not Model.IgnoresSuggestedLevel()) end)
+			function()
+				Model.SetIgnoreSuggestedLevel(not Model.IgnoresSuggestedLevel())
+			end
+		)
 	end)
 end
 
--- A tick box for the row of role filters under the dropdown. `extraWidth` is how
--- far the clickable area reaches to the right, over the icon or label beside it.
 local function CreateFilterCheck(panel, extraWidth, tooltip, onToggle)
 	local check = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 	check:SetSize(24, 24)
 	check:SetHitRectInsets(0, -extraWidth, 0, 0)
 	check:SetScript("OnClick", function(self)
 		local checked = self:GetChecked() and true or false
-		PlaySound(checked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+		PlaySound(
+			checked and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON
+				or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF
+		)
 		onToggle(checked)
 		panel:UpdateResults()
 	end)
 	check:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:SetText(tooltip, nil, nil, nil, nil, true)
+		if self.detail then
+			GameTooltip:AddLine(self.detail, 1, 1, 1, true)
+		end
 		GameTooltip:Show()
 	end)
 	check:SetScript("OnLeave", GameTooltip_Hide)
 	return check
 end
 
--- Makes a tick box clickable through its text label, and no further: a reach
--- wider than the label covers whatever tick box comes next in the row.
 local function ReachOverLabel(check)
 	check:SetHitRectInsets(0, -(math.ceil(check.Label:GetStringWidth()) + 4), 0, 0)
 end
@@ -660,9 +781,20 @@ function UI.BuildSearch()
 		panel:UpdateResults()
 	end)
 
-	-- Role filter, out in the open because it is the one that gets flipped most:
-	-- tick a role to see players who can fill it and groups that still need it.
-	-- Narrows what is already fetched, so it needs no new search.
+	local ROLE_DETAIL = {
+		TANK = L(
+			"LFGMODERN_ROLE_FILTER_TANK",
+			"Shows players who can tank, and groups that still need a tank."
+		),
+		HEALER = L(
+			"LFGMODERN_ROLE_FILTER_HEALER",
+			"Shows players who can heal, and groups that still need a healer."
+		),
+		DAMAGER = L(
+			"LFGMODERN_ROLE_FILTER_DAMAGER",
+			"Shows players who deal damage, and groups that still need damage dealers."
+		),
+	}
 	panel.RoleChecks = {}
 	for index, entry in ipairs(Model.ROLES) do
 		local check = CreateFilterCheck(panel, 24, _G[entry.role] or entry.role, function(checked)
@@ -670,6 +802,7 @@ function UI.BuildSearch()
 		end)
 		check:SetPoint("TOPLEFT", 12 + (index - 1) * 50, -74)
 		check.role = entry.role
+		check.detail = ROLE_DETAIL[entry.role]
 		check.Icon = check:CreateTexture(nil, "ARTWORK")
 		check.Icon:SetTexture("Interface\\LFGFrame\\UI-LFG-ICON-ROLES")
 		check.Icon:SetTexCoord(GetTexCoordsForRole(entry.role))
@@ -678,30 +811,52 @@ function UI.BuildSearch()
 		panel.RoleChecks[index] = check
 	end
 
-	-- For a leader who is recruiting: lone players only, no groups.
-	local playersOnlyText = L("LFGMODERN_PLAYERS_ONLY", "Players only")
-	panel.PlayersOnly = CreateFilterCheck(panel, 110, L("LFGMODERN_PLAYERS_ONLY_TOOLTIP", "Hide groups and show only players who are looking for one."), function(checked)
-		state.playersOnly = checked
+	panel.ShowDropdown = CreateFrame("DropdownButton", nil, panel, "WowStyle1DropdownTemplate")
+	panel.ShowDropdown:SetPoint("TOPLEFT", 166, -74)
+	panel.ShowDropdown:SetWidth(94)
+	panel.ShowDropdown:SetupMenu(function(_, root)
+		local function IsSelected(what)
+			if what == "players" then
+				return state.playersOnly == true
+			elseif what == "groups" then
+				return state.groupsOnly == true
+			end
+			return not state.playersOnly and not state.groupsOnly
+		end
+		local function SetSelected(what)
+			state.playersOnly = what == "players"
+			state.groupsOnly = what == "groups"
+			panel:UpdateResults()
+		end
+		root:CreateRadio(L("LFGMODERN_SHOW_EVERYONE", "Everyone"), IsSelected, SetSelected, "all")
+		root:CreateRadio(
+			L("LFGMODERN_PLAYERS_ONLY", "Players only"),
+			IsSelected,
+			SetSelected,
+			"players"
+		)
+		root:CreateRadio(
+			L("LFGMODERN_GROUPS_ONLY", "Groups only"),
+			IsSelected,
+			SetSelected,
+			"groups"
+		)
 	end)
-	panel.PlayersOnly:SetPoint("TOPLEFT", 166, -74)
-	panel.PlayersOnly.Label = panel.PlayersOnly:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-	panel.PlayersOnly.Label:SetPoint("LEFT", panel.PlayersOnly, "RIGHT", 2, 0)
-	panel.PlayersOnly.Label:SetText(playersOnlyText)
-	ReachOverLabel(panel.PlayersOnly)
 
-	-- Only who is in the zone you are in: meeting stones do not summon on
-	-- Forever, so someone far away is a long wait.
-	panel.Nearby = CreateFilterCheck(panel, 50, L("LFGMODERN_NEARBY_TOOLTIP", "Show only groups and players in the zone you are in."), function(checked)
-		state.nearbyOnly = checked
-	end)
+	panel.Nearby = CreateFilterCheck(
+		panel,
+		50,
+		L("LFGMODERN_NEARBY_TOOLTIP", "Show only groups and players in the zone you are in."),
+		function(checked)
+			state.nearbyOnly = checked
+		end
+	)
 	panel.Nearby:SetPoint("TOPLEFT", 262, -74)
 	panel.Nearby.Label = panel.Nearby:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
 	panel.Nearby.Label:SetPoint("LEFT", panel.Nearby, "RIGHT", 2, 0)
 	panel.Nearby.Label:SetText(L("LFGMODERN_NEARBY", "Nearby"))
 	ReachOverLabel(panel.Nearby)
 
-	-- People who have whispered while your group is listed. Only there when
-	-- somebody has.
 	panel.RequestsButton = UI.CreateButton(panel, "", 104)
 	panel.RequestsButton:SetPoint("TOPRIGHT", -8, -75)
 	panel.RequestsButton:Hide()
@@ -741,9 +896,8 @@ function UI.BuildSearch()
 	panel.Status:SetPoint("CENTER", panel.Inset)
 	panel.Status:SetWidth(280)
 
-	-- Looking for a quest group and finding none: offer to start one, as retail
-	-- does.
-	panel.StartGroupButton = UI.CreateButton(panel, L("LFG_LIST_START_A_GROUP", "Start a Group"), 104)
+	panel.StartGroupButton =
+		UI.CreateButton(panel, L("LFG_LIST_START_A_GROUP", "Start a Group"), 104)
 	panel.StartGroupButton:SetPoint("TOP", panel.Status, "BOTTOM", 0, -12)
 	panel.StartGroupButton:Hide()
 	panel.StartGroupButton:SetScript("OnClick", function()
@@ -752,9 +906,6 @@ function UI.BuildSearch()
 		if state.questID then
 			state.selected = Quest.ZoneSelection(state.categoryID, GetRealZoneText())
 		else
-			-- What was searched for is what the group is for, as far as the
-			-- create screen offers it: a search can be for something outside
-			-- the player's level range, which that screen does not list.
 			state.selected = {}
 			for _, activityID in ipairs(Model.GetFilteredActivities(state.categoryID)) do
 				if state.filter[activityID] then
@@ -774,7 +925,6 @@ function UI.BuildSearch()
 	panel.BackButton:SetScript("OnClick", function()
 		PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
 		state.questID = nil
-		-- With a listing up, back is "your group".
 		UI.ShowPanel(C_LFGList.HasActiveEntryInfo() and "requests" or "category")
 	end)
 
@@ -789,10 +939,65 @@ function UI.BuildSearch()
 
 	panel.MessageButton = UI.CreateButton(panel, L("SEND_MESSAGE", "Send Message"), 120)
 	panel.MessageButton:SetPoint("RIGHT", panel.InviteButton, "LEFT", -4, 0)
+	local function MessageAction(result)
+		if not CanSignUpTo(result) then
+			return "message"
+		end
+		local now = GetTime()
+		local status = Applications.Status(result.leaderName, now)
+		if status == "applied" then
+			return "cancel"
+		end
+		if status ~= "declined" and Applications.Presence(result.leaderName, now) == "yes" then
+			return "signup"
+		end
+		return "message"
+	end
+
+	local function SignUp(leaderName, roles, note)
+		if Applications.Apply(leaderName, roles, note, GetTime()) then
+			C_Timer.After(SIGN_UP_LASTS, function()
+				if panel:IsVisible() then
+					panel:UpdateRows()
+					panel:UpdateButtons()
+				end
+			end)
+		else
+			print(
+				L(
+					"LFGMODERN_SIGN_UP_NOT_SENT",
+					"LFGModern: your sign-up to %s was not sent. Select the group and try again."
+				):format(leaderName)
+			)
+			Applications.Ask(leaderName, GetTime())
+		end
+		panel:UpdateRows()
+		panel:UpdateButtons()
+	end
+
 	panel.MessageButton:SetScript("OnClick", function()
 		local result = state.selectedResult and Model.DescribeResult(state.selectedResult)
-		if result then
-			SendTell(result.leaderName)
+		if not result then
+			return
+		end
+		local action, leaderName = MessageAction(result), result.leaderName
+		if action == "signup" then
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+			local roles = UI.SignUpRoles()
+			if Options.Get("oneClickSignUp") and next(roles) then
+				SignUp(leaderName, roles, "")
+			else
+				UI.ShowSignUp(leaderName, function(chosen, note)
+					SignUp(leaderName, chosen, note)
+				end)
+			end
+		elseif action == "cancel" then
+			PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF)
+			Applications.Cancel(leaderName)
+			panel:UpdateRows()
+			panel:UpdateButtons()
+		else
+			SendTell(leaderName)
 		end
 	end)
 
@@ -800,35 +1005,68 @@ function UI.BuildSearch()
 		self.ScrollBox:ForEachFrame(UpdateRow)
 	end
 
+	local MESSAGE_TEXT = {
+		signup = L("SIGN_UP", "Sign Up"),
+		cancel = L("LFGMODERN_CANCEL_SIGN_UP", "Cancel Sign Up"),
+		message = L("SEND_MESSAGE", "Send Message"),
+	}
+
 	function panel:UpdateButtons()
 		local result = state.selectedResult and Model.DescribeResult(state.selectedResult)
 		if result and result.isDelisted then
 			state.selectedResult, result = nil, nil
 		end
+		local signingUpTo = UI.SignUpLeader()
+		if
+			signingUpTo
+			and (
+				MessageAction(result) ~= "signup"
+				or not Comm.SameName(result.leaderName, signingUpTo)
+			)
+		then
+			UI.HideSignUp()
+		end
+		self.MessageButton:SetText(MESSAGE_TEXT[MessageAction(result)])
 		self.MessageButton:SetEnabled(result ~= nil)
 		self.InviteButton:SetEnabled(Model.ResultAction(result) == "invite")
 	end
 
+	panel:HookScript("OnHide", UI.HideSignUp)
+
+	local function Redraw()
+		if panel:IsVisible() then
+			panel:UpdateRows()
+			panel:UpdateButtons()
+		end
+	end
+	Comm.On("PONG", function(sender, fields, now)
+		if Applications.OnPong(sender, fields, now) then
+			Redraw()
+		end
+	end)
+	Comm.On("STATUS", function(sender, fields, now)
+		if Applications.OnStatus(sender, fields, now) then
+			Redraw()
+		end
+	end)
+
 	function panel:UpdateResults()
 		local total, results = 0, {}
-		local questResults = 0 -- in a quest search, how many results are for the quest itself
-		local listed = 0 -- what the search found, before our own filters narrow it
+		local questResults = 0
+		local listed = 0
 		if not state.searching and not state.searchFailed then
 			total, results = C_LFGList.GetFilteredSearchResults()
 			results = results or {}
 			listed = #results
 			results = Model.FilterByPlaystyle(results, state.playstyleFilter)
-			results = Model.FilterByRole(results, state.roleFilter, state.playersOnly)
+			results =
+				Model.FilterByRole(results, state.roleFilter, state.playersOnly, state.groupsOnly)
 			if LFGBrowseUtil_SortSearchResults then
 				LFGBrowseUtil_SortSearchResults(results)
 			end
-			-- After the sort, so groups for the quest stay ahead of the rest of
-			-- the zone.
 			if state.questID then
 				local zone = Quest.ZoneSelection(state.categoryID, GetRealZoneText())
 				results, questResults = Quest.FilterResults(results, state.questID, zone)
-				-- Nearby narrows the zone's other listings only: a group for the
-				-- quest itself is wanted wherever its leader happens to stand.
 				if state.nearbyOnly then
 					local forQuest, others = {}, {}
 					for index, resultID in ipairs(results) do
@@ -851,12 +1089,14 @@ function UI.BuildSearch()
 			elements[index] = { resultID = resultID }
 			selectedListed = selectedListed or resultID == state.selectedResult
 		end
-		-- A result filtered off the list is no longer selected: the buttons
-		-- must not act on something the player cannot see.
 		if not selectedListed then
 			state.selectedResult = nil
 		end
-		self.ScrollBox:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
+		self.ScrollBox:SetDataProvider(
+			CreateDataProvider(elements),
+			ScrollBoxConstants.RetainScrollPosition
+		)
+		AskLeaders(results)
 
 		if state.searching then
 			self.Status:SetText(L("SEARCHING", "Searching..."))
@@ -868,23 +1108,18 @@ function UI.BuildSearch()
 			self.Status:SetText("")
 		end
 
-		-- Offered whenever nobody is listed: for the quest itself in a quest
-		-- search, at all in any other (a list our own filters emptied does not
-		-- count: there are groups, just not shown). With an empty list it sits
-		-- under the "no results" line; with the zone's other listings showing
-		-- it moves to the top right, where "your group" goes once listed (the
-		-- two are never shown together).
 		local nobodyListed
 		if state.questID then
 			nobodyListed = questResults == 0
 		else
 			nobodyListed = listed == 0
 		end
-		-- Only on the server's word: a search it never answered also leaves an
-		-- empty list, and says nothing about who is listed.
-		local offerStart = nobodyListed and state.searchAnswered
-			and not state.searching and not state.searchFailed
-			and not C_LFGList.HasActiveEntryInfo() and Model.CanEdit()
+		local offerStart = nobodyListed
+			and state.searchAnswered
+			and not state.searching
+			and not state.searchFailed
+			and not C_LFGList.HasActiveEntryInfo()
+			and Model.CanEdit()
 		if offerStart then
 			self.StartGroupButton:ClearAllPoints()
 			if #results == 0 then
@@ -899,13 +1134,14 @@ function UI.BuildSearch()
 	end
 
 	function panel:Refresh()
-		-- Opened for a quest, the heading is the quest.
-		self.CategoryName:SetText(state.questID and Quest.Title(state.questID) or UI.CategoryName(state.categoryID))
+		self.CategoryName:SetText(
+			state.questID and Quest.Title(state.questID) or UI.CategoryName(state.categoryID)
+		)
 		SetupFilterMenu(self)
 		for _, check in ipairs(self.RoleChecks) do
 			check:SetChecked(state.roleFilter[check.role] == true)
 		end
-		self.PlayersOnly:SetChecked(state.playersOnly)
+		self.ShowDropdown:GenerateMenu()
 		self.Nearby:SetChecked(state.nearbyOnly)
 		self:UpdateRequestsButton()
 		self:UpdateResults()
@@ -916,9 +1152,6 @@ function UI.BuildSearch()
 			self:UpdateResults()
 		elseif event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
 			local resultID = ...
-			-- In a quest search a changed note can change which results are
-			-- shown and in what order, and with Nearby a leader who moves zone
-			-- joins or leaves the list, so the whole list is worked out again.
 			if state.questID or state.nearbyOnly then
 				self:UpdateResults()
 				return
@@ -934,7 +1167,6 @@ function UI.BuildSearch()
 		elseif event == "LFG_LIST_AVAILABILITY_UPDATE" then
 			SetupFilterMenu(self)
 		elseif event == "ZONE_CHANGED_NEW_AREA" then
-			-- Nearby, and a quest search's zone listings, go by where you are.
 			if state.nearbyOnly or state.questID then
 				self:UpdateResults()
 			end

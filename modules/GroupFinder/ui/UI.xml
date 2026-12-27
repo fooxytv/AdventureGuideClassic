@@ -3,11 +3,15 @@
 
     <Script file="Frame.lua" />
     <Script file="Category.lua" />
+    <Script file="SignUp.lua" />
     <Script file="Search.lua" />
     <Script file="Create.lua" />
     <Script file="Requests.lua" />
+    <Script file="RequestDemo.lua" />
     <Script file="Who.lua" />
-    <Script file="QuestTracker.lua" />
-    <Script file="QuestieTracker.lua" />
-    <Script file="EllesmereTracker.lua" />
+    <Script file="trackers/FindGroupButton.lua" />
+    <Script file="trackers/Blizzard.lua" />
+    <Script file="trackers/Questie.lua" />
+    <Script file="trackers/Ellesmere.lua" />
+    <Script file="Options.lua" />
 </Ui>
