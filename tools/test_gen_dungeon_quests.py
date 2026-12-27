@@ -192,7 +192,7 @@ class EraLayers(unittest.TestCase):
 
     def test_era_quest_takes_the_correction(self):
         gen.QDB_ROOT = tree(ERA)
-        areas, by_area = gen.load_era({1000: 4242})
+        areas, by_area = gen.load_era({1000: (4242, "Giver")})
         self.assertEqual(areas["Uldaman"][0], 1337)
         q = by_area[1337][0]
         for key, value in BASE.items():
@@ -320,7 +320,7 @@ BODY = "\r\n".join([
 class Render(unittest.TestCase):
     def quest(self):
         gen.QDB_ROOT = tree(ERA)
-        return gen.load_era({1000: 4242})[1][1337][0]
+        return gen.load_era({1000: (4242, "Giver")})[1][1337][0]
 
     def test_body_shape_is_unchanged(self):
         # The quest help fields add lines; with those taken out the body is what it was.
@@ -455,7 +455,7 @@ class NewFields(unittest.TestCase):
 
     def quests(self, changes=None):
         gen.QDB_ROOT = era(changes or {})
-        by_area = gen.load_era({1000: 4242})[1]
+        by_area = gen.load_era({1000: (4242, "Giver")})[1]
         return {q["id"]: q for quests in by_area.values() for q in quests}
 
     def test_npc_start_gains_a_point_and_keeps_the_old_keys(self):
@@ -583,8 +583,11 @@ GIVERS = {
 
 class Givers(unittest.TestCase):
     def quest(self, changes=None):
+        return self.quest_with({1000: (4242, "Giver"), 1001: (4343, "Second")}, changes)
+
+    def quest_with(self, displays, changes=None):
         gen.QDB_ROOT = era(dict(GIVERS, **(changes or {})))
-        return gen.load_era({1000: 4242, 1001: 4343})[1][1337][0]
+        return gen.load_era(displays)[1][1337][0]
 
     def test_the_faction_halves_are_read_apart(self):
         gen.QDB_ROOT = era(GIVERS)
@@ -639,6 +642,59 @@ class Givers(unittest.TestCase):
         self.assertEqual(q["startKind"], "object")
         self.assertIsNone(q.get("startSide"))
         self.assertIsNone(q.get("otherStarts"))
+
+    # An NPC id is only as good as the table it came from: Forever numbers its own
+    # creatures in ranges the Classic and Burning Crusade databases already use, so a
+    # display is taken only when that database calls the creature what QuestieDB does.
+    def test_a_display_is_taken_when_the_names_agree_whatever_the_case(self):
+        gen.QDB_ROOT = tree(ERA)
+        q = gen.load_era({1000: (4242, "GIVER")})[1][1337][0]
+        self.assertEqual(q["startedByDisplay"], 4242)
+        self.assertIsNone(q.get("_displayOf"))
+
+    def test_a_display_under_another_name_is_left_out_and_says_whose_it_was(self):
+        gen.QDB_ROOT = tree(ERA)
+        q = gen.load_era({1000: (4242, "Gabrielle Chase")})[1][1337][0]
+        self.assertEqual(q["startedById"], 1000)
+        self.assertIsNone(q["startedByDisplay"])
+        self.assertEqual(q["_displayOf"], "Gabrielle Chase")
+
+    def test_another_starter_is_held_to_the_same(self):
+        other = self.quest_with({1000: (4242, "Giver"), 1001: (4343, "Somebody Else")})["otherStarts"][0]
+        self.assertEqual((other["startedBy"], other["startedById"]), ("Second", 1001))
+        self.assertIsNone(other["startedByDisplay"])
+        self.assertEqual(other["_displayOf"], "Somebody Else")
+
+    def test_a_creature_the_client_renamed_keeps_its_display(self):
+        # Blackrock Spire's Finkle Einhorn is Pip Quickwit in the client QuestieDB reads.
+        npcs = "[1000] = {'Pip Quickwit',1,1,1,1,0,{[1]={{47.2,52.1}}},nil,1,nil,nil,35,\"A\",nil,0},\n"
+        gen.QDB_ROOT = tree(dict(ERA, **{"data/Classic/classicNpcDB.lua": npcs}))
+        kept, gen.RENAMED = gen.RENAMED, {1000: "Finkle Einhorn"}
+        try:
+            q = gen.load_era({1000: (4242, "Finkle Einhorn")})[1][1337][0]
+            self.assertEqual((q["startedBy"], q["startedByDisplay"]), ("Pip Quickwit", 4242))
+            q = gen.load_era({1000: (4242, "Gabrielle Chase")})[1][1337][0]
+            self.assertIsNone(q["startedByDisplay"])
+        finally:
+            gen.RENAMED = kept
+
+    def test_the_refused_displays_are_listed_once_each(self):
+        q = self.quest_with({1000: (4242, "Giver"), 1001: (4343, "Somebody Else")})
+        self.assertEqual(gen.refused_displays([q, q]), [(1001, "Second", "Somebody Else")])
+        first = dict(q, _displayOf="Gabrielle Chase", otherStarts=[])
+        self.assertEqual(gen.refused_displays([first]), [(1000, "Giver", "Gabrielle Chase")])
+
+    def test_the_table_is_read_with_its_names(self):
+        root = tree({"npc_models.tsv": "# npc id\tdisplay id\tname\n"
+                                       "6\t10913\tKobold Vermin\n"
+                                       "7\t0\tNo Model\n"
+                                       "17493\t17208\tStone Guard Stok'ton\n"})
+        kept, gen.NPC_MODELS = gen.NPC_MODELS, os.path.join(root, "npc_models.tsv")
+        try:
+            self.assertEqual(gen.load_npc_displays(), {
+                6: (10913, "Kobold Vermin"), 17493: (17208, "Stone Guard Stok'ton")})
+        finally:
+            gen.NPC_MODELS = kept
 
     def test_the_faction_half_is_still_not_folded(self):
         # The Alliance half sets quest 18's level to 99; the entry keeps its own.
@@ -739,7 +795,7 @@ def tbc(changes=None):
 class TbcLayers(unittest.TestCase):
     def quests(self, changes=None):
         gen.QDB_ROOT = tbc(changes)
-        return {q["id"]: q for q in gen.load_tbc({1000: 4242})[1][3562]}
+        return {q["id"]: q for q in gen.load_tbc({1000: (4242, "Giver")})[1][3562]}
 
     def test_outland_dungeons_come_from_the_shared_list(self):
         gen.QDB_ROOT = tbc()
