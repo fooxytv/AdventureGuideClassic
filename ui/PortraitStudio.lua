@@ -1737,9 +1737,8 @@ end
 
 --[[
 	The retail guide's controls follow what ui/PortraitGuide.lua saved, so they
-	open the way they were left. It has no getters, so its saved table is read
-	directly -- { enabled, alpha }, alpha 0.5 by default -- and both controls are
-	greyed out when it is not loaded at all.
+	open the way they were left: PortraitGuide.IsEnabled and GetAlpha, which own the
+	defaults. Both controls are greyed out when it is not loaded at all.
 ]]
 local function SyncGuideControls()
 	local check, slider = studio.guideCheck, studio.guideAlpha
@@ -1752,17 +1751,11 @@ local function SyncGuideControls()
 		return
 	end
 	studio.pickButton:Enable()
-	local saved = SavedVariables and SavedVariables.PortraitGuide
-	local enabled, alpha = true, 0.5
-	if type(saved) == "table" then
-		if saved.enabled ~= nil then enabled = saved.enabled and true or false end
-		if type(saved.alpha) == "number" then alpha = saved.alpha end
-	end
 	check:Enable()
-	check:SetChecked(enabled)
+	check:SetChecked(PortraitGuide.IsEnabled())
 	if slider.Enable then slider:Enable() end
 	studio.guideAlphaSyncing = true
-	slider:SetValue(alpha)
+	slider:SetValue(PortraitGuide.GetAlpha())
 	studio.guideAlphaSyncing = false
 	studio.guideCheckLabel:SetText("Guide")
 end
