@@ -208,8 +208,10 @@ read_globals = {
     "GetMaxPlayerLevel",
     -- Skill and profession lists, read through _G inside Compat.GetProfessions:
     -- the skill-line pair on the Classic line, GetProfessions on the mainline
-    -- family. Either may be missing.
+    -- family. Either may be missing. The header pair opens and closes a collapsed
+    -- header in the skill pane, whose lines the skill-line pair does not list.
     "GetNumSkillLines", "GetSkillLineInfo", "GetProfessions", "GetProfessionInfo",
+    "ExpandSkillHeader", "CollapseSkillHeader",
     "GetSpellInfo", "GetSpellTexture", "GetBindingByKey",
     "GetLootSlotLink", "GetNumLootItems",
     "ITEM_QUALITY_COLORS", "RAID_CLASS_COLORS",

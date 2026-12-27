@@ -4336,6 +4336,102 @@ PROBE = """
             .. (type(none) == "table" and next(none) == nil and "empty" or tostring(none))
             .. "|" .. render(Compat.GetProfessions())
 
+        --[[
+            A collapsed header in the skill pane hides its lines from the skill-line
+            API. They are read all the same -- the header opened, read and closed
+            again, so the pane is left as the player had it -- and not on every
+            call: a second read straight after reuses the first, a later one opens
+            the headers again. A read made from inside the opening does not open
+            anything itself. Without the expand call only the visible lines are
+            read, and where GetProfessions answers nothing is opened at all.
+        ]]
+        do
+            skills({ { name = "Class Skills", header = true },
+                { name = "Defense", rank = 300 },
+                { name = "Professions", header = true },
+                { name = "Mining", rank = 250 },
+                { name = "Alchemy", rank = 300 },
+                { name = "Secondary Skills", header = true },
+                { name = "Cooking", rank = 10 },
+                { name = "Weapon Skills", header = true },
+                { name = "Swords", rank = 1 } })
+            local collapsed = { ["Professions"] = true, ["Secondary Skills"] = true }
+            local expands, collapses, nested = 0, 0, false
+            local function visible()
+                local rows, hidden = {}, false
+                for _, row in ipairs(SKILLS) do
+                    if row.header then
+                        hidden = collapsed[row.name] == true
+                        rows[#rows + 1] = row
+                    elseif not hidden then
+                        rows[#rows + 1] = row
+                    end
+                end
+                return rows
+            end
+            local function closed()
+                local names = {}
+                for name in pairs(collapsed) do names[#names + 1] = name end
+                table.sort(names)
+                return table.concat(names, "+")
+            end
+            local timeWas, now = _G.GetTime, 5000
+            local headerApiWas = { _G.ExpandSkillHeader, _G.CollapseSkillHeader }
+            _G.GetTime = function() return now end
+            only({})
+            _G.GetNumSkillLines = function() return #visible() end
+            _G.GetSkillLineInfo = function(index)
+                local row = visible()[index]
+                if not row then return nil end
+                return row.name, row.header == true, not collapsed[row.name],
+                    row.rank or 0, 0, 0, row.max or 0
+            end
+            local function expand(index)
+                local row = visible()[index]
+                if row and row.header and collapsed[row.name] then
+                    collapsed[row.name] = nil
+                    expands = expands + 1
+                    if nested then Compat.GetProfessions() end
+                end
+            end
+            _G.ExpandSkillHeader = expand
+            _G.CollapseSkillHeader = function(index)
+                local row = visible()[index]
+                if row and row.header and not collapsed[row.name] then
+                    collapsed[row.name] = true
+                    collapses = collapses + 1
+                end
+            end
+
+            local parts = {}
+            parts[#parts + 1] = render(Compat.GetProfessions())
+            parts[#parts + 1] = closed()
+            parts[#parts + 1] = expands .. "," .. collapses
+            parts[#parts + 1] = render(Compat.GetProfessions()) == parts[1]
+                and tostring(expands) or "differs"
+            now = now + 60
+            nested = true
+            Compat.GetProfessions()
+            nested = false
+            parts[#parts + 1] = expands .. "," .. collapses .. "," .. closed()
+            now = now + 60
+            _G.ExpandSkillHeader = nil
+            parts[#parts + 1] = render(Compat.GetProfessions())
+            _G.ExpandSkillHeader = expand
+            _G.GetProfessions = function() return 4, nil, nil, nil, nil end
+            _G.GetProfessionInfo = function(index)
+                local row = SKILLS[index]
+                return row.name, 1, row.rank, row.max
+            end
+            now = now + 60
+            parts[#parts + 1] = render(Compat.GetProfessions()) .. ":" .. expands
+            out.professionCollapsed = table.concat(parts, "|")
+
+            _G.GetTime = timeWas
+            _G.ExpandSkillHeader, _G.CollapseSkillHeader = headerApiWas[1], headerApiWas[2]
+            restoreApi()
+        end
+
         -- Every station names an instance the addon has.
         local unresolved = {}
         for _, station in ipairs(ProfessionService.GetStations()) do
@@ -6589,6 +6685,15 @@ PROFESSION_EXPECTED = {
     # skill lines alone | GetProfessions alone | neither | the client's own path
     "professionCompat": (
         "Alchemy=300,Mining=250|Alchemy=300,Mining=250|empty|Alchemy=300,Mining=250"
+    ),
+    # every line read through two collapsed headers | both collapsed again | opened
+    # and closed twice | a second read opens nothing more | a later read does, once
+    # each even when re-entered, and closes them again | no expand call: the visible
+    # lines only | GetProfessions answers: its own, plus the visible, nothing opened
+    "professionCollapsed": (
+        "Alchemy=300,Cooking=10,Defense=300,Mining=250,Swords=1"
+        "|Professions+Secondary Skills|2,2|2|4,4,Professions+Secondary Skills"
+        "|Defense=300,Swords=1|Defense=300,Mining=250,Swords=1:4"
     ),
     "professionStationsResolve": "",
     # BRD below both thresholds, at both, lower-case "mining" | Scholomance with

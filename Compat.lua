@@ -328,27 +328,102 @@ end
 
 	Two APIs, and which one a client has is not settled for Forever -- /agcprobe
 	reports it -- so both are read where present: the skill-line list (the Classic
-	line), then GetProfessions (the mainline family). Empty when neither exists, so a
-	caller finds no profession rather than an error.
+	line), then GetProfessions (the mainline family), whose answer wins. Empty when
+	neither exists, so a caller finds no profession rather than an error.
 
-	The names are the client's own, localised strings. A skill line under a collapsed
-	header in the character's skill pane is not listed by GetSkillLineInfo; expanding
-	it here would change the player's pane, so such a skill is simply not seen.
+	The names are the client's own, localised strings.
+
+	A skill line under a collapsed header in the character's skill pane is not listed
+	by GetSkillLineInfo, so a blacksmith who had collapsed "Professions" read as
+	having no professions at all. Where the skill-line list is the only source, each
+	collapsed header is opened, the list read, and the header closed again, so the
+	pane is left as the player had it. Three things keep that from being a nuisance:
+
+	- Opening and closing a header raises SKILL_LINES_CHANGED for every addon that
+	  listens, so it is done at most once every SKILL_REOPEN_INTERVAL seconds; a read
+	  in between reuses the last one for the hidden lines and reads the visible ones
+	  fresh. A rank gained under a collapsed header is seen that much late.
+	- A read made while the headers are being opened -- by anything that answers
+	  that event at once -- reads what is visible and opens nothing, so this cannot
+	  re-enter itself.
+	- Where GetProfessions exists nothing is opened: it does not depend on the pane.
+
+	Without ExpandSkillHeader and CollapseSkillHeader a hidden line stays unseen, as
+	before.
 ]]
+local SKILL_REOPEN_INTERVAL = 10
+local openingHeaders = false
+local openedRanks, openedAt
+
+-- The lines the pane lists into `ranks`; true when a collapsed header hides some.
+local function ReadSkillLines(getCount, getLine, ranks)
+	local hidden = false
+	for index = 1, getCount() or 0 do
+		local name, isHeader, isExpanded, rank = getLine(index)
+		if name and isHeader then
+			if not isExpanded then hidden = true end
+		elseif name and rank then
+			ranks[name] = rank
+		end
+	end
+	return hidden
+end
+
+--[[
+	Every line, the hidden ones included. Opening a header moves every line below
+	it down, so the walk goes top to bottom re-reading the count, and the headers are
+	closed again by name from the bottom up, where closing one moves nothing still to
+	be visited.
+]]
+local function ReadThroughCollapsedHeaders(getCount, getLine, expand, collapse)
+	local closed = { }
+	local index = 1
+	while index <= (getCount() or 0) do
+		local name, isHeader, isExpanded = getLine(index)
+		if name and isHeader and not isExpanded then
+			closed[name] = true
+			expand(index)
+		end
+		index = index + 1
+	end
+
+	local ranks = { }
+	ReadSkillLines(getCount, getLine, ranks)
+
+	for line = getCount() or 0, 1, -1 do
+		local name, isHeader, isExpanded = getLine(line)
+		if name and isHeader and isExpanded and closed[name] then
+			collapse(line)
+		end
+	end
+	return ranks
+end
+
 function Compat.GetProfessions()
 	local ranks = { }
 
+	local getList, getInfo = _G.GetProfessions, _G.GetProfessionInfo
 	local getCount, getLine = _G.GetNumSkillLines, _G.GetSkillLineInfo
 	if getCount and getLine then
-		for index = 1, getCount() or 0 do
-			local name, isHeader, _, rank = getLine(index)
-			if name and not isHeader and rank then
-				ranks[name] = rank
+		local hidden = ReadSkillLines(getCount, getLine, ranks)
+		local expand, collapse = _G.ExpandSkillHeader, _G.CollapseSkillHeader
+		if hidden and expand and collapse and not openingHeaders
+			and not (getList and getInfo) then
+			local now = GetTime()
+			if not openedAt or now - openedAt >= SKILL_REOPEN_INTERVAL then
+				openingHeaders = true
+				local ok, all = pcall(ReadThroughCollapsedHeaders, getCount, getLine,
+					expand, collapse)
+				openingHeaders = false
+				openedRanks, openedAt = ok and all or nil, now
+			end
+			-- The fresh visible read wins over the remembered one.
+			for name, rank in pairs(openedRanks or { }) do
+				if ranks[name] == nil then ranks[name] = rank end
 			end
 		end
 	end
 
-	local getList, getInfo = _G.GetProfessions, _G.GetProfessionInfo
 	if getList and getInfo then
 		-- prof1, prof2, archaeology, fishing, cooking, with nils for the ones missing.
 		local list = { getList() }
