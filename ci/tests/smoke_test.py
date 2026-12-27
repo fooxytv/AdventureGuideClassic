@@ -3709,6 +3709,39 @@ PROBE = """
                 afterAnswer[1], afterAnswer[2], (looks[warm] or 0) > 0 and 1 or 0)
         end
 
+        --[[
+            A request the server never answered is given up on, but the item is
+            still read when next asked about: the client may have cached it since
+            without the answer ever being heard. A candidate and a worn item, both
+            given up on, both cached afterwards with no event.
+        ]]
+        do
+            reset()
+            UpgradeService.ResetRequests()
+            as("WARRIOR", 60)
+            local timeWas, now = _G.GetTime, 1000
+            _G.GetTime = function() return now end
+            local late = armour(990420, "INVTYPE_HEAD", PLATE, 40, { uncached = true })
+            EQUIPPED[3] = armour(990422, "INVTYPE_SHOULDER", PLATE, 20, { uncached = true })
+            local shoulders = armour(990423, "INVTYPE_SHOULDER", PLATE, 40)
+            UpgradeService.IsUpgrade(late)
+            UpgradeService.IsUpgrade(shoulders)
+            -- Past the timeout; asking about something new is what notices it.
+            now = now + 60
+            UpgradeService.IsUpgrade(armour(990421, "INVTYPE_LEGS", PLATE, 40, { uncached = true }))
+            UpgradeService.Invalidate()
+            local before = { UpgradeService.IsUpgrade(late) and 1 or 0,
+                UpgradeService.IsUpgrade(shoulders) and 1 or 0 }
+            ITEMS[late].uncached = nil
+            ITEMS[990422].uncached = nil
+            UpgradeService.Invalidate()
+            out.upgradeReadsAfterGivingUp = table.concat(before, ",") .. "|"
+                .. (UpgradeService.IsUpgrade(late) and 1 or 0) .. ","
+                .. (UpgradeService.IsUpgrade(shoulders) and 1 or 0)
+            _G.GetTime = timeWas
+            UpgradeService.ResetRequests()
+        end
+
         -- An instance's count and its best upgrade, and the loot filter's say.
         local probeInstance = {
             name = "Upgrade Halls",
@@ -3729,6 +3762,16 @@ PROBE = """
             out.upgradeHonoursFilter = UpgradeService.CountForInstance(probeInstance)
             LootFilterService.ClearFilters()
             UpgradeService.Invalidate()
+
+            -- Discovery mode: an unmet boss's loot is not counted, and meeting the
+            -- boss changes the count with nothing else having to drop the cache.
+            DiscoveryService.SetEnabled(true)
+            local unmet = UpgradeService.CountForInstance(probeInstance)
+            ProgressService.MarkDefeated(probeInstance.name, probeInstance[1])
+            local met, metBest = UpgradeService.CountForInstance(probeInstance)
+            DiscoveryService.SetEnabled(false)
+            out.upgradeFollowsDiscovery = unmet .. "|" .. met .. ":" .. tostring(metBest)
+                .. "|" .. UpgradeService.CountForInstance(probeInstance)
 
             -- /run AGC_DebugUpgrades(): one line per item with its reason, then the total.
             local printWas, printed = _G.print, {}
@@ -6637,6 +6680,10 @@ UPGRADE_EXPECTED = {
     "upgradeKeepsSettledVerdicts": "1,1|0,1|1",
     "upgradeCount": "2:990502",
     "upgradeHonoursFilter": 0,
+    # given up on, still uncached | cached since, with no answer ever heard
+    "upgradeReadsAfterGivingUp": "0,0|1,1",
+    # discovery on, no boss met | the first boss met | discovery off again
+    "upgradeFollowsDiscovery": "0|2:990502|2",
     "upgradeDebugHelper": 1,
     "upgradeNoneWithoutApi": 0,
     "upgradeNoneByDefault": 1,

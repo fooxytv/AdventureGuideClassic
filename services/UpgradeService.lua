@@ -280,9 +280,15 @@ end
 	is then queued, so the items left waiting are reached even if no answer ever
 	comes. `free` is for what the character is wearing: a handful of items, nearly
 	always cached, that every verdict needs.
+
+	An item given up on is still read, outside the budget and without being counted
+	as asked again: the client may have cached it since with the answer never heard,
+	and returning early here left it unknown until a /reload. Once the read succeeds
+	it is settled like any other. If it is still uncached the read asks the server
+	again, outside the budget -- but only when its verdict is re-judged, which is
+	once per change rather than once per draw.
 ]]
 local function ReadItem(itemID, free)
-	if settled[itemID] == GAVE_UP then return nil, nil end
 	if not (settled[itemID] or asked[itemID] or free) and InFlight() >= REQUEST_BUDGET then
 		if not retryScheduled then
 			retryScheduled = true
@@ -497,12 +503,19 @@ end
 --[[
 	How many upgrades an instance drops, and the best of them -- the biggest step up
 	in item level, the first such in boss order on a tie -- for the reward ring.
+
+	A count is only as good as the bosses it was made from: InstanceItems gives
+	nothing for a boss not yet discovered, so the count is kept with how many of the
+	instance's bosses were discovered when it was made and made again when that
+	changes -- a boss met, or discovery mode switched. That is per instance, which is
+	why it is here and not in the signature: meeting one boss re-counts one instance.
 ]]
 function UpgradeService.CountForInstance(instance)
 	if type(instance) ~= "table" then return 0, nil end
 	CheckSignature()
+	local discovered = DiscoveryService.GetProgress(instance)
 	local cached = counts[instance]
-	if not cached then
+	if not cached or cached.discovered ~= discovered then
 		local count, best, bestMargin = 0, nil, 0
 		for _, itemID in ipairs(InstanceItems(instance)) do
 			local verdict = Verdict(itemID)
@@ -513,7 +526,7 @@ function UpgradeService.CountForInstance(instance)
 				end
 			end
 		end
-		cached = { count = count, best = best }
+		cached = { count = count, best = best, discovered = discovered }
 		counts[instance] = cached
 	end
 	return cached.count, cached.best
