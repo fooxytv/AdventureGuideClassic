@@ -3,29 +3,38 @@
 QuestieDB -> Adventure Guide Classic dungeon quest tool.
 
 Generates `data/Quests/<flavour>/<Dungeon>.lua`, one QuestService.Register call per
-dungeon, from one QuestieDB checkout (https://github.com/Questie/QuestieDB). Both
-flavours come from it, each as layers where a later one overrides: Era is the raw
-Classic database then QuestieDB's Era corrections; Forever is the raw database, a
-generated base, what players' traces saw, then hand-written fixes.
+dungeon, from one QuestieDB checkout (https://github.com/Questie/QuestieDB). Every
+flavour comes from it, each as layers where a later one overrides: Era is the raw
+Classic database then QuestieDB's Era corrections; TBC is the raw Burning Crusade
+database, the Era corrections for what it kept, then the TBC ones; Forever is the raw
+database, a generated base, what players' traces saw, then hand-written fixes.
 
 The checkout must be at PINNED_QUESTIEDB, the commit every generated file names in its
 header. The tool reads `<checkout>/.git/HEAD` as a file to check that, and stops if it
 differs; it never runs anything in the checkout. To move the pin, change the constant,
-check that commit out, regenerate both flavours and review the diff.
+check that commit out, regenerate every flavour and review the diff.
 
 Join key: the dungeon's AreaTable id == the quest's `zoneOrSort` (field 17).
 Our own instance files supply the dungeon names; QuestieDB's dungeon list supplies
 the area ids.
+
+Burning Crusade needs one more step. QuestieDB files most Outland dungeon quests under
+the complex -- Hellfire Citadel, Coilfang Reservoir -- and not under the wing they are
+done in, so a quest filed under a complex goes to each dungeon its own data places it
+in: where it is given or handed in, or where what it asks for is killed or dropped.
+`--dry-run` lists the ones that end up in no dungeon.
 
 Rewards are not in the quest table. They are in the *item* table, where field 6
 (`questRewards`) lists the quests an item is a reward for, so this inverts that.
 
 Usage:
     python tools/gen_dungeon_quests.py --questiedb <dir>                    # data/Quests/era/*.lua
+    python tools/gen_dungeon_quests.py --questiedb <dir> --flavour tbc      # data/Quests/tbc/*.lua
     python tools/gen_dungeon_quests.py --questiedb <dir> --flavour forever  # data/Quests/forever/*.lua
     python tools/gen_dungeon_quests.py --questiedb <dir> --dry-run          # report coverage, write nothing
 """
 import argparse
+import copy
 import io
 import os
 import re
@@ -41,6 +50,7 @@ NPC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "npc_model
 # QuestieDB names a few dungeons differently from us.
 DUNGEON_ALIASES = {
     "Stormwind Stockade": "The Stockade",
+    "Magister's Terrace": "Magisters' Terrace",
 }
 
 # Season of Discovery instances. QuestieDB lists them only under ids of 10000 and above,
@@ -222,12 +232,12 @@ def lua_string(value):
 # (QuestieDB's src/meta/*.lua). A corrections layer names its fields, so needs no index.
 QUEST_KEYS = {
     "name": 1, "startedBy": 2, "finishedBy": 3, "requiredLevel": 4, "questLevel": 5,
-    "requiredRaces": 6, "objectivesText": 8, "preQuestGroup": 12, "preQuestSingle": 13,
-    "zoneOrSort": 17,
+    "requiredRaces": 6, "objectivesText": 8, "triggerEnd": 9, "objectives": 10,
+    "preQuestGroup": 12, "preQuestSingle": 13, "zoneOrSort": 17,
 }
 NPC_KEYS = {"name": 1, "spawns": 7, "zoneID": 9, "friendlyToFaction": 13}
 OBJECT_KEYS = {"name": 1, "spawns": 4, "zoneID": 5}
-ITEM_KEYS = {"name": 1, "questRewards": 6}
+ITEM_KEYS = {"name": 1, "npcDrops": 2, "objectDrops": 3, "questRewards": 6}
 
 ERA = "src/corrections/Era/"
 ERA_ZONES = "support/Zones/"
@@ -239,6 +249,24 @@ FACTION_TABLE = r"local \w+%s\s*=\s*\{"
 SIDES = ("Alliance", "Horde")
 # An NPC's `friendlyToFaction`: "AH", or none at all, says nothing about who it serves.
 FRIENDLY_SIDES = {"A": "Alliance", "H": "Horde"}
+
+TBC = "src/corrections/Tbc/"
+# Burning Crusade adds a race to each side: Draenei and Blood Elves.
+TBC_SIDES = (
+    ("Alliance", RACES_ALLIANCE | 1024),
+    ("Horde", RACES_HORDE | 512),
+)
+# The areas QuestieDB files most Outland dungeon quests under: not the dungeon but the
+# complex it is a wing of, which one `zoneOrSort` cannot tell apart. A quest filed
+# under one of these goes to the dungeons its own data places it in (see done_in).
+TBC_COMPLEXES = {
+    1941,        # Caverns of Time
+    3535, 3563,  # Hellfire Citadel
+    3688, 3917,  # Auchindoun
+    3842, 3845,  # Tempest Keep
+    3905,        # Coilfang Reservoir
+    4095,        # Magisters' Terrace, by the area around its door
+}
 
 FOREVER = "src/corrections/Forever/"
 FOREVER_ZONES = "support/Forever/Zones/"
@@ -257,6 +285,7 @@ FOREVER_SIDES = (
 RACE_SIDES = {
     "HUMAN": "Alliance", "DWARF": "Alliance", "NIGHT_ELF": "Alliance", "GNOME": "Alliance",
     "ORC": "Horde", "UNDEAD": "Horde", "TAUREN": "Horde", "TROLL": "Horde",
+    "DRAENEI": "Alliance", "BLOOD_ELF": "Horde",
 }
 
 LUA_STRING = r'"(?:\\.|[^"\\])*"' + "|" + r"'(?:\\.|[^'\\])*'"
@@ -353,6 +382,16 @@ def row_layer(path, keys):
         fields = {key: field(f, index) for key, index in keys.items()}
         layer[entity] = {key: value for key, value in fields.items() if value is not None}
     return layer
+
+
+def inherited(layer, raw):
+    """
+    An older expansion's corrections as a later one takes them: only for what its own
+    raw database still has. A correction cannot bring back an entity the expansion
+    removed, unless it names it, which makes it a whole entity of its own.
+    """
+    return {entity: fields for entity, fields in layer.items()
+            if entity in raw or "name" in fields}
 
 
 def last(layers, entity, key):
@@ -464,6 +503,25 @@ def objective_text(raw):
     return " ".join(part for part in parts if part) or None
 
 
+def objective_ids(raw):
+    """
+    (NPC ids, object ids, item ids) a quest's `objectives` asks for. The field is six
+    slots: creatures, objects, items, reputation, kill credit and spells. Each of the
+    first three is a list of `{id, text, icon}`; kill credit is `{{ids}, id, text}`
+    and counts as NPCs. The texts go first, since "Kill 4" is not an id.
+    """
+    if not raw or "{" not in raw:
+        return [], [], []
+    slots, _ = split_fields(raw, raw.index("{"))
+    slots = [re.sub(LUA_STRING, "", slot) for slot in slots] + [""] * 5
+
+    def firsts(slot):
+        return [int(n) for n in re.findall(r"\{\s*(\d+)", slot)]
+
+    credit = [int(n) for n in re.findall(r"\d+", slots[4])]
+    return list(dict.fromkeys(firsts(slots[0]) + credit)), firsts(slots[1]), firsts(slots[2])
+
+
 def mark_inside(quests, dungeon_areas):
     """
     Set `startsInside` on each quest whose starter is in one of the dungeon's own areas,
@@ -488,16 +546,18 @@ class Source(object):
     `quests`, `npcs`, `objects` and `items` are each a list of layers, later ones
     overriding. `symbols` is `zoneIDs.NAME` -> area id, `zone_names` area id -> name,
     `area_maps` area id -> uiMapID, `displays` NPC id -> display id. `faction_quests`
-    is {"Alliance": layer, "Horde": layer}, what QuestieDB changes for one faction
-    only; it is never folded into the entry, only asked who a giver serves.
+    is {"Alliance": layers, "Horde": layers}, what QuestieDB changes for one faction
+    only; it is never folded into the entry, only asked who a giver serves. `sides` is
+    the race mask of each faction, which differs by flavour.
     """
 
     def __init__(self, quests, npcs, objects, items, symbols, zone_names, area_maps, displays,
-                 faction_quests=None):
+                 faction_quests=None, sides=None):
         self.quests, self.npcs, self.objects, self.items = quests, npcs, objects, items
         self.symbols, self.zone_names, self.area_maps = symbols, zone_names, area_maps
         self.displays = displays
         self.faction_quests = faction_quests or {}
+        self.sides = sides or FOREVER_SIDES
         self.rewards = {}
         for item in sorted(set().union(*items)):
             for quest in fold_ids(items, item, "questRewards")[0]:
@@ -529,6 +589,33 @@ class Source(object):
         zone_map = (self.area_maps.get(area) if name else None) or None
         return area, name, zone_map, point if zone_map else None
 
+    def areas_of(self, layers, entity):
+        """Every area an NPC or object is in: its own zone and each zone it spawns in."""
+        own = self.zone_of(last(layers, entity, "zoneID"))
+        return set(fold_spawns(layers, entity, self.symbols)) | ({own} if own else set())
+
+    def done_in(self, quest_id):
+        """
+        Every area a quest's own data places it in: where the NPCs and objects that
+        start and finish it are, where what it asks for is killed, used or dropped,
+        and where its trigger is.
+        """
+        quests = self.quests
+        npcs, things, _ = fold_ids(quests, quest_id, "startedBy", 3)
+        for slot, ids in zip((npcs, things), fold_ids(quests, quest_id, "finishedBy", 2)):
+            slot += ids
+        wanted = objective_ids(last(quests, quest_id, "objectives"))
+        npcs += wanted[0]
+        things += wanted[1]
+        for item in wanted[2]:
+            npcs += fold_ids(self.items, item, "npcDrops")[0]
+            things += fold_ids(self.items, item, "objectDrops")[0]
+        areas = set(parse_spawns(last(quests, quest_id, "triggerEnd"), self.symbols))
+        for layers, ids in ((self.npcs, npcs), (self.objects, things)):
+            for entity in ids:
+                areas |= self.areas_of(layers, entity)
+        return areas
+
     def first_named(self, layers, ids):
         """(id, name) of the first of these the layers can name, or (None, None)."""
         for entity in ids:
@@ -548,7 +635,7 @@ class Source(object):
 
     def starters_for(self, quest_id, side):
         """The NPCs that start a quest for one faction: the shared list, then that faction's fix."""
-        layers = self.quests + [self.faction_quests.get(side, {})]
+        layers = self.quests + self.faction_quests.get(side, [])
         return fold_ids(layers, quest_id, "startedBy", 3)[0]
 
     def starter_side(self, quest_id, npc):
@@ -604,7 +691,7 @@ class Source(object):
             "name": self.quest_name(quest_id),
             "level": number(last(quests, quest_id, "questLevel")),
             "minLevel": number(last(quests, quest_id, "requiredLevel")),
-            "side": forever_side(last(quests, quest_id, "requiredRaces")),
+            "side": forever_side(last(quests, quest_id, "requiredRaces"), self.sides),
             "startedBy": None, "startedById": None, "startedByDisplay": None,
             "startZone": None, "startZoneMap": None,
             "rewards": sorted(self.rewards.get(quest_id, [])),
@@ -704,13 +791,13 @@ def load_forever_areas():
     return areas
 
 
-def forever_side(races):
+def forever_side(races, masks=FOREVER_SIDES):
     """Alliance, Horde or None, from a race mask written as a number or as raceIDs names."""
     sides = set()
     for term in (races or "").split("+"):
         term = term.strip().replace("raceIDs.", "")
         if term.isdigit():
-            sides.update(side for side, mask in FOREVER_SIDES if int(term) & mask)
+            sides.update(side for side, mask in masks if int(term) & mask)
         elif term in RACE_SIDES:
             sides.add(RACE_SIDES[term])
         elif "ALLIANCE" in term:
@@ -810,11 +897,84 @@ def load_era(displays):
         items=layers("Item", "Item", ITEM_KEYS),
         symbols=symbols, zone_names=zone_names, displays=displays,
         area_maps=load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua")),
-        faction_quests=faction_corrections(ERA + "classicQuestFixes.lua"),
+        faction_quests={side: [layer] for side, layer in
+                        faction_corrections(ERA + "classicQuestFixes.lua").items()},
     )
-
     areas = load_era_areas()
+    return areas, file_by_area(source, areas)
 
+
+def load_tbc(displays):
+    """
+    (areas, quests by area) for Burning Crusade.
+
+    Three layers, as QuestieDB builds that flavour: the raw TBC database, the Load()
+    half of the Era fixes for whatever TBC still has (see inherited), then the Load()
+    half of the TBC fixes. The per-faction halves of both quest files say who a giver
+    serves, TBC's over Era's. Zones and dungeons are the tables Era reads, which
+    carry Outland too.
+    """
+    def layers(raw, fixes, keys):
+        base = row_layer("data/TBC/tbc%sDB.lua" % raw, keys)
+        era = corrections(ERA + "classic%sFixes.lua" % fixes, stop_at=FACTION_FIXES)
+        return [
+            base,
+            inherited(era, base),
+            corrections(TBC + "tbc%sFixes.lua" % fixes, stop_at=FACTION_FIXES),
+        ]
+
+    era_sides = faction_corrections(ERA + "classicQuestFixes.lua")
+    tbc_sides = faction_corrections(TBC + "tbcQuestFixes.lua")
+    symbols, zone_names = load_zone_symbols()
+    source = Source(
+        quests=layers("Quest", "Quest", QUEST_KEYS),
+        npcs=layers("Npc", "NPC", NPC_KEYS),
+        objects=layers("Object", "Object", OBJECT_KEYS),
+        items=layers("Item", "Item", ITEM_KEYS),
+        symbols=symbols, zone_names=zone_names, displays=displays,
+        area_maps=load_area_maps(os.path.join(QDB_ROOT, ERA_ZONES, "areaIdToUiMapId.lua")),
+        faction_quests={side: [era_sides[side], tbc_sides[side]] for side in SIDES},
+        sides=TBC_SIDES,
+    )
+    areas = load_era_areas()
+    by_area = file_by_area(source, areas)
+    return areas, by_area, place_in_wings(source, areas, by_area, TBC_COMPLEXES)
+
+
+def place_in_wings(source, areas, by_area, complexes):
+    """
+    Add each quest filed under a complex to the dungeons it is done in, and return the
+    quests that are done in none we can tell.
+
+    The quest's own data decides (see Source.done_in). Only when that places it in no
+    dungeon at all do its objectives get a say, by naming one, which is how Forever's
+    unfiled quests are placed too. A quest done in two dungeons is under both, as an
+    entry of its own in each, because mark_inside writes on the entry. A quest nobody
+    gives and nobody takes is a marker the game keeps for itself, and is placed nowhere.
+    """
+    home = {area: ids[0] for ids in areas.values() for area in ids}
+    filed = [(area, quest) for area in sorted(complexes) for quest in by_area.get(area, [])]
+    unplaced = []
+    for area, quest in filed:
+        if not quest["startedBy"] and not quest.get("endedBy"):
+            unplaced.append(quest)
+            continue
+        found = [home[a] for a in sorted(source.done_in(quest["id"])) if a in home]
+        if not found:
+            found = [ids[0] for name, ids in areas.items() if names_dungeon(quest["text"], name)]
+        if not found:
+            unplaced.append(quest)
+        for dungeon in dict.fromkeys(found):
+            if dungeon != area:
+                by_area.setdefault(dungeon, []).append(copy.deepcopy(quest))
+    return unplaced
+
+
+def file_by_area(source, areas):
+    """
+    Area id -> the entries for the quests filed there, and under ALSO_UNDER's dungeon.
+    A quest whose `zoneOrSort` is not an area and has no ruling is filed nowhere.
+    """
     def also_under(quest_id):
         dungeon = ALSO_UNDER.get(quest_id)
         if not dungeon:
@@ -835,7 +995,7 @@ def load_era(displays):
         quest = source.quest(quest_id)
         for area in dict.fromkeys(filed):
             by_area.setdefault(area, []).append(quest)
-    return areas, by_area
+    return by_area
 
 
 def coverage(quests):
@@ -972,15 +1132,19 @@ def main():
     ap.add_argument("--questiedb", default=QDB_ROOT, metavar="DIR",
                     help="QuestieDB checkout at the pinned commit (default: %(default)s)")
     args = ap.parse_args()
+    if args.flavour not in ("era", "tbc", "forever"):
+        sys.exit("unknown flavour %s: era, tbc or forever" % args.flavour)
 
     QDB_ROOT = args.questiedb
     require_pin(QDB_ROOT)
 
     displays = load_npc_displays()
+    unfiled, unplaced = [], []
     if args.flavour == "forever":
         areas, by_area, unfiled = load_forever(displays)
+    elif args.flavour == "tbc":
+        areas, by_area, unplaced = load_tbc(displays)
     else:
-        unfiled = []
         areas, by_area = load_era(displays)
 
     src_dir = os.path.join(AG_ROOT, "data", "Dungeons", args.flavour)
@@ -1030,6 +1194,12 @@ def main():
     for dungeon, why in skipped:
         note = " (expected: Season of Discovery)" if dungeon in NO_QUESTIE_ENTRY else ""
         print("  skipped %-28s %s%s" % (dungeon, why, note))
+    if unplaced:
+        print("  %d quests filed under a dungeon complex are done in no dungeon the data "
+              "names" % len(unplaced))
+        if args.dry_run:
+            for quest in unplaced:
+                print("    %-6d %s" % (quest["id"], quest["name"]))
 
 
 if __name__ == "__main__":
