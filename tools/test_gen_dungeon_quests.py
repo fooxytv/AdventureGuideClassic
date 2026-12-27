@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for tools/gen_dungeon_quests.py: the QuestieDB pin, the Era layers and the
-rendered file. Every test builds its own tiny checkout; nothing reads a real one.
+"""Tests for tools/gen_dungeon_quests.py: the QuestieDB pin, the Era and Burning
+Crusade layers and the rendered file. Every test builds its own tiny checkout; nothing reads a real one.
 
     python tools/test_gen_dungeon_quests.py
 """
