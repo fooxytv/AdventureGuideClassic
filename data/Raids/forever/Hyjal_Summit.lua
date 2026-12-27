@@ -18,6 +18,7 @@ InstanceService.AddRaid({
 		defeated = 0,
 		encounterID = 3337,
 		loot = {
+			{ id = 18202, filter = "forever" }, -- Eskhandar's Left Claw
 			{ id = 278202, filter = "forever" }, -- Dreampiercer
 			{ id = 278203, filter = "forever" }, -- Moonwoven Leggings
 			{ id = 278204, filter = "forever" }, -- Wildkeeper's Cord
@@ -79,6 +80,7 @@ InstanceService.AddRaid({
 		encounterID = 3339,
 		loot = {
 			{ id = 278218, filter = "forever" }, -- Rumination
+			{ id = 278254, filter = "forever" }, -- Footwraps of the Fallen Watch
 			{ id = 278255, filter = "forever" }, -- Echoesworn Brigandine
 			{ id = 278256, filter = "forever" }, -- Belt of Endless Marches
 			{ id = 278257, filter = "forever" }, -- Spiritbound Wristguards
@@ -87,10 +89,12 @@ InstanceService.AddRaid({
 			{ id = 278260, filter = "forever" }, -- Wraithfang Knives
 			{ id = 278263, filter = "forever" }, -- Spritewing Mantle
 			{ id = 278264, filter = "forever" }, -- Vaelorian's Clutches
+			{ id = 278266, filter = "forever" }, -- Legionstriders
 			{ id = 278267, filter = "forever" }, -- Legguards of the Last Stand
 			{ id = 278268, filter = "forever" }, -- Girdle of Living Granite
 			{ id = 278269, filter = "forever" }, -- Basaltus' Seal
 			{ id = 278498, filter = "forever" }, -- Astraea's Promise
+			{ id = 278520, filter = "forever" }, -- Moonscribe Trousers
 			{ id = 278526, filter = "forever" }, -- Pauldrons of Zin-Azshari
 			{ id = 278539, filter = "forever" }, -- Astral Veil
 			{ id = 279489, filter = "forever" }, -- Starcaller Cord
@@ -106,6 +110,7 @@ InstanceService.AddRaid({
 		defeated = 0,
 		encounterID = 3340,
 		loot = {
+			{ id = 18203, filter = "forever" }, -- Eskhandar's Right Claw
 			{ id = 278219, filter = "forever" }, -- Featherstorm Longbow
 			{ id = 278220, filter = "forever" }, -- Stormwraith's Talon
 			{ id = 278272, filter = "forever" }, -- Belt of Restorative Gales
@@ -206,6 +211,9 @@ InstanceService.AddRaid({
 			{ id = 278412, filter = "forever" }, -- Cloak of the Unerring
 			{ id = 278451, filter = "forever" }, -- Crown of Vigilance
 			{ id = 278502, filter = "forever" }, -- Stillwind's Bindings
+			{ id = 279040, filter = "forever" }, -- Corrupted Boots of the Warden
+			{ id = 279041, filter = "forever" }, -- Corrupted Boots of the Sentinel
+			{ id = 279042, filter = "forever" }, -- Corrupted Boots of the Harbinger
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -288,6 +296,9 @@ InstanceService.AddRaid({
 			{ id = 278463, filter = "forever" }, -- Shriekstep Slippers
 			{ id = 278474, filter = "forever" }, -- Legplates of Mourning
 			{ id = 278505, filter = "forever" }, -- Shackles of Lost Sisters
+			{ id = 279028, filter = "forever" }, -- Corrupted Pauldrons of the Warden
+			{ id = 279029, filter = "forever" }, -- Corrupted Pauldrons of the Sentinel
+			{ id = 279030, filter = "forever" }, -- Corrupted Pauldrons of the Harbinger
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -304,10 +315,12 @@ InstanceService.AddRaid({
 			{ id = 278407, filter = "forever" }, -- Gloves of Flourishing Grace
 			{ id = 278409, filter = "forever" }, -- Ashleaf Treads
 			{ id = 278411, filter = "forever" }, -- Legplates of Predatory Instinct
+			{ id = 278443, filter = "forever" }, -- Leggings of Ancient Council
 			{ id = 278446, filter = "forever" }, -- Cloak of the Verdant Conclave
 			{ id = 278447, filter = "forever" }, -- Sacred Glade Talwar
 			{ id = 278454, filter = "forever" }, -- Astralthorn Dagger
 			{ id = 278455, filter = "forever" }, -- Footwraps of Serenity
+			{ id = 278456, filter = "forever" }, -- Rootbinder's Boots
 			{ id = 278457, filter = "forever" }, -- Starsong Circlet
 			{ id = 278458, filter = "forever" }, -- Bracers of Natural Order
 			{ id = 278459, filter = "forever" }, -- Direclaw Greaves
@@ -328,12 +341,21 @@ InstanceService.AddRaid({
 		defeated = 0,
 		encounterID = 3348,
 		loot = {
+			{ id = 266151, filter = "forever" }, -- Twisted Bough of the World Tree
 			{ id = 278394, filter = "forever" }, -- Drake Root Pauldrons
+			{ id = 278395, filter = "forever" }, -- Band of the Bound Wyrm
 			{ id = 278405, filter = "forever" }, -- Despair's End
+			{ id = 278408, filter = "forever" }, -- Chaps of Faded Reverie
 			{ id = 278429, filter = "forever" }, -- Dreambound Husk
+			{ id = 278441, filter = "forever" }, -- Dreamless Sky Epaulets
+			{ id = 278444, filter = "forever" }, -- Boots of Emerald Lightning
+			{ id = 278448, filter = "forever" }, -- Lucid Slumber Leggings
+			{ id = 278461, filter = "forever" }, -- Secare'alas, Edge of Shattering Skies
 			{ id = 278464, filter = "forever" }, -- Gloves of Bitter Service
 			{ id = 278473, filter = "forever" }, -- Sky-Shorn Bracers
 			{ id = 278475, filter = "forever" }, -- Gorget of Remorse
+			{ id = 278476, filter = "forever" }, -- Bark of the Scale
+			{ id = 278507, filter = "forever" }, -- Dream Prison Shackles
 		},
 		sharedLoot = {},
 		rareLoot = {},
@@ -354,6 +376,9 @@ InstanceService.AddRaid({
 			{ id = 278487, filter = "forever" }, -- Wild God's Favor
 			{ id = 278488, filter = "forever" }, -- Thaloruun, Crown of the Wild King
 			{ id = 278495, filter = "forever" }, -- King's Covenant
+			{ id = 279024, filter = "forever" }, -- Corrupted Chestguard of the Warden
+			{ id = 279025, filter = "forever" }, -- Corrupted Chestguard of the Sentinel
+			{ id = 279026, filter = "forever" }, -- Corrupted Chestguard of the Harbinger
 			{ id = 279482, filter = "forever" }, -- Mantle of Malignant Ascension
 			{ id = 280205, filter = "forever" }, -- Cloak of Wild Majesty
 			{ id = 280207, filter = "forever" }, -- Amalgamation Splitter

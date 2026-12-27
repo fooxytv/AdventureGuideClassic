@@ -18,6 +18,7 @@ InstanceService.AddRaid({
 		defeated = 0,
 		encounterID = 3491,
 		loot = {
+			{ id = 18204, filter = "forever" }, -- Eskhandar's Pelt
 			{ id = 278555, filter = "forever" }, -- Deepscar Knucklebreaker
 			{ id = 278607, filter = "forever" }, -- Auroral Epaulets
 			{ id = 278611, filter = "forever" }, -- Legguards of Bitter Cold
@@ -136,6 +137,9 @@ InstanceService.AddRaid({
 			{ id = 278967, filter = "forever" }, -- Kilt of Eternal Devotion
 			{ id = 278968, filter = "forever" }, -- Mantle of Desire
 			{ id = 278969, filter = "forever" }, -- Idol of Primal Attraction
+			{ id = 279034, filter = "forever" }, -- Corrupted Gloves of the Warden
+			{ id = 279035, filter = "forever" }, -- Corrupted Gloves of the Sentinel
+			{ id = 279036, filter = "forever" }, -- Corrupted Gloves of the Harbinger
 			{ id = 279498, filter = "forever" }, -- Locket of Forbidden Love
 		},
 		sharedLoot = {},
@@ -148,7 +152,18 @@ InstanceService.AddRaid({
 		name = "Del'lynar Songwood",
 		defeated = 0,
 		encounterID = 3487,
-		loot = {}, -- no loot data yet
+		loot = {
+			{ id = 278665, filter = "forever" }, -- Riftbite
+			{ id = 278671, filter = "forever" }, -- Parallax
+			{ id = 278937, filter = "forever" }, -- Flickerstep Treads
+			{ id = 278940, filter = "forever" }, -- Circlet of Preserved Moments
+			{ id = 278941, filter = "forever" }, -- Songwood Grasps
+			{ id = 278943, filter = "forever" }, -- Bracers of Elsewhere
+			{ id = 278945, filter = "forever" }, -- The Uncertain Circle
+			{ id = 278971, filter = "forever" }, -- Gloves of Distant Self
+			{ id = 278975, filter = "forever" }, -- Inverted Stopwatch
+			{ id = 279499, filter = "forever" }, -- Paradox Band
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
@@ -159,7 +174,19 @@ InstanceService.AddRaid({
 		name = "Sonya Darkhallow",
 		defeated = 0,
 		encounterID = 3490,
-		loot = {}, -- no loot data yet
+		loot = {
+			{ id = 269027, filter = "forever" }, -- Sonya's Darkened Glaive
+			{ id = 278944, filter = "forever" }, -- Waistguard of the Inexorable
+			{ id = 278957, filter = "forever" }, -- Buriza-Do Kyanon
+			{ id = 278976, filter = "forever" }, -- Footpads of Final Judgment
+			{ id = 278977, filter = "forever" }, -- Nightwarden Bindings
+			{ id = 278979, filter = "forever" }, -- Warden's Resolve
+			{ id = 278980, filter = "forever" }, -- Hunter's Trophy
+			{ id = 278981, filter = "forever" }, -- Signet of Darkhallow
+			{ id = 279037, filter = "forever" }, -- Corrupted Leggings of the Warden
+			{ id = 279038, filter = "forever" }, -- Corrupted Leggings of the Sentinel
+			{ id = 279039, filter = "forever" }, -- Corrupted Leggings of the Harbinger
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
