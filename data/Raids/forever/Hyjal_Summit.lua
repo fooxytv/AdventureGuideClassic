@@ -766,6 +766,7 @@ InstanceService.AddRaid({
 			{ spell = 1271000 }, -- Crushing Brambles
 			{ spell = 1270262 }, -- Emerald Lightning
 			{ spell = 1270643 }, -- Unstable Dream
+			{ spell = 1270810 }, -- Unstable Dream (the players' buff)
 			{ spell = 1270648 }, -- Dreamless Waking
 		}
 	},

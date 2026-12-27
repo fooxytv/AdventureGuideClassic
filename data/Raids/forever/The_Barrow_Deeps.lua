@@ -478,7 +478,7 @@ InstanceService.AddRaid({
 		overview = {
 			"A demon of the Burning Legion and the raid's hidden ninth boss, reached through the passage that opens at the back of Sonya Darkhallow's room once she has been defeated, resurrected and spoken to. He is optional.",
 			{ heading = "Overview" },
-			"A race against {spell:1289125}. {spell:1295687} splits its damage between everyone in a long cone in front of him, so the raid stacks in it, and {spell:1295719} is healed through. Three marks arrive together again and again: {spell:1295704} on the closest player, {spell:1295767} on the tank, and a second {spell:1295767} on a random player. {spell:1295984} opens a portal at 80%, 60%, 40% and 20% health, bringing Fel Imps, an Enraged Felguard, four Felhunters, and then all three at once along with {spell:1295981}. {spell:1295983} follows the last portal.",
+			"A race against {spell:1289125}. {spell:1295687} splits its damage between everyone in a long cone in front of him, so the raid stacks in it, and {spell:1295719} is healed through. Three marks arrive together again and again: {spell:1295704} on the closest player, {spell:1295809} on the tank, and {spell:1295767} on a random player. {spell:1295984} opens a portal at 80%, 60%, 40% and 20% health, bringing Fel Imps, an Enraged Felguard, four Felhunters, and then all three at once along with {spell:1295981}. {spell:1295983} follows the last portal.",
 			{
 				role = DAMAGE,
 				"Stand in the cone of {spell:1295687} with the rest of the raid. It is shared damage, and fewer people means more for each.",
@@ -495,7 +495,7 @@ InstanceService.AddRaid({
 			{
 				role = TANK,
 				"Be the closest player to him so that {spell:1295704} lands on you, and step away from the raid before it is removed.",
-				"With {spell:1295767} you drop a flame at your feet over and over until it ends. Keep moving round him so that you never stand in one.",
+				"With {spell:1295809} you drop a flame at your feet over and over until it ends. Keep moving round him so that you never stand in one.",
 			}
 		},
 		abilities = {
@@ -504,6 +504,7 @@ InstanceService.AddRaid({
 			{ spell = 1295719 }, -- Rain of Chaos
 			{ spell = 1295704 }, -- Mark of Doom
 			{ spell = 1295767 }, -- Mark of Chaos
+			{ spell = 1295809 }, -- Mark of Chaos (on the tank)
 			{ spell = 1295874 }, -- Hellfire
 			{ spell = 1295984 }, -- Nether Tear
 			{ spell = 1296422 }, -- Fel Blast
