@@ -101,9 +101,13 @@ picks up what Wowhead has learned since.
 Sunken Temple also carry their Season of Discovery raid encounters in the same map
 (difficulties 198, 201, 215).
 
-**The Forever raids have no `DungeonEncounter` rows.** Hyjal Summit (map 2981) and
-The Barrow Deeps (3052) are listed only by their "Defeat the following encounters
-in ..." achievements, whose criteria are creature kills (npc ids) or encounter ids.
+**The Forever raids had no `DungeonEncounter` rows before build 1.60.1.71619.** Until
+then Hyjal Summit (map 2981) and The Barrow Deeps (3052) were listed only by their
+"Defeat the following encounters in ..." achievements, whose criteria are creature
+kills (npc ids) or encounter ids. That fallback remains for a map with no rows. The
+rows name some fights differently from the achievements ("Priestess of the Eclipse"
+for Anara Chillwind); `RENAMES` pairs them. A boss of ours with no `encounterID` is
+not seen by the parser at all, so give every encounter its id.
 
 ### Matching a dropper to a boss
 
