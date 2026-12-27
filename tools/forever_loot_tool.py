@@ -138,7 +138,17 @@ MEMBERS = {
                      "Baelin Ashleaf": "Council of Thorns", "Mave Whisperwind": "Council of Thorns",
                      "Vaelorian": "Time-Lost Battalion", "Basaltus": "Time-Lost Battalion",
                      # Tooltips name the creature; the encounter carries its title.
-                     "Valdrus Blackthorne": "The Wild King", "Kathris": "Kathris the Haunted"},
+                     "Valdrus Blackthorne": "The Wild King", "Kathris": "Kathris the Haunted",
+                     # Our encounters carry DungeonEncounter's name for the fight;
+                     # tooltips and the achievement name the boss in it. Same encounter
+                     # id in each case; Anara Chillwind's npc subtitle is "Priestess of
+                     # the Eclipse".
+                     "Sylvestris Dusksong": "Sylvestris and Stormwraith",
+                     "Anara Chillwind": "Priestess of the Eclipse",
+                     "Elder Minderel": "The Restoration of Ala'ro"},
+    # "Ravus and Darlissa" is the achievement's name for the fight.
+    "The_Barrow_Deeps": {"Ravus": "Torment of the Sayaad", "Darlissa": "Torment of the Sayaad",
+                         "Ravus and Darlissa": "Torment of the Sayaad"},
 }
 # Droppers with at least this many new items that match no boss by name are looked
 # up by npc id, which finds "Bandalar, Summit Guardian" (npc 249790) for the
@@ -154,14 +164,9 @@ RENAMES = {
                          "Warder Stilgiss": "Warder Stilgiss & Verek"},
     "Scholomance": {"Kirtonos": "Kirtonos the Herald",
                     "Ras Frostwhisperer": "Ras Frostwhisper"},
-    # Build 1.60.1.71619 gave the Forever raids DungeonEncounter rows, some named
-    # for the fight where the achievement named the boss. Same encounter id in each
-    # case; Anara Chillwind's npc subtitle is "Priestess of the Eclipse".
-    "Hyjal_Summit": {"Bandalar, Summit Guardian": "Bandalar",
-                     "Sylvestris and Stormwraith": "Sylvestris Dusksong",
-                     "Priestess of the Eclipse": "Anara Chillwind",
-                     "The Restoration of Ala'ro": "Elder Minderel"},
-    "The_Barrow_Deeps": {"Torment of the Sayaad": "Ravus and Darlissa"},
+    # Build 1.60.1.71619 gave the Forever raids DungeonEncounter rows. Our encounters
+    # use those names, except this one, which keeps the achievement's shorter form.
+    "Hyjal_Summit": {"Bandalar, Summit Guardian": "Bandalar"},
 }
 
 

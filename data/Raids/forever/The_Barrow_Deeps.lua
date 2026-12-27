@@ -134,7 +134,7 @@ InstanceService.AddRaid({
 		npcs = { 259911 },
 	},
 	{
-		name = "Ravus and Darlissa",
+		name = "Torment of the Sayaad",
 		defeated = 0,
 		encounterID = 3485,
 		loot = {
@@ -153,7 +153,7 @@ InstanceService.AddRaid({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 259905 },
+		npcs = { 259905 }, -- Ravus; the fight is Ravus and Darlissa
 	},
 	{
 		name = "Sonya Darkhallow",

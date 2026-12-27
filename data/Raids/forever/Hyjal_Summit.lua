@@ -104,7 +104,7 @@ InstanceService.AddRaid({
 		npcs = {}, -- npc id not known yet
 	},
 	{
-		name = "Sylvestris Dusksong",
+		name = "Sylvestris and Stormwraith",
 		defeated = 0,
 		encounterID = 3340,
 		loot = {
@@ -131,7 +131,7 @@ InstanceService.AddRaid({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 257638 },
+		npcs = { 257638 }, -- Sylvestris Dusksong
 	},
 	{
 		name = "Old Gloomlurker",
@@ -214,7 +214,7 @@ InstanceService.AddRaid({
 		npcs = { 250077 },
 	},
 	{
-		name = "Anara Chillwind",
+		name = "Priestess of the Eclipse",
 		defeated = 0,
 		encounterID = 3341,
 		loot = {
@@ -242,10 +242,10 @@ InstanceService.AddRaid({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 249787 },
+		npcs = { 249787 }, -- Anara Chillwind
 	},
 	{
-		name = "Elder Minderel",
+		name = "The Restoration of Ala'ro",
 		defeated = 0,
 		encounterID = 3342,
 		loot = {
@@ -273,7 +273,7 @@ InstanceService.AddRaid({
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 253861 },
+		npcs = { 253861 }, -- Elder Minderel
 	},
 	{
 		name = "Tracker Stillwind",

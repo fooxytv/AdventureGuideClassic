@@ -106,8 +106,9 @@ then Hyjal Summit (map 2981) and The Barrow Deeps (3052) were listed only by the
 "Defeat the following encounters in ..." achievements, whose criteria are creature
 kills (npc ids) or encounter ids. That fallback remains for a map with no rows. The
 rows name some fights differently from the achievements ("Priestess of the Eclipse"
-for Anara Chillwind); `RENAMES` pairs them. A boss of ours with no `encounterID` is
-not seen by the parser at all, so give every encounter its id.
+for Anara Chillwind). Our encounters use the rows' names, and `MEMBERS` points the
+boss a tooltip or achievement names at the fight. A boss of ours with no
+`encounterID` is not seen by the parser at all, so give every encounter its id.
 
 ### Matching a dropper to a boss
 
