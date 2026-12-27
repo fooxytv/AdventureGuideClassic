@@ -97,13 +97,24 @@ one of them, and an item Wowhead has not seen drop names nobody. Level-60 and ra
 coverage is thin for exactly that reason; `--refetch-missing` is how a later run
 picks up what Wowhead has learned since.
 
+**The two Forever raids were also cross-checked by hand against AtlasLoot.** Hyjal
+Summit and The Barrow Deeps were compared boss by boss with AtlasLootClassic Continued
+(All Forever Loot), file `AtlasLootContinued-Forever_13392.zip`, version 13392 of
+2026-12-27, and the gear and tier tokens it lists that no Forever tooltip contradicts
+were added. This tool does not read AtlasLoot; rerun that comparison by hand.
+
 **Only normal-difficulty encounters count.** Blackfathom Deeps, Gnomeregan and
 Sunken Temple also carry their Season of Discovery raid encounters in the same map
 (difficulties 198, 201, 215).
 
-**The Forever raids have no `DungeonEncounter` rows.** Hyjal Summit (map 2981) and
-The Barrow Deeps (3052) are listed only by their "Defeat the following encounters
-in ..." achievements, whose criteria are creature kills (npc ids) or encounter ids.
+**The Forever raids had no `DungeonEncounter` rows before build 1.60.1.71619.** Until
+then Hyjal Summit (map 2981) and The Barrow Deeps (3052) were listed only by their
+"Defeat the following encounters in ..." achievements, whose criteria are creature
+kills (npc ids) or encounter ids. That fallback remains for a map with no rows. The
+rows name some fights differently from the achievements ("Priestess of the Eclipse"
+for Anara Chillwind). Our encounters use the rows' names, and `MEMBERS` points the
+boss a tooltip or achievement names at the fight. A boss of ours with no
+`encounterID` is not seen by the parser at all, so give every encounter its id.
 
 ### Matching a dropper to a boss
 
