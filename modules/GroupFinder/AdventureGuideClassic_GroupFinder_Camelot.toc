@@ -5,6 +5,7 @@
 ## Author: FooxyTV
 ## IconAtlas: groupfinder-eye-frame
 ## Group: AdventureGuideClassic
+## OptionalDeps: LFGModern
 ## X-TocFlavor: camelot
 ## DefaultState: enabled
 ## SavedVariables: LFGModernDB

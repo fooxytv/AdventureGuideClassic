@@ -6,6 +6,9 @@
 -- Standing down (see agc/Guard.lua): exports nothing, undoes the two things our
 -- files did to a standalone LFGModern that loaded first, and says once why this
 -- one is off.
+--
+-- /agcgroup          running: what /lfgmodern does. Standing down: the status.
+-- /agcgroup status   whether this one is on, and what agc/Guard.lua read.
 
 local addonName, ns = ...
 local agc = ns.agc
@@ -87,13 +90,48 @@ local function FindGroup(categoryID, activityIDs)
 	return true
 end
 
+local OFF = "Adventure Guide: Group Finder is off because LFGModern is installed and running,"
+	.. " so only one of them runs; disable LFGModern to use this one."
+
+-- Whether this one is on, then what agc/Guard.lua read, so a wrong stand-down can
+-- be told from one paste.
+local function PrintStatus()
+	print(agc.standingDown and OFF or "Adventure Guide: Group Finder is on.")
+	local saw = agc.saw
+	if saw == nil then
+		print("Adventure Guide: Group Finder found no standalone LFGModern.")
+		return
+	end
+	print(("Adventure Guide: Group Finder saw LFGModern in folder \"%s\" (found by its %s):"
+		.. " loaded %s, state %s, loadable %s, for this character %s."):format(
+		tostring(saw.name), saw.matched == "title" and "title" or "folder name",
+		tostring(saw.loaded), tostring(saw.state), tostring(saw.loadable),
+		saw.guid and tostring(saw.charLoadable) or "unknown"))
+end
+
+-- /agcgroup under a key of its own, never as a second name for /lfgmodern: when
+-- this one stands down, that handler is the standalone copy's. It registers only
+-- SLASH_LFGMODERN1 and SlashCmdList.LFGMODERN, so AGCGROUP collides with nothing.
+_G.SLASH_AGCGROUP1 = "/agcgroup"
+
 if not agc.standingDown then
-	_G.SLASH_LFGMODERN2 = "/agcgroup"
+	SlashCmdList.AGCGROUP = function(message)
+		if (message or ""):lower():match("^%s*status") then
+			PrintStatus()
+		else
+			SlashCmdList.LFGMODERN(message)
+		end
+	end
 	_G.AdventureGuideClassic_GroupFinder = {
 		apiVersion = 1,
 		FindGroup = FindGroup,
 	}
 	return
+end
+
+-- Nothing here to open, so whatever is typed after it, /agcgroup only reports.
+SlashCmdList.AGCGROUP = function()
+	PrintStatus()
 end
 
 -- Our SlashCommands.lua replaced its handler.
@@ -114,12 +152,8 @@ frame:SetScript("OnEvent", function(self, event, name)
 			self:UnregisterEvent("ADDON_LOADED")
 		end
 	elseif event == "PLAYER_LOGIN" then
-		-- What agc/Guard.lua read, so a wrong stand-down can be told from one paste.
-		local saw = agc.saw or {}
-		print(("Adventure Guide: Group Finder is off because LFGModern is enabled. Disable one of them."
-			.. " (%s: loaded %s, state %s, loadable %s, for this character %s)"):format(
-			tostring(saw.name), tostring(saw.loaded), tostring(saw.state), tostring(saw.loadable),
-			saw.guid and tostring(saw.charLoadable) or "unknown"))
+		-- One sentence for the player. /agcgroup has what agc/Guard.lua read.
+		print(OFF)
 		self:UnregisterEvent("PLAYER_LOGIN")
 	end
 end)

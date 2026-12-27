@@ -29,7 +29,10 @@ Neither is shipped.
 - `AdventureGuideClassic_GroupFinder_Mainline.toc`, `AdventureGuideClassic_GroupFinder_Camelot.toc`
   -- the TOCs the game reads. Their `## IconAtlas:` copies `LFGModern.toc`'s
   (the game's LFG eye); `agc_test.lua` fails if upstream changes it and ours
-  is not updated.
+  is not updated. Their `## OptionalDeps: LFGModern` is ours alone: it makes the
+  client load an enabled standalone LFGModern before us, so the guard finds it
+  loaded rather than having to work out that it will be. It goes by folder name,
+  so a renamed folder still takes the "going to" route below.
 - `GroupFinder.xml` -- `Main.xml`'s load list plus our two files.
 - `agc/Guard.lua` -- stands down when a standalone LFGModern has loaded or is going
   to, found by folder name or, for a renamed folder such as a GitHub zip's
@@ -40,9 +43,11 @@ Neither is shipped.
   unticked for the character and not loaded: `GetAddOnInfo` said loadable, the
   enable state was 2 asked by character *name*, 1 asked with no character and 0
   only by GUID; `IsAddOnLoadable` was false only by GUID. So always the GUID, never
-  the name. What it read is kept on `ns.agc.saw` and printed on the "is off" chat
-  line by `agc/Export.lua`.
-- `agc/Export.lua` -- `/agcgroup`, and what Adventure Guide calls.
+  the name. What it read is kept on `ns.agc.saw` and printed by `/agcgroup`.
+- `agc/Export.lua` -- what Adventure Guide calls, the one "is off" chat line at
+  login, and `/agcgroup` under its own key (`SlashCmdList.AGCGROUP`): running, it
+  does what `/lfgmodern` does and `/agcgroup status` prints what the guard read;
+  standing down, it only prints that.
 - `ci/tests/agc_test.lua` -- tests for the above.
 - `SYNC.md` -- this file.
 
