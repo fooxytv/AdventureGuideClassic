@@ -55,7 +55,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "234fd4e8f9b8906b65dc9321ff048c881640cda96a1d91923d01b10f5eb538a1"
+      "sha256": "32e64ed7a1a2286fd6a3074197979588cd8f963e3d6a34297203e855a2fe0528"
     },
     {
       "key": "BonesnoutTheUnbroken",
@@ -74,7 +74,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "1143c9a10a7913c008beac3416158c0fcf676f1c4b660b9055e91ec0397ba362"
+      "sha256": "ec5a52e8ecbd7f00545eca70f62dc0aa66911e47a7c1d4b96db224a091fdfec5"
     },
     {
       "key": "DirehornMatriarch",
@@ -251,7 +251,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "f69e565e596d5b9601f6d7e412a8c27096e026dca2dc1687cde6e1e5e43ba853"
+      "sha256": "00d3e386b0be7594d25c268e0f8def69818c897bc07825e48f67e4a181c68351"
     },
     {
       "key": "ShadeOfTheArchmage",
@@ -288,7 +288,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "c27221b14ad0d155a314e070fbbd491ed01aae35427f50aadd7d846c4c4ad0f2"
+      "sha256": "aaf768d47602dd49abdf67e2aca40ca1229520948130d38d733dae93aaf1272e"
     },
     {
       "key": "TheAbandoned",
@@ -344,7 +344,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "82bfc9e457dab41547f37c5164c2e09e04c6a56733625b6ed16e257e3cffb713"
+      "sha256": "085cf6adf1bee974f8f4a6c7aa70522a29388793aa4573920a63e0081dab7389"
     },
     {
       "key": "UnboundSpirit",
@@ -401,7 +401,7 @@
       "variant": "medium",
       "forced": false,
       "on_head": false,
-      "sha256": "967601303274f9f8d3587e46b890f147194cefd49e9dc7196e64e4c4ce026075"
+      "sha256": "97be9362c0abd04f791d231f16f9444ab67cd199c87b82cee820fd69cae68a6c"
     },
     {
       "key": "Witherfang",
