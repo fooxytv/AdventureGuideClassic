@@ -11,6 +11,9 @@
          Core.lua takes its copy of Compat.IsForever. -->
     <Script file="agc\Guard.lua" />
 
+    <!-- The addon's own words in the client's language, where it has them. -->
+    <Include file="locales/Locales.xml" />
+
     <!-- Logic with no frames in it. -->
     <Include file="services/Services.xml" />
 
