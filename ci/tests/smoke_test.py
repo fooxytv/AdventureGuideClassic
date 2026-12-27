@@ -302,6 +302,75 @@ PROBE = """
         end
     end
 
+    --[[
+        Burning Crusade dungeon quests. Every client loads every quest file, so the
+        service answers for Hellfire Ramparts on all five; what differs by client is
+        whether the dungeon is listed at all, which takes the journal browsing
+        Burning Crusade as well as the client being one.
+
+        A quest file is tied to its instance by name alone. One registered under a
+        name no instance carries -- Magisters' Terrace for our Magister's Terrace --
+        loads without a word and its tab stays empty, so every name is looked up.
+    ]]
+    do
+        local function ids(quests)
+            local parts = { }
+            for _, quest in ipairs(quests) do parts[#parts + 1] = tostring(quest.id) end
+            return table.concat(parts, ",")
+        end
+        local factionWas = _G.UnitFactionGroup
+        out.tbcQuestsAlliance = ids(QuestService.GetQuests("Hellfire Ramparts"))
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.tbcQuestsHorde = ids(QuestService.GetQuests("Hellfire Ramparts"))
+        _G.UnitFactionGroup = factionWas
+
+        local filterWas = SavedVariables.ExpansionFilter
+        SavedVariables.ExpansionFilter = "tbc"
+        out.tbcQuestDungeons = 0
+        for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+            -- Forever lists its own dungeons whatever the journal is browsing.
+            if dungeon.seasonFilter == "tbc" and QuestService.HasQuests(dungeon.name) then
+                out.tbcQuestDungeons = out.tbcQuestDungeons + 1
+            end
+        end
+        SavedVariables.ExpansionFilter = filterWas
+
+        --[[
+            Search is not the service: it returns a quest only when this client
+            lists the quest's instance, as it does for an instance or its loot. A
+            Burning Crusade quest is found on the TBC client with the journal
+            browsing Burning Crusade and nowhere else, a Forever quest on Forever
+            alone, and a Deadmines quest wherever The Deadmines is listed.
+        ]]
+        local function searched(text)
+            local parts = { }
+            for _, result in ipairs(SearchService.SearchQuests(text)) do
+                parts[#parts + 1] = result.sourceName .. ":" .. result.quest.id
+                    .. ":" .. ((result.instance == InstanceService.FindFilteredInstance(result.sourceName)) and 1 or 0)
+            end
+            return table.concat(parts, ",")
+        end
+        out.searchEraQuest = searched("red silk bandanas")
+        out.searchForeverQuest = searched("a bit of wet work")
+        out.searchTbcQuestBrowsingClassic = searched("weaken the ramparts")
+        SavedVariables.ExpansionFilter = "tbc"
+        out.searchTbcQuest = searched("weaken the ramparts")
+        out.searchEraQuestBrowsingTbc = searched("red silk bandanas")
+        SavedVariables.ExpansionFilter = filterWas
+
+        local orphans, seen = { }, { }
+        for _, entry in ipairs(QuestService.GetAllQuests()) do
+            if not seen[entry.instanceName] then
+                seen[entry.instanceName] = true
+                if not InstanceService.GetInstanceByName(entry.instanceName) then
+                    orphans[#orphans + 1] = entry.instanceName
+                end
+            end
+        end
+        table.sort(orphans)
+        out.questFilesWithoutInstance = table.concat(orphans, ",")
+    end
+
     -- One item per tag, so the filter's verdict per client is visible at a glance.
     local encounter = { loot = {
         { id = 1, filter = "all" },
@@ -2059,7 +2128,8 @@ PROBE = """
         level, so nothing but the quest term can put it first. Both are unvisited and
         neither is wishlisted, so the other terms cancel.
 
-        Quest data ships for Era's nineteen dungeons and Forever's nine. All five
+        Quest data ships for Era's nineteen dungeons, Burning Crusade's sixteen and
+        Forever's nine. All five
         clients list at least one of them today, so the -1 branch below is a guard
         rather than a path any of them takes: a client that listed none would
         otherwise record a pass for a rule it never checked.
@@ -5675,8 +5745,8 @@ PROBE = """
                 startZone = "Depths Sub Area", startsInside = true },
             { id = 990032, name = "Probe Orphan" },
         })
-        local byNameWas = InstanceService.GetInstanceByName
-        InstanceService.GetInstanceByName = function(name)
+        local byNameWas = InstanceService.FindFilteredInstance
+        InstanceService.FindFilteredInstance = function(name)
             if name == "__QuestHelpProbe" then return { name = name } end
             return byNameWas(name)
         end
@@ -5696,7 +5766,7 @@ PROBE = """
         _G.UnitFactionGroup = factionWas
         out.searchQuestGiverInside = found("probe cellarman")
         out.searchQuestNoGiver = found("probe orphan")
-        InstanceService.GetInstanceByName = byNameWas
+        InstanceService.FindFilteredInstance = byNameWas
         QuestService.Register("__QuestHelpProbe", nil)
     end
 
@@ -6049,6 +6119,11 @@ GUIDE_EXPECTED = {
 # Quest help data. Every client loads every quest file, so the answers are the same
 # on all five.
 QUEST_HELP_EXPECTED = {
+    # Hellfire Ramparts: Dark Tidings, from the letter a boss drops, and Weaken the
+    # Ramparts are each one quest id per faction, and the heroic daily is either side's.
+    "tbcQuestsAlliance": "9587,9575,11354",
+    "tbcQuestsHorde": "9588,9572,11354",
+    "questFilesWithoutInstance": "",
     "questDataProblems": "",
     "questDataHasPoints": 1,
     "questDataPointsArePercent": 1,
@@ -6104,6 +6179,11 @@ QUEST_HELP_EXPECTED = {
     "searchQuestGiverHorde": "/Probe Errand:Horde Herald:Zone A",
     "searchQuestGiverInside": "Probe Cellar:Probe Cellarman:inside the dungeon",
     "searchQuestNoGiver": "Probe Orphan:nil:nil",
+    # instance:quest id:whether the instance is the one this client lists. The
+    # Deadmines is listed on all five; with the journal browsing Classic, which is
+    # where it starts, no Burning Crusade dungeon is listed even on the TBC client.
+    "searchEraQuest": "The Deadmines:214:1",
+    "searchTbcQuestBrowsingClassic": "",
     "retainScrollPosition": "nil,nil,retain",
     # Waypoints: the word is the route taken, and what follows the colon is every call
     # that reached the client, in order.
@@ -6537,6 +6617,7 @@ EXPECTED = {
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 1, "combatLogAvailable": 1,
         "loot": "1,2,4,7", "dungeons": 19, "raids": 6, "questDungeons": 17,
+        "tbcQuestDungeons": 0, "searchTbcQuest": "",
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -6665,6 +6746,7 @@ EXPECTED = {
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
         **QUEST_HELP_EXPECTED,
+        "searchForeverQuest": "",
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -6681,6 +6763,7 @@ EXPECTED = {
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 1, "isEra": 0, "combatLogAvailable": 1,
         "loot": "1,3,4", "dungeons": 18, "raids": 10, "questDungeons": 14,
+        "tbcQuestDungeons": 0, "searchTbcQuest": "",
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -6809,6 +6892,7 @@ EXPECTED = {
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
         **QUEST_HELP_EXPECTED,
+        "searchForeverQuest": "",
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "872",
@@ -6825,6 +6909,11 @@ EXPECTED = {
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
         "isVanillaLoot": 0, "isSoD": 0, "isEra": 0, "combatLogAvailable": 1,
         "loot": "1,5,7", "dungeons": 19, "raids": 6, "questDungeons": 17,
+        # All sixteen Burning Crusade dungeons, once the journal is browsing them.
+        "tbcQuestDungeons": 16,
+        # Search finds their quests then, and no longer The Deadmines' -- as it
+        # finds the instances themselves.
+        "searchTbcQuest": "Hellfire Ramparts:9575:1", "searchEraQuestBrowsingTbc": "",
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -6953,6 +7042,7 @@ EXPECTED = {
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
         **QUEST_HELP_EXPECTED,
+        "searchForeverQuest": "",
         **ENCOUNTER_TAGS_NOT_FOREVER,
         "trackerForeverTotal": -1,
         "trackerWishlistFiltered": "5187",
@@ -6988,6 +7078,7 @@ EXPECTED = {
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
         "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
+        "tbcQuestDungeons": 0, "searchTbcQuest": "",
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -7116,6 +7207,7 @@ EXPECTED = {
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
         **QUEST_HELP_EXPECTED,
+        "searchForeverQuest": "Alcaz Prison:96381:1",
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
@@ -7136,6 +7228,7 @@ EXPECTED = {
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
         "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
+        "tbcQuestDungeons": 0, "searchTbcQuest": "",
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -7264,6 +7357,7 @@ EXPECTED = {
         **PROBE_EXPECTED,
         **UPGRADE_EXPECTED,
         **QUEST_HELP_EXPECTED,
+        "searchForeverQuest": "Alcaz Prison:96381:1",
         **ENCOUNTER_TAGS_FOREVER,
         "trackerForeverTotal": 5,
         # The Deadmines' seven plus Forever's Sneed and Miner Johnson.
