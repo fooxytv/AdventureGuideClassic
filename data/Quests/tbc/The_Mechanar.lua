@@ -15,6 +15,23 @@ select(2, ...).SetupGlobalFacade()
 
 QuestService.Register("The Mechanar", {
 	{
+		id = 10665,
+		name = "Fresh From the Mechanar",
+		level = 69,
+		minLevel = 67,
+		startedBy = "David Wayne",
+		startZone = "Terokkar Forest",
+		startZoneMap = 1952,
+		startedById = 21465,
+		startAt = { 77.58, 38.72 },
+		objective = "David Wayne at Wayne's Retreat wants you to bring him an Overcharged Manacell.",
+		endedBy = "David Wayne",
+		endZone = "Terokkar Forest",
+		endZoneMap = 1952,
+		endAt = { 77.58, 38.72 },
+		requires = { { id = 10664, name = "Additional Materials" } },
+	},
+	{
 		id = 10704,
 		name = "How to Break Into the Arcatraz",
 		level = 70,

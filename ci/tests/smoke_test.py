@@ -3458,10 +3458,10 @@ PROBE = """
 # Quest help data. Every client loads every quest file, so the answers are the same
 # on all five.
 QUEST_HELP_EXPECTED = {
-    # Hellfire Ramparts: Weaken the Ramparts is one quest id per faction, and the
-    # heroic daily is either side's.
-    "tbcQuestsAlliance": "9575,11354",
-    "tbcQuestsHorde": "9572,11354",
+    # Hellfire Ramparts: Dark Tidings, from the letter a boss drops, and Weaken the
+    # Ramparts are each one quest id per faction, and the heroic daily is either side's.
+    "tbcQuestsAlliance": "9587,9575,11354",
+    "tbcQuestsHorde": "9588,9572,11354",
     "questFilesWithoutInstance": "",
     "questDataProblems": "",
     "questDataHasPoints": 1,
