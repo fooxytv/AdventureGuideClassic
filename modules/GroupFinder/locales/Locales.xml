@@ -1,0 +1,10 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.blizzard.com/wow/ui/
+..\FrameXML\UI.xsd">
+
+    <!-- Each file does nothing unless the client is in its language. English
+         has no file: it is the text given where each string is used. -->
+    <Script file="deDE.lua" />
+    <Script file="frFR.lua" />
+    <Script file="esES.lua" />
+    <Script file="ruRU.lua" />
+</Ui>

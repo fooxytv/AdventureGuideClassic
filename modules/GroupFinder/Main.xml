@@ -4,6 +4,9 @@
     <!-- Client detection. Must load before anything that branches on the client. -->
     <Script file="Compat.lua" />
 
+    <!-- The addon's own words in the client's language, where it has them. -->
+    <Include file="locales/Locales.xml" />
+
     <!-- Logic with no frames in it. -->
     <Include file="services/Services.xml" />
 

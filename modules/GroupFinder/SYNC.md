@@ -4,18 +4,22 @@ This folder is the addon "Adventure Guide: Group Finder". Most of it is a copy o
 LFGModern, which is developed in its own repository and copied in here.
 
 - Upstream: `fooxytv/LFGModern`, branch `main`
-- Imported commit: `02e8572a9082cea6e056082e7e91607bde72e0a8`
+- Imported commit: `08ba5e96dd24f0af0bdbb422e5c43050941989de` (v0.1.5)
 
 ## Upstream files (copied unchanged; never edit them here)
 
 `LFGModern.toc`, `Main.xml`, `Compat.lua`, `Core.lua`, `SlashCommands.lua`,
-`README.md`, `.luacheckrc`, `services/` (`Model.lua`, `Quest.lua`, `Requests.lua`,
-`Who.lua`, `Services.xml`), `ui/` (`Frame.lua`, `Category.lua`, `Search.lua`,
-`Create.lua`, `Requests.lua`, `Who.lua`, `QuestTracker.lua`, `QuestieTracker.lua`,
-`EllesmereTracker.lua`, `UI.xml`),
+`README.md`, `.luacheckrc`, `locales/` (`deDE.lua`, `esES.lua`, `frFR.lua`,
+`ruRU.lua`, `Locales.xml`), `services/` (`PlayerName.lua`, `Model.lua`, `Quest.lua`,
+`Requests.lua`, `Who.lua`, `Comm.lua`, `Options.lua`, `Applications.lua`,
+`Services.xml`), `ui/` (`Frame.lua`, `Category.lua`, `SignUp.lua`, `Search.lua`,
+`Create.lua`, `Requests.lua`, `RequestDemo.lua`, `Who.lua`, `Options.lua`,
+`trackers/` (`FindGroupButton.lua`, `Blizzard.lua`, `Questie.lua`, `Ellesmere.lua`),
+`UI.xml`),
 `ci/tests/model_test.lua`, `ci/tests/ui_smoke_test.lua`.
 
-Not imported: `.github/`, `ci/scripts/`, `docs/`, `.gitattributes`, `.gitignore`.
+Not imported: `.github/`, `ci/scripts/`, `ci/build/`, `docs/`, `CLAUDE.md`,
+`.gitattributes`, `.gitignore`.
 
 `LFGModern.toc` and `Main.xml` are kept only so upstream's tests run unmodified.
 Neither is shipped.
@@ -49,7 +53,7 @@ Neither is shipped.
 2. See what changed:
 
    ```sh
-   diff -rq --strip-trailing-cr -x .git -x .github -x .gitignore -x .gitattributes -x scripts -x docs <up> modules/GroupFinder
+   diff -rq --strip-trailing-cr -x .git -x .github -x .gitignore -x .gitattributes -x scripts -x build -x CLAUDE.md -x docs <up> modules/GroupFinder
    ```
 
    "Only in modules/GroupFinder" must list only our files. Anything else there was
@@ -58,7 +62,7 @@ Neither is shipped.
 
    ```sh
    cp <up>/{LFGModern.toc,Main.xml,Compat.lua,Core.lua,SlashCommands.lua,README.md,.luacheckrc} modules/GroupFinder/
-   cp -r <up>/services <up>/ui modules/GroupFinder/
+   cp -r <up>/locales <up>/services <up>/ui modules/GroupFinder/
    cp <up>/ci/tests/*.lua modules/GroupFinder/ci/tests/
    ```
 
@@ -67,7 +71,9 @@ Neither is shipped.
    our two TOCs. `agc_test.lua` fails when the load lists drift. If upstream adds a
    test file under `ci/tests/`, add a CI step for it.
 5. Run the three tests from `modules/GroupFinder` (`lua` in CI, `nvim -l` works
-   locally):
+   locally, except that `ui_smoke_test.lua` since 0.1.5 counts with a `__len`
+   metamethod on a table, which needs Lua 5.2 or later: under `nvim -l`, which is
+   LuaJIT, its five "ping" checks under "Sign-up messages" fail and the rest pass):
 
    ```sh
    lua ci/tests/model_test.lua

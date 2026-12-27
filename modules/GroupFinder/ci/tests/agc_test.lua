@@ -163,7 +163,7 @@ end
 expected[#expected + 1] = "agc/Export.lua"
 local ours = ScriptList(TOCS[1])
 check(SameList(ours, expected), "GroupFinder.xml is Main.xml plus agc/Guard.lua after Compat.lua and agc/Export.lua last")
-check(#ours == 18, "our TOC reaches 18 files (" .. #ours .. ")")
+check(#ours == 30, "our TOC reaches 30 files (" .. #ours .. ")")
 
 ---------------------------------------------------------------------------
 -- Fake client
@@ -232,8 +232,8 @@ local theirDB, staleDB = { position = "theirs" }, { position = "stale" }
 local ns
 
 -- Resets every global the files read or write, sets up the world, loads the
--- module through our TOC. world.bare leaves everything but CreateFrame and
--- SlashCmdList undefined. world.theirs describes a standalone LFGModern: nil for
+-- module through our TOC. world.bare leaves everything but CreateFrame,
+-- SlashCmdList and GetLocale undefined. world.theirs describes a standalone LFGModern: nil for
 -- not installed (GetAddOnInfo raises), else { loadable =, reason =, enabled = }.
 --
 -- enabled is the addon's enable state for this character: 0 off, 2 on. Left out,
@@ -258,6 +258,10 @@ local function fresh(world)
 	C_AddOns, C_LFGList, C_LFGInfo, C_Timer, C_CVar, Enum = nil, nil, nil, nil, nil, nil
 	LFGVanilla_ToggleFrame, LFGVanilla_ShowFrame, LFGParentFrame = nil, nil, nil
 	UnitLevel, UnitName, UnitGUID, UNKNOWNOBJECT, GetAddOnEnableState = nil, nil, nil, nil, nil
+	C_ChatInfo, C_FriendList, Settings, Ambiguate, GetTime = nil, nil, nil, nil, nil
+	hooksecurefunc, LFGInvitePopup_Update, ChatFrame_AddMessageEventFilter = nil, nil, nil
+	-- locales/*.lua ask at file scope which language the client is in.
+	GetLocale = function() return "enUS" end
 	print = function(...)
 		local parts = {}
 		for i = 1, select("#", ...) do
@@ -384,6 +388,7 @@ local function fresh(world)
 			GetAvailableCategories = function() return { 2 } end,
 			GetAvailableActivities = function(categoryID) return CATEGORY_ACTIVITIES[categoryID] or {} end,
 			GetActiveEntryInfo = function() return nil end,
+			HasActiveEntryInfo = function() return false end,
 		}
 		C_LFGInfo = { CanPlayerUsePremadeGroup = function() return world.canUse ~= false end }
 		C_Timer = { After = record("After") }
@@ -392,6 +397,25 @@ local function fresh(world)
 		UnitLevel = function() return 20 end
 		LFGVanilla_ToggleFrame, LFGVanilla_ShowFrame = theirToggle, theirShow
 		LFGParentFrame = NewFrame()
+		-- What a running copy reaches for at login and when another player's
+		-- copy messages it: the addon-message prefix, the chat filter that
+		-- hides "player not found", the options page and the invite window.
+		C_ChatInfo = {
+			RegisterAddonMessagePrefix = record("RegisterPrefix", true),
+			SendAddonMessage = record("AddonMessage", 0),
+		}
+		C_FriendList = { IsIgnored = function() return false end }
+		Ambiguate = function(name) return name end
+		GetTime = function() return 1000 end
+		ChatFrame_AddMessageEventFilter = record("ChatFilter")
+		Settings = {
+			RegisterVerticalLayoutCategory = record("SettingsCategory", {}),
+			RegisterProxySetting = record("SettingsSetting", {}),
+			CreateCheckbox = record("SettingsCheckbox"),
+			RegisterAddOnCategory = record("SettingsAddOnCategory"),
+		}
+		hooksecurefunc = record("hooksecurefunc")
+		LFGInvitePopup_Update = function() end
 	end
 
 	if world.before then
@@ -406,26 +430,51 @@ local function fresh(world)
 end
 
 ---------------------------------------------------------------------------
--- File scope needs only CreateFrame and SlashCmdList
+-- File scope needs only CreateFrame, SlashCmdList and GetLocale
 ---------------------------------------------------------------------------
 
 local ok, err = pcall(fresh, { bare = true })
-check(ok, "loads with only CreateFrame and SlashCmdList defined (" .. tostring(err) .. ")")
+check(ok, "loads with only CreateFrame, SlashCmdList and GetLocale defined (" .. tostring(err) .. ")")
 check(ok and ns.agc and ns.agc.standingDown == false, "bare: not standing down")
 
 ---------------------------------------------------------------------------
 -- A: alone, and D: installed but disabled. The module runs.
 ---------------------------------------------------------------------------
 
+-- Another player's copy asking whether ours is there. A running copy answers
+-- with one PONG; two running copies would answer twice.
+local function Ping()
+	Fire("CHAT_MSG_ADDON", "LFGModern", "1\tPING", "WHISPER", "Anna-Realm")
+end
+
 local function Runs(label, world)
 	fresh(world)
 	Fire("ADDON_LOADED", ADDON)
 	Fire("PLAYER_LOGIN")
+	Ping()
 	check(LFGVanilla_ToggleFrame ~= theirToggle and LFGVanilla_ShowFrame ~= theirShow, label .. ": wraps the game's openers")
 	check(SLASH_LFGMODERN1 == "/lfgmodern", label .. ": /lfgmodern")
 	check(SLASH_LFGMODERN2 == "/agcgroup", label .. ": /agcgroup")
 	check(ns.agc.standingDown == false, label .. ": not standing down")
 	check(#prints == 0, label .. ": prints nothing")
+	check(count("RegisterPrefix") == 1 and last("RegisterPrefix").args[1] == "LFGModern", label .. ": registers the LFGModern message prefix once")
+	check(count("ChatFilter") == 1, label .. ": adds its chat filter once")
+	check(count("SettingsAddOnCategory") == 1, label .. ": adds its options page once")
+	check(count("hooksecurefunc") == 1 and last("hooksecurefunc").args[1] == "LFGInvitePopup_Update", label .. ": hooks the invite window once")
+	check(count("AddonMessage") == 1 and last("AddonMessage").args[2]:find("^1\tPONG") ~= nil
+		and last("AddonMessage").args[4] == "Anna-Realm", label .. ": answers another copy's ping once")
+end
+
+-- Standing down: none of what a running copy does at login or on a message, so
+-- with a standalone LFGModern there as well each of these happens once, not twice.
+local function Silent(label)
+	Ping()
+	check(count("RegisterPrefix") == 0, label .. ": does not register the message prefix")
+	check(count("ChatFilter") == 0, label .. ": adds no chat filter")
+	check(count("SettingsCategory") == 0 and count("SettingsAddOnCategory") == 0, label .. ": adds no options page")
+	check(count("hooksecurefunc") == 0, label .. ": hooks nothing")
+	check(count("AddonMessage") == 0, label .. ": does not answer another copy's ping")
+	check(LFGListUtil_FindQuestGroup == nil, label .. ": does not supply LFGListUtil_FindQuestGroup")
 end
 
 Runs("A", { theirs = nil })
@@ -457,6 +506,7 @@ check(SLASH_LFGMODERN2 == nil, "B: no /agcgroup")
 check(count("LoadAddOn") == 0, "B: loads nothing")
 check(#prints == 1 and prints[1]:find("LFGModern", 1, true) ~= nil, "B: one chat line naming LFGModern")
 check(AdventureGuideClassic_GroupFinder == nil, "B: exports nothing")
+Silent("B")
 
 ---------------------------------------------------------------------------
 -- C: LFGModern enabled, loading after us. Ours stands down before it arrives.
@@ -471,6 +521,14 @@ check(LFGVanilla_ToggleFrame == theirToggle and LFGVanilla_ShowFrame == theirSho
 check(SLASH_LFGMODERN2 == nil, "C: no /agcgroup")
 check(#prints == 1, "C: one chat line")
 check(AdventureGuideClassic_GroupFinder == nil, "C: exports nothing")
+Silent("C")
+-- It loads now, after us: its slash handler and saved variables replace ours,
+-- and we put nothing back over them.
+SlashCmdList.LFGMODERN = theirSlash
+LFGModernDB = theirDB
+Fire("ADDON_LOADED", "LFGModern")
+Fire("PLAYER_LOGIN")
+check(SlashCmdList.LFGMODERN == theirSlash and LFGModernDB == theirDB, "C: once it has loaded, its slash handler and LFGModernDB stay")
 
 ---------------------------------------------------------------------------
 -- E: the standalone copy under another folder name (a GitHub zip unpacks as
