@@ -255,6 +255,52 @@ PROBE = """
         end
     end
 
+    --[[
+        Burning Crusade dungeon quests. Every client loads every quest file, so the
+        service answers for Hellfire Ramparts on all five; what differs by client is
+        whether the dungeon is listed at all, which takes the journal browsing
+        Burning Crusade as well as the client being one.
+
+        A quest file is tied to its instance by name alone. One registered under a
+        name no instance carries -- Magisters' Terrace for our Magister's Terrace --
+        loads without a word and its tab stays empty, so every name is looked up.
+    ]]
+    do
+        local function ids(quests)
+            local parts = { }
+            for _, quest in ipairs(quests) do parts[#parts + 1] = tostring(quest.id) end
+            return table.concat(parts, ",")
+        end
+        local factionWas = _G.UnitFactionGroup
+        out.tbcQuestsAlliance = ids(QuestService.GetQuests("Hellfire Ramparts"))
+        _G.UnitFactionGroup = function() return "Horde", "Horde" end
+        out.tbcQuestsHorde = ids(QuestService.GetQuests("Hellfire Ramparts"))
+        _G.UnitFactionGroup = factionWas
+
+        local filterWas = SavedVariables.ExpansionFilter
+        SavedVariables.ExpansionFilter = "tbc"
+        out.tbcQuestDungeons = 0
+        for _, dungeon in ipairs(InstanceService.GetDungeons()) do
+            -- Forever lists its own dungeons whatever the journal is browsing.
+            if dungeon.seasonFilter == "tbc" and QuestService.HasQuests(dungeon.name) then
+                out.tbcQuestDungeons = out.tbcQuestDungeons + 1
+            end
+        end
+        SavedVariables.ExpansionFilter = filterWas
+
+        local orphans, seen = { }, { }
+        for _, entry in ipairs(QuestService.GetAllQuests()) do
+            if not seen[entry.instanceName] then
+                seen[entry.instanceName] = true
+                if not InstanceService.GetInstanceByName(entry.instanceName) then
+                    orphans[#orphans + 1] = entry.instanceName
+                end
+            end
+        end
+        table.sort(orphans)
+        out.questFilesWithoutInstance = table.concat(orphans, ",")
+    end
+
     -- One item per tag, so the filter's verdict per client is visible at a glance.
     local encounter = { loot = {
         { id = 1, filter = "all" },
@@ -2012,7 +2058,8 @@ PROBE = """
         level, so nothing but the quest term can put it first. Both are unvisited and
         neither is wishlisted, so the other terms cancel.
 
-        Quest data ships for Era's nineteen dungeons and Forever's nine. All five
+        Quest data ships for Era's nineteen dungeons, Burning Crusade's sixteen and
+        Forever's nine. All five
         clients list at least one of them today, so the -1 branch below is a guard
         rather than a path any of them takes: a client that listed none would
         otherwise record a pass for a rule it never checked.
@@ -3411,6 +3458,11 @@ PROBE = """
 # Quest help data. Every client loads every quest file, so the answers are the same
 # on all five.
 QUEST_HELP_EXPECTED = {
+    # Hellfire Ramparts: Weaken the Ramparts is one quest id per faction, and the
+    # heroic daily is either side's.
+    "tbcQuestsAlliance": "9575,11354",
+    "tbcQuestsHorde": "9572,11354",
+    "questFilesWithoutInstance": "",
     "questDataProblems": "",
     "questDataHasPoints": 1,
     "questDataPointsArePercent": 1,
@@ -3697,6 +3749,7 @@ EXPECTED = {
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 1, "combatLogAvailable": 1,
         "loot": "1,2,4,7", "dungeons": 19, "raids": 6, "questDungeons": 17,
+        "tbcQuestDungeons": 0,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3836,6 +3889,7 @@ EXPECTED = {
         "flavor": "era", "isForever": 0, "isClassicLine": 1, "isEraClient": 1,
         "isVanillaLoot": 1, "isSoD": 1, "isEra": 0, "combatLogAvailable": 1,
         "loot": "1,3,4", "dungeons": 18, "raids": 10, "questDungeons": 14,
+        "tbcQuestDungeons": 0,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -3975,6 +4029,8 @@ EXPECTED = {
         "flavor": "tbc", "isForever": 0, "isClassicLine": 1, "isEraClient": 0,
         "isVanillaLoot": 0, "isSoD": 0, "isEra": 0, "combatLogAvailable": 1,
         "loot": "1,5,7", "dungeons": 19, "raids": 6, "questDungeons": 17,
+        # All sixteen Burning Crusade dungeons, once the journal is browsing them.
+        "tbcQuestDungeons": 16,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "CharacterFrameTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -4133,6 +4189,7 @@ EXPECTED = {
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
         "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
+        "tbcQuestDungeons": 0,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
@@ -4276,6 +4333,7 @@ EXPECTED = {
         "flavor": "forever", "isForever": 1, "isClassicLine": 0, "isEraClient": 0,
         "isVanillaLoot": 1, "isSoD": 0, "isEra": 0, "combatLogAvailable": 0,
         "loot": "1,2,4,6,7", "dungeons": 28, "raids": 2, "questDungeons": 26,
+        "tbcQuestDungeons": 0,
         "spellName": "Spell 123", "spellIcon": 1, "tabTemplateExists": 1,
         "tabTemplate": "PanelTabButtonTemplate",
         "seasonBeforeStart": "none",
