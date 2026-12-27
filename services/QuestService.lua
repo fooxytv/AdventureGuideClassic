@@ -418,8 +418,15 @@ end
 	`role` is "start" or "turnin" and says which end of the quest the place is; both it
 	and `questID` are nil for a mark made by SetMarkAt, which belongs to no quest.
 	`x` and `y` are 0..1 on `mapID`, `title` is the place's name, and `waypoint` is what
-	Compat.SetWaypoint answered: "native" when the game's own waypoint was set as well,
-	"marker" when ours is all there is.
+	Compat.SetWaypoint answered, which decides who draws the mark:
+
+	  "native"  the game's own waypoint was set, and its pin is the mark. We draw
+	            nothing, and the mark lasts only as long as that pin is ours.
+	  "marker"  there was no waypoint to set, or setting it failed: our own marker
+	            is the mark (ui/MapMarker.lua).
+
+	The word is to be relied on: Compat.SetWaypoint answers "native" only once the
+	client's call to set the waypoint has returned without raising.
 
 	Not saved. After a reload the mark is forgotten, and a waypoint we set stays where
 	it is until the player clears it.
@@ -504,13 +511,40 @@ function QuestService.SetMarkAt(mapID, x, y, title)
 	return PlaceMark(nil, nil, mapID, x, y, title)
 end
 
+--[[
+	A mark carried by the game's pin goes when that pin does: the player removed it
+	from the map, or put their own somewhere else. Their pin is not touched -- DropMark
+	only ever clears a waypoint that is still ours, and this one is not.
+
+	Run when the client says the waypoint changed, and again whenever the mark is asked
+	for, so a client without that event still catches up the next time a quest row or
+	the map looks. Setting and clearing our own waypoint also raise the event; by then
+	the waypoint reads back as ours, or there is no mark, and nothing happens.
+]]
+local function FollowWaypoint()
+	if not mark or mark.waypoint ~= "native" then return end
+	if not Compat.IsWaypointLost() then return end
+	DropMark()
+	NotifyMarkChanged()
+end
+
 function QuestService.GetMark()
+	FollowWaypoint()
 	return mark
 end
 
--- The mark when it is on this map, else nil: what the map marker draws.
+-- The mark when our own marker is what shows it, else nil: one the game's pin
+-- carries is not ours to draw.
+function QuestService.GetMarker()
+	local current = QuestService.GetMark()
+	if current and current.waypoint ~= "native" then return current end
+	return nil
+end
+
+-- That marker when it is on this map, else nil: what ui/MapMarker.lua draws.
 function QuestService.GetMarkOn(mapID)
-	if mark and mapID and mark.mapID == mapID then return mark end
+	local marker = QuestService.GetMarker()
+	if marker and mapID and marker.mapID == mapID then return marker end
 	return nil
 end
 
@@ -539,9 +573,16 @@ local function ReconcileMark()
 	if done then QuestService.ClearMark() end
 end
 
+-- USER_WAYPOINT_UPDATED is the game saying its waypoint was set, moved or removed. A
+-- client without the event refuses the registration, which Compat.RegisterEvents
+-- swallows, and the mark is then followed only when it is asked for.
 local markFrame = CreateFrame("Frame")
-markFrame:SetScript("OnEvent", ReconcileMark)
-Compat.RegisterEvents(markFrame, "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE")
+markFrame:SetScript("OnEvent", function()
+	FollowWaypoint()
+	ReconcileMark()
+end)
+Compat.RegisterEvents(markFrame, "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
+	"USER_WAYPOINT_UPDATED")
 
 function QuestService.HasQuests(instanceName)
 	if not instanceName then return false end

@@ -321,8 +321,8 @@ end
 	PlanWaypoint answers without doing anything, so a tooltip can say what a click will
 	do before it is clicked:
 
-	  "native"  the waypoint can be set on this map, and our marker is drawn too
-	  "marker"  the map is usable, but there is no waypoint to set: our marker alone
+	  "native"  the waypoint can be set on this map, and the game's pin is the mark
+	  "marker"  the map is usable, but there is no waypoint to set: our marker instead
 	  nil       this client does not know the map; nothing can be marked on it
 ]]
 local function CanSetNativeWaypoint(mapID)
@@ -372,18 +372,43 @@ end
 -- Coordinates come back from the client as floats, so "the same place" is a tolerance.
 local WAYPOINT_TOLERANCE = 0.001
 
-local function IsStillOurWaypoint()
-	-- A client that cannot be asked gives no way to tell ours from one the player has
-	-- placed since. Removing the player's is the worse mistake, so it is not ours.
-	if not C_Map.GetUserWaypoint then return false end
+--[[
+	What has become of the waypoint we set, read back from the client:
+
+	  "ours"     it is still where we put it
+	  "gone"     there is none now, or the one there is somewhere else: the player
+	             removed ours or placed their own
+	  "unknown"  it cannot be read, or reads back in a shape we do not recognise
+
+	"unknown" is neither of the others on purpose. Ours cannot be told from the
+	player's there, so it is not cleared -- removing the player's is the worse mistake
+	-- and it is not called lost either.
+]]
+local function ReadOurWaypoint()
+	if not (C_Map and C_Map.GetUserWaypoint) then return "unknown" end
 	local ok, point = pcall(C_Map.GetUserWaypoint)
-	if not ok or type(point) ~= "table" then return false end
+	if not ok then return "unknown" end
+	if point == nil then return "gone" end
+	if type(point) ~= "table" then return "unknown" end
 	local position = point.position
-	if type(position) ~= "table" then return false end
-	if type(position.x) ~= "number" or type(position.y) ~= "number" then return false end
-	return point.uiMapID == ourWaypoint.mapID
+	if type(position) ~= "table" then return "unknown" end
+	if type(position.x) ~= "number" or type(position.y) ~= "number" then return "unknown" end
+	local same = point.uiMapID == ourWaypoint.mapID
 		and math.abs(position.x - ourWaypoint.x) <= WAYPOINT_TOLERANCE
 		and math.abs(position.y - ourWaypoint.y) <= WAYPOINT_TOLERANCE
+	return same and "ours" or "gone"
+end
+
+--[[
+	true when we set a waypoint and the client now shows it is no longer ours: the
+	player has removed it, or put their own somewhere else. Changes nothing.
+
+	This is how a mark carried by the game's pin follows that pin. false when we never
+	set one, and false on a client that cannot read a waypoint back, where a waypoint
+	we set is simply never noticed leaving.
+]]
+function Compat.IsWaypointLost()
+	return ourWaypoint ~= nil and ReadOurWaypoint() == "gone"
 end
 
 --[[
@@ -396,12 +421,12 @@ end
 	Also false, with the waypoint left on the map, on a client that can set a waypoint
 	but cannot read one back (no C_Map.GetUserWaypoint), or that reads it back in a
 	shape we do not recognise. Ours cannot be told from the player's there, so a
-	waypoint we set stays until the player removes it; only our marker goes.
+	waypoint we set stays until the player removes it; only the mark goes.
 ]]
 function Compat.ClearWaypoint()
 	local ours = ourWaypoint ~= nil
 	local cleared = false
-	if ours and C_Map and C_Map.ClearUserWaypoint and IsStillOurWaypoint() then
+	if ours and C_Map and C_Map.ClearUserWaypoint and ReadOurWaypoint() == "ours" then
 		cleared = pcall(C_Map.ClearUserWaypoint) and true or false
 	end
 	ourWaypoint = nil
@@ -409,7 +434,8 @@ function Compat.ClearWaypoint()
 end
 
 --[[
-	The world map, for the one marker we draw on it (ui/MapMarker.lua).
+	The world map, for the one marker we draw on it (ui/MapMarker.lua) where the game's
+	own waypoint could not be set.
 
 	The marker is a frame of our own standing on the map's canvas -- the sheet that
 	carries the map art and is scaled as the map zooms. Each piece of that is looked for
