@@ -162,10 +162,23 @@ end
 	tab shows: a quest given on both sides lists one faction's giver first. Each result
 	carries that giver and where they are (`giver`, `giverZone`, either may be nil), in
 	the tab's own words, so the two never name different people for one quest.
+
+	Every client loads every quest file, so a quest counts only when its instance is
+	one this client lists -- the same filtered lists SearchInstances and SearchLoot
+	walk. Otherwise an Era player finds Burning Crusade quests and is taken to an
+	instance the journal never shows. Looked up once per instance for each search.
 ]]
 function SearchService.SearchQuests(searchText)
 	local results = {}
 	if not QuestService or not QuestService.GetAllQuests then return results end
+
+	local listed = {}
+	local function ListedInstance(instanceName)
+		if listed[instanceName] == nil then
+			listed[instanceName] = InstanceService.FindFilteredInstance(instanceName) or false
+		end
+		return listed[instanceName] or nil
+	end
 
 	local searchLower = searchText:lower()
 	for _, entry in ipairs(QuestService.GetAllQuests()) do
@@ -175,7 +188,7 @@ function SearchService.SearchQuests(searchText)
 		local giver = start and start.name or ""
 		if name:lower():find(searchLower, 1, true)
 			or giver:lower():find(searchLower, 1, true) then
-			local instance = InstanceService.GetInstanceByName(entry.instanceName)
+			local instance = ListedInstance(entry.instanceName)
 			if instance then
 				table.insert(results, {
 					type = "quest",
