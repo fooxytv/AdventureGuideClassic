@@ -46,6 +46,11 @@ PINNED_QUESTIEDB = "5a68449a377a079b5266ded5ce8bcc132586de17"
 AG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # npc id -> display id, so the Quests tab can show the giver's model on hover.
 NPC_MODELS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "npc_models.tsv")
+# npc id -> the name npc_models.tsv has for a creature the client has since renamed.
+# A display is otherwise taken only when the two names agree; see Source.display.
+RENAMED = {
+    10776: "Finkle Einhorn",    # Pip Quickwit, in Blackrock Spire
+}
 
 # QuestieDB names a few dungeons differently from us.
 DUNGEON_ALIASES = {
@@ -244,7 +249,7 @@ def load_area_maps(path):
 
 
 def load_npc_displays():
-    """NPC id -> display id, from tools/npc_models.tsv."""
+    """NPC id -> (display id, the creature's name there), from tools/npc_models.tsv."""
     displays = {}
     if not os.path.exists(NPC_MODELS):
         return displays
@@ -256,7 +261,7 @@ def load_npc_displays():
             continue
         display = int(parts[1])
         if display:
-            displays[int(parts[0])] = display
+            displays[int(parts[0])] = (display, parts[2] if len(parts) > 2 else "")
     return displays
 
 
@@ -583,7 +588,7 @@ class Source(object):
 
     `quests`, `npcs`, `objects` and `items` are each a list of layers, later ones
     overriding. `symbols` is `zoneIDs.NAME` -> area id, `zone_names` area id -> name,
-    `area_maps` area id -> uiMapID, `displays` NPC id -> display id. `faction_quests`
+    `area_maps` area id -> uiMapID, `displays` NPC id -> (display id, name). `faction_quests`
     is {"Alliance": layers, "Horde": layers}, what QuestieDB changes for one faction
     only; it is never folded into the entry, only asked who a giver serves. `sides` is
     the race mask of each faction, which differs by flavour.
@@ -662,6 +667,22 @@ class Source(object):
                 return entity, name
         return None, None
 
+    def display(self, npc, name):
+        """
+        {"startedByDisplay": id} for an NPC the display table knows by this name.
+
+        The id alone is not enough. Forever numbers its own creatures in ranges the
+        Classic and Burning Crusade databases already use, so an id can be somebody
+        else's there, and a confident wrong model is worse than none. Where the names
+        differ the display is left out and `_displayOf` says whose it was, for the
+        run to report; like `_startArea` it is never rendered. RENAMED holds the few
+        that are one creature under two names.
+        """
+        display, known_as = self.displays.get(npc) or (None, None)
+        if display and known_as.lower() != name.lower() and RENAMED.get(npc) != known_as:
+            return {"startedByDisplay": None, "_displayOf": known_as}
+        return {"startedByDisplay": display}
+
     def named_quests(self, quest_id, key):
         """[(id, name)] for a prerequisite list, leaving out any quest we cannot name."""
         named = []
@@ -705,9 +726,9 @@ class Source(object):
                 continue
             area, zone, zone_map, point = self.place(self.npcs, npc)
             other = {"startedBy": name, "startedById": npc,
-                     "startedByDisplay": self.displays.get(npc),
                      "startZone": zone, "startZoneMap": zone_map,
                      "startSide": self.starter_side(quest_id, npc), "_startArea": area}
+            other.update(self.display(npc, name))
             if point:
                 other["startAt"] = point
             others.append(other)
@@ -749,8 +770,8 @@ class Source(object):
         item, item_name = self.first_named(self.items, item_ids)
         where = None
         if npc_name:
+            quest.update(self.display(npc, npc_name))
             quest.update(startedBy=npc_name, startedById=npc,
-                         startedByDisplay=self.displays.get(npc),
                          startSide=self.starter_side(quest_id, npc),
                          otherStarts=self.other_starts(quest_id, npc, npc_ids))
             where = self.place(self.npcs, npc)
@@ -1034,6 +1055,19 @@ def done_elsewhere(by_area, ours, shown):
     return list(found.values())
 
 
+def refused_displays(quests):
+    """
+    [(npc id, giver, the display table's name for that id)] for each giver whose model
+    Source.display left out because the two names differ, by id and once each.
+    """
+    refused = {}
+    for quest in quests:
+        for start in [quest] + (quest.get("otherStarts") or []):
+            if start.get("_displayOf"):
+                refused[start["startedById"]] = (start["startedBy"], start["_displayOf"])
+    return [(npc,) + refused[npc] for npc in sorted(refused)]
+
+
 def file_by_area(source, areas, also=None, left_out=()):
     """
     Area id -> the entries for the quests filed there, and under each dungeon `also`
@@ -1265,6 +1299,12 @@ def main():
     for dungeon, why in skipped:
         note = " (expected: Season of Discovery)" if dungeon in NO_QUESTIE_ENTRY else ""
         print("  skipped %-28s %s%s" % (dungeon, why, note))
+    refused = refused_displays(everything)
+    if refused:
+        print("  %d givers get no model: tools/npc_models.tsv has their id under another "
+              "name" % len(refused))
+        for npc, giver, known_as in refused:
+            print("    %-6d %s, there %s" % (npc, giver, known_as))
     if unplaced:
         print("  %d quests filed under a dungeon complex are done in no dungeon the data "
               "names" % len(unplaced))
