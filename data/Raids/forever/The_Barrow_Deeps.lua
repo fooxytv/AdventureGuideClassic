@@ -9,7 +9,7 @@ select(2, ...).SetupGlobalFacade()
 InstanceService.AddRaid({
 	name = "The Barrow Deeps",
 	thumbnail = I.UIEJDungeonButtonTheBarrowDeeps,
-	icon = 527422,
+	icon = I.UIEJDungeonPortraitTheBarrowDeeps,
 	splash = I.UIEJLoreBGTheBarrowDeeps,
 	seasonFilter = "forever",
 	groupSize = 10,

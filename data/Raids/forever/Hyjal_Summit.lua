@@ -9,7 +9,7 @@ select(2, ...).SetupGlobalFacade()
 InstanceService.AddRaid({
 	name = "Hyjal Summit",
 	thumbnail = I.UIEJDungeonButtonHyjalSummit,
-	icon = 527422,
+	icon = I.UIEJDungeonPortraitHyjalSummit,
 	splash = I.UIEJLoreBGHyjalSummit,
 	seasonFilter = "forever",
 	groupSize = 20,
