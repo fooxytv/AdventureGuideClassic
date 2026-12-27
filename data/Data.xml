@@ -132,6 +132,23 @@
     <Script file="data/Quests/era/Wailing_Caverns.lua" />
     <Script file="data/Quests/era/Zul_Farrak.lua" />
 
+    <Script file="data/Quests/tbc/Auchenai_Crypts.lua" />
+    <Script file="data/Quests/tbc/Hellfire_Ramparts.lua" />
+    <Script file="data/Quests/tbc/Magisters_Terrace.lua" />
+    <Script file="data/Quests/tbc/Mana_Tombs.lua" />
+    <Script file="data/Quests/tbc/Old_Hillsbrad_Foothills.lua" />
+    <Script file="data/Quests/tbc/Sethekk_Halls.lua" />
+    <Script file="data/Quests/tbc/Shadow_Labyrinth.lua" />
+    <Script file="data/Quests/tbc/The_Arcatraz.lua" />
+    <Script file="data/Quests/tbc/The_Black_Morass.lua" />
+    <Script file="data/Quests/tbc/The_Blood_Furnace.lua" />
+    <Script file="data/Quests/tbc/The_Botanica.lua" />
+    <Script file="data/Quests/tbc/The_Mechanar.lua" />
+    <Script file="data/Quests/tbc/The_Shattered_Halls.lua" />
+    <Script file="data/Quests/tbc/The_Slave_Pens.lua" />
+    <Script file="data/Quests/tbc/The_Steamvault.lua" />
+    <Script file="data/Quests/tbc/The_Underbog.lua" />
+
     <Script file="data/Quests/forever/Alcaz_Prison.lua" />
     <Script file="data/Quests/forever/Blackmaw_Hold.lua" />
     <Script file="data/Quests/forever/City_of_Dalaran.lua" />
