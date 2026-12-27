@@ -189,22 +189,26 @@ end
 --[[
 Marking a place on the map: what a pin says it will do, and what it does.
 
-QuestService holds the one mark and ui/MapMarker.lua draws it and opens the map; a pin
-only asks. Its tooltip says beforehand what the click will do, because on a client with
-its own waypoint the click replaces whichever waypoint the player had set.
+QuestService holds the one mark and ui/MapMarker.lua opens the map; a pin only asks.
+Where the game has its own waypoint the mark is the game's map pin, and where it has
+not it is a marker of ours, drawn by ui/MapMarker.lua. The tooltip says beforehand
+which the click will be, because the game's pin replaces whichever the player had set.
 
 A pin whose place is the one marked is drawn lit, and clicking it again takes the mark
-away instead.
+away instead. A mark that is the game's pin also goes when the player removes that pin
+or places their own, and the pin here goes dark with it.
 ]]
-local MARK_AND_WAYPOINT = "Mark on the map and set a waypoint."
-local MARK_REPLACES = "This replaces your own waypoint."
+local WAYPOINT_SET = "Set the game's map pin here."
+local WAYPOINT_REPLACES = "This replaces your own map pin."
+local WAYPOINT_REMOVE = "Remove the map pin."
 local MARK_ONLY = "Mark on the map."
+local MARK_HOW_TO_REMOVE = "Right-click the mark to remove it."
 local MARK_REMOVE = "Remove the mark."
 
 local function MarkWording(mapID)
 	local plan = Compat.PlanWaypoint(mapID)
-	if plan == "native" then return MARK_AND_WAYPOINT, MARK_REPLACES end
-	if plan == "marker" then return MARK_ONLY end
+	if plan == "native" then return WAYPOINT_SET, WAYPOINT_REPLACES end
+	if plan == "marker" then return MARK_ONLY, MARK_HOW_TO_REMOVE end
 	return nil
 end
 
@@ -217,7 +221,7 @@ end
 local function ShowPinTooltip(pin)
 	local first, second
 	if PinIsOn(pin) then
-		first = MARK_REMOVE
+		first = QuestService.GetMark().waypoint == "native" and WAYPOINT_REMOVE or MARK_REMOVE
 	else
 		first, second = MarkWording(pin.mapID)
 	end
@@ -1162,8 +1166,9 @@ end
 
 --[[
 	Marks a point on a map the way a pin does, without needing a quest that starts
-	there: the same mark, the same marker, and the game's waypoint where a pin would
-	set one. x and y are 0..1 across and down the map. No arguments takes the mark away.
+	there: the same mark, as the game's waypoint where a pin would set one and as our
+	marker where not. x and y are 0..1 across and down the map. No arguments takes the
+	mark away.
 
 	  /run AGC_Waypoint(1453, 0.5, 0.5)   the middle of Stormwind
 	  /run AGC_Waypoint()                 clear it
@@ -1185,6 +1190,6 @@ _G.AGC_Waypoint = function(mapID, x, y)
 	local opened = components and components.MapMarker.OpenMap(mark.mapID)
 	print(("|cff00ff00[AGC]|r Marked map %d at %.3f, %.3f: %s%s"):format(
 		mark.mapID, mark.x, mark.y,
-		mark.waypoint == "native" and "our marker and the game's waypoint" or "our marker only",
+		mark.waypoint == "native" and "the game's waypoint" or "our marker (right-click it to remove)",
 		opened and "" or "; the map could not be opened"))
 end
