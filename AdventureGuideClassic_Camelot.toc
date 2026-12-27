@@ -4,7 +4,7 @@
 
 ## Interface: 16001
 ## Title: AdventureGuideClassic
-## Version: 1.12.0-alpha.795ff4c
+## Version: 1.12.0-alpha.943a191
 ## Notes: Provides a dungeon and raid journal for Classic WoW
 ## IconTexture: Interface\EncounterJournal\UI-EJ-PortraitIcon
 ## X-TocFlavor: camelot
