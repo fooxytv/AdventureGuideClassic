@@ -35,50 +35,6 @@ InstanceService.AddRaid({
 		npcs = { 259867 },
 	},
 	{
-		name = "Elder Tangleclaw",
-		defeated = 0,
-		encounterID = 3486,
-		loot = {
-			{ id = 278668, filter = "forever" }, -- The Tangleclaw
-			{ id = 278669, filter = "forever" }, -- Blackmaw Chopper
-			{ id = 278947, filter = "forever" }, -- Hands of the Ancestors
-			{ id = 278958, filter = "forever" }, -- Greatbear Legguards
-			{ id = 278959, filter = "forever" }, -- Skyhowl Spaulder
-			{ id = 278960, filter = "forever" }, -- Crown of the Blackmaw
-			{ id = 278961, filter = "forever" }, -- Earthshaker Sabatons
-			{ id = 278962, filter = "forever" }, -- Omenfur Pelt
-			{ id = 278963, filter = "forever" }, -- Totem of Elders
-			{ id = 279497, filter = "forever" }, -- Warbelt of the Wildlord
-		},
-		sharedLoot = {},
-		rareLoot = {},
-		veryRareLoot = {},
-		extremelyRareLoot = {},
-		npcs = { 259904 },
-	},
-	{
-		name = "Khalith the Dreadspinner",
-		defeated = 0,
-		encounterID = 3489,
-		loot = {
-			{ id = 278659, filter = "forever" }, -- Webwoven Sash
-			{ id = 278660, filter = "forever" }, -- Twin Fang Mantle
-			{ id = 278664, filter = "forever" }, -- Gallowsbough
-			{ id = 278934, filter = "forever" }, -- Dreadspun Legwraps
-			{ id = 278935, filter = "forever" }, -- Scarletfang Vest
-			{ id = 278936, filter = "forever" }, -- Mask of the Dreadmother
-			{ id = 278938, filter = "forever" }, -- Venomclasp Gauntlets
-			{ id = 278939, filter = "forever" }, -- The Hanging Thread
-			{ id = 278942, filter = "forever" }, -- Gravesilk Mantle
-			{ id = 279496, filter = "forever" }, -- Broodweaver's Sabatons
-		},
-		sharedLoot = {},
-		rareLoot = {},
-		veryRareLoot = {},
-		extremelyRareLoot = {},
-		npcs = { 259902 },
-	},
-	{
 		name = "Well of Sorrow",
 		defeated = 0,
 		encounterID = 3483,
@@ -123,15 +79,48 @@ InstanceService.AddRaid({
 		npcs = { 259907 },
 	},
 	{
-		name = "Del'lynar Songwood",
+		name = "Khalith the Dreadspinner",
 		defeated = 0,
-		encounterID = 3487,
-		loot = {}, -- no loot data yet
+		encounterID = 3489,
+		loot = {
+			{ id = 278659, filter = "forever" }, -- Webwoven Sash
+			{ id = 278660, filter = "forever" }, -- Twin Fang Mantle
+			{ id = 278664, filter = "forever" }, -- Gallowsbough
+			{ id = 278934, filter = "forever" }, -- Dreadspun Legwraps
+			{ id = 278935, filter = "forever" }, -- Scarletfang Vest
+			{ id = 278936, filter = "forever" }, -- Mask of the Dreadmother
+			{ id = 278938, filter = "forever" }, -- Venomclasp Gauntlets
+			{ id = 278939, filter = "forever" }, -- The Hanging Thread
+			{ id = 278942, filter = "forever" }, -- Gravesilk Mantle
+			{ id = 279496, filter = "forever" }, -- Broodweaver's Sabatons
+		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 259911 },
+		npcs = { 259902 },
+	},
+	{
+		name = "Elder Tangleclaw",
+		defeated = 0,
+		encounterID = 3486,
+		loot = {
+			{ id = 278668, filter = "forever" }, -- The Tangleclaw
+			{ id = 278669, filter = "forever" }, -- Blackmaw Chopper
+			{ id = 278947, filter = "forever" }, -- Hands of the Ancestors
+			{ id = 278958, filter = "forever" }, -- Greatbear Legguards
+			{ id = 278959, filter = "forever" }, -- Skyhowl Spaulder
+			{ id = 278960, filter = "forever" }, -- Crown of the Blackmaw
+			{ id = 278961, filter = "forever" }, -- Earthshaker Sabatons
+			{ id = 278962, filter = "forever" }, -- Omenfur Pelt
+			{ id = 278963, filter = "forever" }, -- Totem of Elders
+			{ id = 279497, filter = "forever" }, -- Warbelt of the Wildlord
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259904 },
 	},
 	{
 		name = "Torment of the Sayaad",
@@ -154,6 +143,17 @@ InstanceService.AddRaid({
 		veryRareLoot = {},
 		extremelyRareLoot = {},
 		npcs = { 259905 }, -- Ravus; the fight is Ravus and Darlissa
+	},
+	{
+		name = "Del'lynar Songwood",
+		defeated = 0,
+		encounterID = 3487,
+		loot = {}, -- no loot data yet
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 259911 },
 	},
 	{
 		name = "Sonya Darkhallow",

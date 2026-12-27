@@ -44,36 +44,34 @@ InstanceService.AddRaid({
 		npcs = { 249790 },
 	},
 	{
-		name = "Ancient of Decay",
+		name = "Old Gloomlurker",
 		defeated = 0,
-		encounterID = 3344,
+		encounterID = 3338,
 		loot = {
-			{ id = 272403, filter = "forever" }, -- Valiant's Waistguard
-			{ id = 278216, filter = "forever" }, -- Bulwark of Lost Seasons
-			{ id = 278217, filter = "forever" }, -- Wyr'raendor, the Rotcleaver
-			{ id = 278236, filter = "forever" }, -- Robe of Withered Boughs
-			{ id = 278237, filter = "forever" }, -- Mask of Festering Madness
-			{ id = 278238, filter = "forever" }, -- Thornrot Treads
-			{ id = 278239, filter = "forever" }, -- Grips of Fading Life
-			{ id = 278240, filter = "forever" }, -- Rootbound Girdle
-			{ id = 278247, filter = "forever" }, -- Hood of Twisted Renewal
-			{ id = 278248, filter = "forever" }, -- Leggings of Forgotten Duty
-			{ id = 278250, filter = "forever" }, -- Sporebloom Bracers
-			{ id = 278251, filter = "forever" }, -- Blightbark Hauberk
-			{ id = 278253, filter = "forever" }, -- Fallen Grove Sabatons
-			{ id = 278270, filter = "forever" }, -- Decayer's Drape
-			{ id = 278271, filter = "forever" }, -- Seed of Unreason
-			{ id = 278497, filter = "forever" }, -- Cord of Ancient Burden
-			{ id = 278511, filter = "forever" }, -- Kaldorei Resistance Leggings
-			{ id = 279484, filter = "forever" }, -- Shawl of the Seventh Vision
-			{ id = 279485, filter = "forever" }, -- Gloves of Unbound Thought
-			{ id = 279486, filter = "forever" }, -- Dynastic Breastplate
+			{ id = 278226, filter = "forever" }, -- Wand of Forgotten Wails
+			{ id = 278227, filter = "forever" }, -- Dreadmire Hatchet
+			{ id = 278413, filter = "forever" }, -- Mirewoven Mitts
+			{ id = 278414, filter = "forever" }, -- Miststalker Leggings
+			{ id = 278416, filter = "forever" }, -- Belt of Faded Steps
+			{ id = 278417, filter = "forever" }, -- Helm of the Murkwatch
+			{ id = 278418, filter = "forever" }, -- Suffocating Gauntlets
+			{ id = 278419, filter = "forever" }, -- Old Gloomlurker Eye
+			{ id = 278420, filter = "forever" }, -- Robe of Unseen Whispers
+			{ id = 278421, filter = "forever" }, -- Spaulders of Lost Paths
+			{ id = 278422, filter = "forever" }, -- Gloomhide Chestguard
+			{ id = 278424, filter = "forever" }, -- Girdle of the Drowned
+			{ id = 278425, filter = "forever" }, -- Patient Terror Pauldrons
+			{ id = 278426, filter = "forever" }, -- Gloomrunner's Ring
+			{ id = 278503, filter = "forever" }, -- Boots of Hidden Tracks
+			{ id = 278508, filter = "forever" }, -- Last Seer's Handwraps
+			{ id = 278510, filter = "forever" }, -- Thunderwake Handguards
+			{ id = 278514, filter = "forever" }, -- Shroud of Bygone Thrones
 		},
 		sharedLoot = {},
 		rareLoot = {},
 		veryRareLoot = {},
 		extremelyRareLoot = {},
-		npcs = { 250076 },
+		npcs = { 250070 },
 	},
 	{
 		name = "Time-Lost Battalion",
@@ -132,86 +130,6 @@ InstanceService.AddRaid({
 		veryRareLoot = {},
 		extremelyRareLoot = {},
 		npcs = { 257638 }, -- Sylvestris Dusksong
-	},
-	{
-		name = "Old Gloomlurker",
-		defeated = 0,
-		encounterID = 3338,
-		loot = {
-			{ id = 278226, filter = "forever" }, -- Wand of Forgotten Wails
-			{ id = 278227, filter = "forever" }, -- Dreadmire Hatchet
-			{ id = 278413, filter = "forever" }, -- Mirewoven Mitts
-			{ id = 278414, filter = "forever" }, -- Miststalker Leggings
-			{ id = 278416, filter = "forever" }, -- Belt of Faded Steps
-			{ id = 278417, filter = "forever" }, -- Helm of the Murkwatch
-			{ id = 278418, filter = "forever" }, -- Suffocating Gauntlets
-			{ id = 278419, filter = "forever" }, -- Old Gloomlurker Eye
-			{ id = 278420, filter = "forever" }, -- Robe of Unseen Whispers
-			{ id = 278421, filter = "forever" }, -- Spaulders of Lost Paths
-			{ id = 278422, filter = "forever" }, -- Gloomhide Chestguard
-			{ id = 278424, filter = "forever" }, -- Girdle of the Drowned
-			{ id = 278425, filter = "forever" }, -- Patient Terror Pauldrons
-			{ id = 278426, filter = "forever" }, -- Gloomrunner's Ring
-			{ id = 278503, filter = "forever" }, -- Boots of Hidden Tracks
-			{ id = 278508, filter = "forever" }, -- Last Seer's Handwraps
-			{ id = 278510, filter = "forever" }, -- Thunderwake Handguards
-			{ id = 278514, filter = "forever" }, -- Shroud of Bygone Thrones
-		},
-		sharedLoot = {},
-		rareLoot = {},
-		veryRareLoot = {},
-		extremelyRareLoot = {},
-		npcs = { 250070 },
-	},
-	{
-		name = "Gharalis the Abyssal",
-		defeated = 0,
-		encounterID = 3345,
-		loot = {
-			{ id = 278228, filter = "forever" }, -- Halberd of Regret
-			{ id = 278428, filter = "forever" }, -- Cincture of Possession
-			{ id = 278430, filter = "forever" }, -- Rothide Handguards
-			{ id = 278431, filter = "forever" }, -- Pauldrons of the Hollow God
-			{ id = 278432, filter = "forever" }, -- Helm of the Empty Vessel
-			{ id = 278433, filter = "forever" }, -- Loop of Lingering Echoes
-			{ id = 278434, filter = "forever" }, -- Specterskin Bracers
-			{ id = 278435, filter = "forever" }, -- Bands of the Abyss
-			{ id = 278436, filter = "forever" }, -- Leggings of Borrowed Flesh
-			{ id = 278438, filter = "forever" }, -- Soulwake Gauntlets
-			{ id = 278439, filter = "forever" }, -- Monolith Sabatons
-			{ id = 278440, filter = "forever" }, -- Totem of The Undergrove
-			{ id = 278442, filter = "forever" }, -- Sunken Spaulders
-			{ id = 278504, filter = "forever" }, -- Gharalis' Nightmare
-			{ id = 278545, filter = "forever" }, -- Dawnbloom Bracers
-			{ id = 279491, filter = "forever" }, -- Stagspeaker Sash
-			{ id = 279492, filter = "forever" }, -- Boots of Gentle Rain
-			{ id = 280206, filter = "forever" }, -- Abysswalker Greathammer
-		},
-		sharedLoot = {},
-		rareLoot = {},
-		veryRareLoot = {},
-		extremelyRareLoot = {},
-		npcs = { 250075 },
-	},
-	{
-		name = "Kathris the Haunted",
-		defeated = 0,
-		encounterID = 3346,
-		loot = {
-			{ id = 278229, filter = "forever" }, -- Soulrip Staff
-			{ id = 278445, filter = "forever" }, -- Vambraces of Bound Spirit
-			{ id = 278449, filter = "forever" }, -- Tunic of the Restless
-			{ id = 278450, filter = "forever" }, -- Phantomspeaker Mask
-			{ id = 278453, filter = "forever" }, -- Whisperchain Amulet
-			{ id = 278463, filter = "forever" }, -- Shriekstep Slippers
-			{ id = 278474, filter = "forever" }, -- Legplates of Mourning
-			{ id = 278505, filter = "forever" }, -- Shackles of Lost Sisters
-		},
-		sharedLoot = {},
-		rareLoot = {},
-		veryRareLoot = {},
-		extremelyRareLoot = {},
-		npcs = { 250077 },
 	},
 	{
 		name = "Priestess of the Eclipse",
@@ -294,6 +212,88 @@ InstanceService.AddRaid({
 		veryRareLoot = {},
 		extremelyRareLoot = {},
 		npcs = { 250074 },
+	},
+	{
+		name = "Ancient of Decay",
+		defeated = 0,
+		encounterID = 3344,
+		loot = {
+			{ id = 272403, filter = "forever" }, -- Valiant's Waistguard
+			{ id = 278216, filter = "forever" }, -- Bulwark of Lost Seasons
+			{ id = 278217, filter = "forever" }, -- Wyr'raendor, the Rotcleaver
+			{ id = 278236, filter = "forever" }, -- Robe of Withered Boughs
+			{ id = 278237, filter = "forever" }, -- Mask of Festering Madness
+			{ id = 278238, filter = "forever" }, -- Thornrot Treads
+			{ id = 278239, filter = "forever" }, -- Grips of Fading Life
+			{ id = 278240, filter = "forever" }, -- Rootbound Girdle
+			{ id = 278247, filter = "forever" }, -- Hood of Twisted Renewal
+			{ id = 278248, filter = "forever" }, -- Leggings of Forgotten Duty
+			{ id = 278250, filter = "forever" }, -- Sporebloom Bracers
+			{ id = 278251, filter = "forever" }, -- Blightbark Hauberk
+			{ id = 278253, filter = "forever" }, -- Fallen Grove Sabatons
+			{ id = 278270, filter = "forever" }, -- Decayer's Drape
+			{ id = 278271, filter = "forever" }, -- Seed of Unreason
+			{ id = 278497, filter = "forever" }, -- Cord of Ancient Burden
+			{ id = 278511, filter = "forever" }, -- Kaldorei Resistance Leggings
+			{ id = 279484, filter = "forever" }, -- Shawl of the Seventh Vision
+			{ id = 279485, filter = "forever" }, -- Gloves of Unbound Thought
+			{ id = 279486, filter = "forever" }, -- Dynastic Breastplate
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 250076 },
+	},
+	{
+		name = "Gharalis the Abyssal",
+		defeated = 0,
+		encounterID = 3345,
+		loot = {
+			{ id = 278228, filter = "forever" }, -- Halberd of Regret
+			{ id = 278428, filter = "forever" }, -- Cincture of Possession
+			{ id = 278430, filter = "forever" }, -- Rothide Handguards
+			{ id = 278431, filter = "forever" }, -- Pauldrons of the Hollow God
+			{ id = 278432, filter = "forever" }, -- Helm of the Empty Vessel
+			{ id = 278433, filter = "forever" }, -- Loop of Lingering Echoes
+			{ id = 278434, filter = "forever" }, -- Specterskin Bracers
+			{ id = 278435, filter = "forever" }, -- Bands of the Abyss
+			{ id = 278436, filter = "forever" }, -- Leggings of Borrowed Flesh
+			{ id = 278438, filter = "forever" }, -- Soulwake Gauntlets
+			{ id = 278439, filter = "forever" }, -- Monolith Sabatons
+			{ id = 278440, filter = "forever" }, -- Totem of The Undergrove
+			{ id = 278442, filter = "forever" }, -- Sunken Spaulders
+			{ id = 278504, filter = "forever" }, -- Gharalis' Nightmare
+			{ id = 278545, filter = "forever" }, -- Dawnbloom Bracers
+			{ id = 279491, filter = "forever" }, -- Stagspeaker Sash
+			{ id = 279492, filter = "forever" }, -- Boots of Gentle Rain
+			{ id = 280206, filter = "forever" }, -- Abysswalker Greathammer
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 250075 },
+	},
+	{
+		name = "Kathris the Haunted",
+		defeated = 0,
+		encounterID = 3346,
+		loot = {
+			{ id = 278229, filter = "forever" }, -- Soulrip Staff
+			{ id = 278445, filter = "forever" }, -- Vambraces of Bound Spirit
+			{ id = 278449, filter = "forever" }, -- Tunic of the Restless
+			{ id = 278450, filter = "forever" }, -- Phantomspeaker Mask
+			{ id = 278453, filter = "forever" }, -- Whisperchain Amulet
+			{ id = 278463, filter = "forever" }, -- Shriekstep Slippers
+			{ id = 278474, filter = "forever" }, -- Legplates of Mourning
+			{ id = 278505, filter = "forever" }, -- Shackles of Lost Sisters
+		},
+		sharedLoot = {},
+		rareLoot = {},
+		veryRareLoot = {},
+		extremelyRareLoot = {},
+		npcs = { 250077 },
 	},
 	{
 		name = "Council of Thorns",
