@@ -13,7 +13,7 @@ InstanceService.AddRaid({
 	splash = I.UIEJLoreBGTheBarrowDeeps,
 	seasonFilter = "forever",
 	groupSize = 10,
-	overview = "A level 60 raid for 10 players in the prison beneath Mount Hyjal that once held Illidan Stormrage, entered from Mount Hyjal, from the Ruins of Kel'Theril in Winterspring, or through a portal behind the last boss of Blackmaw Hold. Five bosses are open to anyone; the last three wait behind a door that needs one raider carrying the Brooch of the Wardens, and a hidden ninth, Umbrinoth, opens once Sonya Darkhallow has been defeated, resurrected and spoken to.",
+	overview = "A prison beneath Mount Hyjal that once held Illidan Stormrage, its passages now standing open. There are three ways in: from Mount Hyjal, from the Ruins of Kel'Theril in Winterspring, and through a portal behind Varrox Bleakhoof at the end of Blackmaw Hold. Chillhowl, the Well of Sorrow, Amethrax, the spiders Khalith and Arrax and Elder Tangleclaw are found in the outer deeps. The inner door opens only to someone carrying the Brooch of the Wardens, and behind it are the sayaad Ravus and Darlissa, Del'lynar Songwood and the warden Sonya Darkhallow. Past her lies Umbrinoth, whose passage opens once she has been defeated, resurrected and spoken to.",
 	{
 		name = "Chillhowl",
 		defeated = 0,
@@ -36,7 +36,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259867 },
 		overview = {
-			"An overgrown yeti in the icy reaches beyond the elementals, and the first boss met from the Winterspring entrance.",
+			"An overgrown yeti in the icy reaches beyond the elementals, not far inside the way in from Winterspring.",
 			{ heading = "Overview" },
 			"One phase and no adds, but the fight gets harder the longer it runs: every {spell:1302623} leaves the tank with another permanent stack of {spell:1302609}, and every {spell:1304936} leaves a puddle that does not fade. The moment that decides it is {spell:1302882}, which drags the raid towards him under a {spell:1311628}. Be at least 20 yards from him when the pull ends, because {spell:1304936} follows at once.",
 			{
@@ -89,7 +89,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259866 },
 		overview = {
-			"A water elemental that hands the moonwell's power to the players fighting it, and the nearest boss to the Mount Hyjal entrance.",
+			"A water elemental at the moonwell nearest the way in from Mount Hyjal, which offers the well's power to those who come against it. Few withstand the call.",
 			{ heading = "Overview" },
 			"A damage race against a hard enrage. Three players at a time are given {spell:1311134}: their abilities cost nothing and they gain haste with every stack, but the same stacks burn them and anyone standing close to them. Hold it for as long as the healers can keep up, then step into the puddle left by a dead Corrupted Tear to clear it.",
 			{
@@ -141,7 +141,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259907 },
 		overview = {
-			"A crystalline giant standing in an amethyst cavern, and one of the five bosses open to any raid.",
+			"A crystalline giant standing in an amethyst cavern, which speaks a word or two at a time, as though the cavern itself had woken.",
 			{ heading = "Overview" },
 			"One phase, no adds, and the same sequence every time: {spell:1305867} twice, {spell:1304518}, {spell:1322304} three times, then {spell:1305127}. Both crystal casts leave behind an {spell:1306262} that never goes away and burns everyone near it, so the raid works its way clockwise around the room. Running out of clean floor is what ends the attempt.",
 			{
@@ -194,7 +194,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259902 },
 		overview = {
-			"Two spiders fought together in a webbed chamber: Khalith the Dreadspinner, who hunts players down, and Broodweaver Arrax, who is tanked.",
+			"Two spiders sharing a webbed chamber: Khalith the Dreadspinner, who stalks her prey across it and cocoons whatever she catches, and Broodweaver Arrax, who keeps to the middle of the web.",
 			{ heading = "Overview" },
 			"Khalith cannot be tanked. She picks a player with {spell:1308207} and walks them down, and if she catches them she casts {spell:1308194}, a cocoon that holds them until the raid breaks it. Arrax stays in the middle of the room, hitting the tank with {spell:1292327} and the whole raid with {spell:1292328}. When either spider dies the other is empowered, Khalith with {spell:1311115} and Arrax with {spell:26662}, so bring them down together.",
 			{
@@ -246,7 +246,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259904 },
 		overview = {
-			"A furbolg elder and shaman of the Blackmaw, lost to the corruption, and the nearest boss to the portal from Blackmaw Hold.",
+			"A furbolg elder and shaman of the Blackmaw, lost to the corruption, found near the portal that leads in from Blackmaw Hold with his totems around him.",
 			{ heading = "Overview" },
 			"Tangleclaw throws {spell:1302131} at random players all fight and raises two totems of random elements with each {spell:1298801}. The fire totem pulses {spell:1298920}, stronger with every stack of {spell:1298921}; the wind totem speeds his attacks with {spell:1299004}; the water totem traps a player in {spell:1301177}; the earth totem keeps sending Raging Rumblers at the healers. At 30% health {spell:1302496} raises all four at once and heals any that are already standing.",
 			{
@@ -303,7 +303,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259905 }, -- Ravus; the fight is Ravus and Darlissa
 		overview = {
-			"Ravus and Darlissa, a pair of sayaad fought together, and one of the three encounters behind the door that needs the Brooch of the Wardens.",
+			"Ravus and Darlissa, a pair of sayaad in the inner prison, behind the door that opens only to the Brooch of the Wardens. They are stronger side by side, and they draw the unwary towards them.",
 			{ heading = "Overview" },
 			"The two share their health and use the same abilities. Standing near each other gives both {spell:1309016}, so each is tanked on its own side of the room. {spell:1292406} marks two players who then explode and leave a lasting pool of {spell:1292412}; the pools eat the room, which makes the fight a race against lost space. {spell:1292375} charms a player into walking towards a boss, and if they arrive they die and that boss gains {spell:1309016}.",
 			{
@@ -355,7 +355,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259911 },
 		overview = {
-			"An arcane caster held in the inner prison, behind the door that needs the Brooch of the Wardens. He is not killed: the fight ends when he leaves.",
+			"An arcane caster in the inner prison, behind the door that opens only to the Brooch of the Wardens, with four Arcane Images around him. He does not stay to die: pressed hard enough, he leaves by portal.",
 			{ heading = "Overview" },
 			"Four Arcane Images appear on the pull, each channelling {spell:1295641} around itself before dashing to a random player and starting again. {spell:1297881} flies at the current tank and hits the whole raid when it arrives, for less with each player it passes through on the way, up to three; those players gain {spell:1298674} and cannot take the next one. After every second orb comes {spell:1297898}. At 10% health he casts {spell:1297966} and goes through {spell:1297971}, and that is the kill.",
 			{
@@ -408,7 +408,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259912 },
 		overview = {
-			"A warden of the Barrow Deeps and the last boss of the inner prison. Her room is also the way on to Umbrinoth.",
+			"A warden of the Barrow Deeps, standing at the end of the inner prison with shadows and guardian effigies at her call. The passage at the back of her chamber leads on to Umbrinoth.",
 			{ heading = "Overview" },
 			"Four phases, with an intermission at 75%, 50% and 25% health. Throughout, she knocks her tank back with {spell:1292753} and follows it with {spell:1292387}, and uses {spell:1292467} to reach a random player before {spell:1292396}. Each intermission darkens the room with {spell:1292989}, scatters {spell:1305350} runes and has her teleport three times for {spell:1305053}, each leaving a {spell:1305343} that never fades. Guardian Effigies join from the second phase with {spell:1310753}, and the last phase opens with {spell:1285610}.",
 			{
@@ -476,9 +476,9 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 259913 },
 		overview = {
-			"A demon of the Burning Legion and the raid's hidden ninth boss, reached through the passage that opens at the back of Sonya Darkhallow's room once she has been defeated, resurrected and spoken to. He is optional.",
+			"A demon of the Burning Legion, waiting down the passage that opens at the back of Sonya Darkhallow's chamber once she has been defeated, resurrected and spoken to.",
 			{ heading = "Overview" },
-			"A race against {spell:1289125}. {spell:1295687} splits its damage between everyone in a long cone in front of him, so the raid stacks in it, and {spell:1295719} is healed through. Three marks arrive together again and again: {spell:1295704} on the closest player, {spell:1295809} on the tank, and {spell:1295767} on a random player. {spell:1295984} opens a portal at 80%, 60%, 40% and 20% health, bringing Fel Imps, an Enraged Felguard, four Felhunters, and then all three at once along with {spell:1295981}. {spell:1295983} follows the last portal.",
+			"Umbrinoth is optional. A race against {spell:1289125}. {spell:1295687} splits its damage between everyone in a long cone in front of him, so the raid stacks in it, and {spell:1295719} is healed through. Three marks arrive together again and again: {spell:1295704} on the closest player, {spell:1295809} on the tank, and {spell:1295767} on a random player. {spell:1295984} opens a portal at 80%, 60%, 40% and 20% health, bringing Fel Imps, an Enraged Felguard, four Felhunters, and then all three at once along with {spell:1295981}. {spell:1295983} follows the last portal.",
 			{
 				role = DAMAGE,
 				"Stand in the cone of {spell:1295687} with the rest of the raid. It is shared damage, and fewer people means more for each.",

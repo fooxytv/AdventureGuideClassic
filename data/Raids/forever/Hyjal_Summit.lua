@@ -13,7 +13,7 @@ InstanceService.AddRaid({
 	splash = I.UIEJLoreBGHyjalSummit,
 	seasonFilter = "forever",
 	groupSize = 20,
-	overview = "A level 60 raid for 20 players on the summit of Mount Hyjal, entered near the World Tree Nordrassil. Bandalar guards the Rootspire at the entrance; past him three wings of three bosses each can be cleared in any order, and finishing all three opens the way down into the Rootspire, to the Council of Thorns, Nythus the Dreambound and the Wild King.",
+	overview = "The summit of Mount Hyjal, near the World Tree Nordrassil, is held in the name of the Wild King. Bandalar guards the Rootspire at its entrance, and past him three ways lead on: the Verdant Labyrinth to the east, the Undergrove to the north and the Southern Peaks to the south. Each has three guardians of its own, and they can be taken in any order. Once all three are clear, the way down into the Rootspire opens, to the Council of Thorns, Nythus the Dreambound and the Wild King himself.",
 	{
 		name = "Bandalar",
 		defeated = 0,
@@ -45,9 +45,9 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 249790 },
 		overview = {
-			"Bandalar, Summit Guardian, is the centaur-like keeper who holds the Rootspire in the Wild King's name. He is the first boss, and the three wings stay shut until he falls.",
+			"Bandalar, Summit Guardian, a centaur-like keeper who holds the entrance to the Rootspire in the Wild King's name.",
 			{ heading = "Overview" },
-			"A single-phase fight that repeats the same few abilities in a steady rhythm. {spell:1250494} cuts a cone in front of him, so only the tank stands there. {spell:1250381} pins several players in place, and {spell:1250387} follows shortly after, marking players to explode on everyone near them. {spell:1281782} calls a pack of Treants at regular intervals, and {spell:1330887} hurts anyone hitting him in melee.",
+			"A single-phase fight that repeats the same few abilities in a steady rhythm. {spell:1250494} cuts a cone in front of him, so only the tank stands there. {spell:1250381} pins several players in place, and {spell:1250387} follows shortly after, marking players to explode on everyone near them. {spell:1281782} calls a pack of Treants at regular intervals, and {spell:1330887} hurts anyone hitting him in melee. The three wings stay shut until he falls.",
 			{
 				role = DAMAGE,
 				"Spread out before {spell:1250387} lands and stay spread. Two overlapping blasts on one player are usually fatal.",
@@ -104,7 +104,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250070 },
 		overview = {
-			"A swamp lurker that lies in a lake at the mouth of the Undergrove, the northern wing. It is hidden in fog until the raid wades in, and it is the first boss on that path.",
+			"A swamp lurker lying in a lake at the mouth of the Undergrove, north of the Rootspire, unseen in the fog until something wades in.",
 			{ heading = "Overview" },
 			"The whole fight happens in the water under {spell:1271816}, which hides everything more than a short distance away, and leaving the water resets the boss. {spell:1315307} calls a Mist-Forgotten Horror somewhere out in the fog. The Horror channels {spell:1271867} on the whole raid until it dies, and {spell:1289927} heals it for as long as Old Gloomlurker is close by. Meanwhile the boss hits everyone near it with {spell:1271848} and throws its tank back with {spell:1306438}, wiping their threat.",
 			{
@@ -164,7 +164,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = {}, -- npc id not known yet
 		overview = {
-			"Three fighters met in the Verdant Labyrinth after the Ancient of Decay: Vaelorian, a night elf demon hunter, Basaltus, a rock giant, and Astraea, a faerie dragon. They bar the way to Sylvestris Dusksong.",
+			"Vaelorian, a night elf demon hunter, Basaltus, a rock giant, and Astraea, a faerie dragon, standing together in the Verdant Labyrinth beyond the Ancient of Decay and barring the way to Sylvestris Dusksong.",
 			{ heading = "Overview" },
 			"The three fight one after another, in that order, and the raid goes round them twice. On the first pass the next one wakes when the current one reaches half health, and the current one goes dormant a little below that, so two are briefly active together. On the second pass the next wakes when the current one is nearly dead, and each stays down once killed. Small groups of adds arrive throughout. Vaelorian trails {spell:1313148} under his tank with {spell:1290793}, spreads {spell:1290729} and takes demon form with {spell:1291019}. Basaltus roots a player with {spell:1313153} and throws {spell:1291080} along the line he is facing. Astraea shields herself with {spell:1291152} and marks a player with {spell:1313330}.",
 			{
@@ -233,9 +233,9 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 257638 }, -- Sylvestris Dusksong
 		overview = {
-			"Sylvestris Dusksong is a night elf archer, and Stormwraith is the hippogryph Wild God she rides. They are the last fight of the Verdant Labyrinth, and a hippogryph carries the raid back to the Rootspire afterwards.",
+			"Sylvestris Dusksong, a night elf archer, and Stormwraith, the hippogryph Wild God she rides, holding the far end of the Verdant Labyrinth together.",
 			{ heading = "Overview" },
-			"The two share one health pool and the fight moves through three phases as it drops. Sylvestris fights alone first, with {spell:1272771} on her tank, {spell:1272606} on a random player's position and {spell:1272758} bouncing between players who stand close together. Stormwraith then lands and takes over while she kneels under {spell:1272794}, bringing {spell:1272962} and the curse {spell:1272973}. In the last phase, from a little over half health, she mounts him and the raid deals with every ability at once, with {spell:1307008} adding Nature damage around them.",
+			"The two share one health pool and the fight moves through three phases as it drops. Sylvestris fights alone first, with {spell:1272771} on her tank, {spell:1272606} on a random player's position and {spell:1272758} bouncing between players who stand close together. Stormwraith then lands and takes over while she kneels under {spell:1272794}, bringing {spell:1272962} and the curse {spell:1272973}. In the last phase, from a little over half health, she mounts him and the raid deals with every ability at once, with {spell:1307008} adding Nature damage around them. A hippogryph carries the raid back to the Rootspire afterwards.",
 			{
 				role = DAMAGE,
 				"Ranged spread out so {spell:1272758} has nobody to bounce to. Melee split into two groups at the edge of their reach.",
@@ -297,7 +297,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 249787 }, -- Anara Chillwind
 		overview = {
-			"Anara Chillwind is a night elf priestess of Elune who guards the snowy Southern Peaks. She is the first boss of the southern wing.",
+			"Anara Chillwind, a night elf priestess of Elune who guards the snowy Southern Peaks and is the first to meet anyone climbing into them. She calls on the moon in two aspects, one bright and one dark.",
 			{ heading = "Overview" },
 			"Anara fights in two aspects, a Lunar one of Arcane magic and an Umbral one of Shadow. In the Lunar phase {spell:1271351} burns the players it lands on until it is dispelled, and each dispel leaves a {spell:1271414} behind, while {spell:1286114} drops stars on the spots where players were standing. The phase ends with {spell:1288388}, cast from the centre of the room. In the Umbral phase {spell:1271352} works the same way, except that its pool drags nearby players in and swallows any {spell:1271414} close to it, and the big cast is {spell:1293991}, which pulls the whole raid towards a core that kills on contact. Her tank carries {spell:1270650} or {spell:1270651} throughout.",
 			{
@@ -361,7 +361,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 253861 }, -- Elder Minderel
 		overview = {
-			"Elder Minderel holds the bear Ala'ro captive on an icy platform in the Southern Peaks. This is the second fight of the southern wing, and it begins with healing rather than killing.",
+			"The bear Ala'ro, held captive by Elder Minderel on an icy platform in the Southern Peaks, beyond the priestess's watch. Minderel's huntresses and druids stand guard over him.",
 			{ heading = "Overview" },
 			"Minderel cannot be harmed at first. The raid has to heal Ala'ro to full health, at which point he breaks free and shatters Minderel's protection. While that happens, Huntress Aelandra and Huntress Sylandris are tanked on opposite sides, since {spell:1307848} strengthens them when they stand together, and each casts {spell:1306794} at half health. Druids of the Talon channel {spell:1307882} into Ala'ro from the side platforms to undo the healing, Druids of the Claw arrive with {spell:1331089} active, and Blackthorne Sentinels trickle in. Once Minderel is vulnerable he uses {spell:1288561} on his tank, {spell:1289916}, {spell:1331079} and {spell:1286043}, and the adds keep coming. Ala'ro helps by casting {spell:1293889}, which freezes Minderel and his adds for a moment and leaves them weak to Fire.",
 			{
@@ -426,9 +426,9 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250074 },
 		overview = {
-			"A night elf hunter with a bird companion, and the last boss of the Southern Peaks. A hippogryph returns the raid to the Rootspire once he is dead.",
+			"A night elf hunter who holds the last platform of the Southern Peaks with his bird companion, turning from fire to frost and back as it suits him.",
 			{ heading = "Overview" },
-			"There are no adds. Stillwind alternates between {spell:1294270} and {spell:1294274} for the whole fight, starting with fire, while {spell:1289375} chills the raid throughout and {spell:1287976} leaves several players bleeding in either stance. With fire he strikes with {spell:1294269}, which also catches anyone beside the tank, and turns on a random player to channel {spell:1288961} in a cone. With frost he stacks {spell:1294273} on his tank and lays {spell:1288847} traps under players, then {spell:1285990} shoves the raid across the platform. Anyone pushed over the edge dies.",
+			"There are no adds. Stillwind alternates between {spell:1294270} and {spell:1294274} for the whole fight, starting with fire, while {spell:1289375} chills the raid throughout and {spell:1287976} leaves several players bleeding in either stance. With fire he strikes with {spell:1294269}, which also catches anyone beside the tank, and turns on a random player to channel {spell:1288961} in a cone. With frost he stacks {spell:1294273} on his tank and lays {spell:1288847} traps under players, then {spell:1285990} shoves the raid across the platform. Anyone pushed over the edge dies. A hippogryph returns the raid to the Rootspire once he is dead.",
 			{
 				role = DAMAGE,
 				"In the fire stance stay close around and behind him, never beside the tank, and step out of the {spell:1288961} cone when he turns.",
@@ -492,7 +492,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250076 },
 		overview = {
-			"A giant corrupted Ancient standing guard over the Verdant Labyrinth. It is the first boss of the eastern wing.",
+			"A giant corrupted Ancient standing guard where the Verdant Labyrinth begins, east of the Rootspire, with mushrooms spreading wherever its decay takes hold.",
 			{ heading = "Overview" },
 			"One phase and no adds; the fight is about keeping the floor usable. {spell:1258971} is put on random players again and again, tanks included, and leaves a mushroom patch where it is removed. Standing in a patch applies {spell:1258753}, which stacks and cannot be removed. Every so often the Ancient channels {spell:1258974}, bursting mushrooms under players' feet for the length of the cast. The tank deals with {spell:1258277} and with {spell:1258572}, a frontal cone that cuts healing taken and stacks.",
 			{
@@ -550,7 +550,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250075 },
 		overview = {
-			"An undead diemetradon that swims the waters of the Undergrove, possessed by the spirit Kathris the Haunted. He is the second boss of the northern wing.",
+			"An undead diemetradon swimming the waters of the Undergrove beyond Old Gloomlurker's lake, its body possessed by the spirit Kathris the Haunted.",
 			{ heading = "Overview" },
 			"Gharalis starts out of reach in the water. Players dive for Pearls of Elune on the lake bed and set them on the pedestals on the platform, and he climbs up to fight. Each time he is killed, Kathris leaves the body and can be attacked for a while, then goes back in and raises him at full health with {spell:1287664}, so he hits harder but also takes more damage. The cycle repeats until Kathris herself has been worn down to around 40% health, when she flees and the fight ends. Gharalis uses {spell:1263129} on his tank, {spell:1263086} on the whole raid, {spell:1263726} at players and {spell:1298627}, which only the water washes off.",
 			{
@@ -603,9 +603,9 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250077 },
 		overview = {
-			"The tormented spirit that was driving Gharalis, met again after she flees that fight. She is the last boss of the Undergrove and begins already wounded, at around 40% health.",
+			"The tormented spirit that drove Gharalis, cornered at the end of the Undergrove after fleeing his body, and wanting only for the torment to end.",
 			{ heading = "Overview" },
-			"A short fight that tests the raid's damage. Between intermissions Kathris casts {spell:1269546}, which damages and silences the raid unless it is interrupted, curses players with {spell:1289435}, hits her tank with {spell:1269404} and channels {spell:1269554} on everyone. At around 30%, 20% and 10% health she moves to the centre of the room and casts {spell:1270498}, giving {spell:1269555} to more players each time. When it runs out, each carrier drops a pool of shadow and a ghost that walks towards Kathris. Every ghost that reaches her hurts the whole raid, and every ghost spawned adds a stack of {spell:1270187}.",
+			"A short fight that tests the raid's damage. She begins already wounded, at around 40% health. Between intermissions Kathris casts {spell:1269546}, which damages and silences the raid unless it is interrupted, curses players with {spell:1289435}, hits her tank with {spell:1269404} and channels {spell:1269554} on everyone. At around 30%, 20% and 10% health she moves to the centre of the room and casts {spell:1270498}, giving {spell:1269555} to more players each time. When it runs out, each carrier drops a pool of shadow and a ghost that walks towards Kathris. Every ghost that reaches her hurts the whole raid, and every ghost spawned adds a stack of {spell:1270187}.",
 			{
 				role = DAMAGE,
 				"Interrupt every {spell:1269546}. Set an order before the pull.",
@@ -664,7 +664,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250082 },
 		overview = {
-			"Four druids who serve the Wild King: Elder Sendariel, Lady Starsong, Baelin Ashleaf and Mave Whisperwind. They are the first fight of the inner Rootspire, reached once all three wings are clear.",
+			"Elder Sendariel, Lady Starsong, Baelin Ashleaf and Mave Whisperwind, four druids who serve the Wild King. They gather beneath the Rootspire, where the way down opens only once the guardians of all three paths have fallen.",
 			{ heading = "Overview" },
 			"All four fight at once and share a single health pool. Each carries an aura that reaches the players or council members near them, so they are tanked apart. Mave is the healer: {spell:1289135} strengthens the others and her {spell:1280634} undoes the raid's work if it is ever allowed to finish. Baelin shifts between cat and bear, shielding his allies with {spell:1289138}; as a cat he bleeds his tank and uses {spell:1289238}, as a bear he hits with {spell:1289144} and casts {spell:1289145}, and when bear form ends he is stunned ({spell:1289143}). Lady Starsong weakens nearby players with {spell:1289131} and casts {spell:1280468}, {spell:1280472} and {spell:1289133}. Elder Sendariel is usually the raid's main target: {spell:1289126} cuts healing for players near him, and he calls Treants with {spell:1281765}, drops {spell:1289130} and protects himself or an ally with {spell:1289128}.",
 			{
@@ -739,7 +739,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250078 },
 		overview = {
-			"A green dragon bound by roots and tied to the Emerald Dream, who appears in the collapsed part of the council's room. He is subdued rather than killed, and the way to the Wild King opens afterwards.",
+			"A green dragon tied to the Emerald Dream, bound in roots where the council's chamber has collapsed. He wants only to be left to his peace, and has to be subdued rather than slain.",
 			{ heading = "Overview" },
 			"Nythus is rooted at the back of the platform and can be turned but not moved. {spell:1270260} wears at the whole raid for the entire fight. {spell:1315237} is a frontal breath that makes its victims take more Nature damage, {spell:1271000} binds several players in vines that kill them if they are not freed in time, and {spell:1270262} strikes whoever stands farthest from him and chains to players near them. He starts with no mana; when it fills he casts {spell:1270643}, which speeds up the raid and its mana regeneration for a while, and then falls into {spell:1270648}, stunned and taking extra damage. The fight ends at around 10% health, when he turns friendly.",
 			{
@@ -803,7 +803,7 @@ InstanceService.AddRaid({
 		extremelyRareLoot = {},
 		npcs = { 250079 },
 		overview = {
-			"Valdrus Blackthorne, the Wild King, is the final boss of Hyjal Summit, reached through the portal that opens after Nythus. He draws on the powers of several Wild Gods.",
+			"Valdrus Blackthorne, the Wild King, whom Bandalar and the Council of Thorns serve, waiting beyond the portal that opens once Nythus has been subdued. He draws on the powers of several Wild Gods, and is at times overwhelmed by them.",
 			{ heading = "Overview" },
 			"In the first phase he cycles through three animal forms in a random order, dropping back to human form in between to cast {spell:1270178} at his tank. {spell:1268774} brings {spell:1269603} and {spell:1269585}. {spell:1268815} brings {spell:1269624} and {spell:1269767}. {spell:1268826} brings {spell:1269904} and {spell:1269868}. As his health falls he adds {spell:1269045}, constant damage on the raid, and then {spell:1269047}, which sends Wild Spirits after random players for the rest of the fight. At a little under half health he casts {spell:1269150} and the second phase begins: he keeps most of his earlier abilities, loses {spell:1269767} and {spell:1269868}, and adds {spell:1269532} pools that heal him from anyone standing inside.",
 			{
